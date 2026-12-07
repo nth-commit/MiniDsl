@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!--
+    A playground for a MiniDsl language: a static site with a Monaco editor, whose language server
+    runs in .NET on WebAssembly, in a Web Worker of the page. A language's playground is a
+    WebAssembly app that references this and names its language (see build/MiniDsl.Playground.targets).
+    As a Razor class library, its page files reach the app under _content/MiniDsl.Playground/, from
+    a project reference or a package alike. A package would carry build/ for NuGet to import.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>MiniDsl.Playground</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <SupportedPlatform Include="browser" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="build/**" Pack="true" PackagePath="build/" />
+  </ItemGroup>
+
+</Project>

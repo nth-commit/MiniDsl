@@ -1,5 +1,0 @@
-let width = 40
-let height = 2
-let area = width + height
-print area
-print area + width

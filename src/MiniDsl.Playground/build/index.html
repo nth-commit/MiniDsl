@@ -1,21 +1,29 @@
 <!DOCTYPE html>
+<!-- The playground page. The build writes it to the site with the playground's title in it, and a hash of the page's files in their URLs, so a browser loads them anew when they change. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>MiniDsl playground</title>
+  <title>{{title}}</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="_content/MiniDsl.Playground/style.css?v={{version}}">
 </head>
 <body>
   <header>
-    <h1>MiniDsl playground</h1>
-    <label>Language <select id="language"></select></label>
+    <h1>{{title}}</h1>
     <label>Example <select id="example"></select></label>
     <button id="reset" type="button" title="Put the example's text back">Reset</button>
+    <button id="run" type="button" title="Run the document (Ctrl+Enter or Cmd+Enter)" hidden>▶ Run</button>
     <span id="status" class="status">Loading…</span>
   </header>
   <main>
-    <div id="editor"></div>
+    <div id="work">
+      <nav id="tabs" hidden></nav>
+      <div id="editor"></div>
+      <section id="output-panel" hidden>
+        <h2>Output <span id="output-summary" class="count"></span></h2>
+        <pre id="output"></pre>
+      </section>
+    </div>
     <aside>
       <section>
         <h2>Outline</h2>
@@ -24,6 +32,10 @@
       <section>
         <h2>Problems <span id="problem-count" class="count"></span></h2>
         <ul id="problems"></ul>
+      </section>
+      <section id="packages-section" hidden>
+        <h2>Packages <span id="package-count" class="count"></span></h2>
+        <ul id="packages"></ul>
       </section>
       <section class="help">
         <h2>Try</h2>
@@ -41,7 +53,7 @@
     <ol id="traffic"></ol>
   </details>
   <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-  <script src="lsp.js"></script>
-  <script src="app.js"></script>
+  <script src="_content/MiniDsl.Playground/lsp.js?v={{version}}"></script>
+  <script src="_content/MiniDsl.Playground/app.js?v={{version}}"></script>
 </body>
 </html>

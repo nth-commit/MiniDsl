@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/MiniDsl/MiniDsl.csproj" />
     <Project Path="src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
+    <Project Path="src/MiniDsl.Playground/MiniDsl.Playground.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MiniDsl.Tests/MiniDsl.Tests.csproj" />
@@ -9,10 +10,10 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/MiniDsl.LspProbe/MiniDsl.LspProbe.csproj" />
-    <Project Path="tools/MiniDsl.Playground/MiniDsl.Playground.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Calc/Calc.csproj" />
     <Project Path="samples/Calc.LanguageServer/Calc.LanguageServer.csproj" />
+    <Project Path="samples/Calc.Playground/Calc.Playground.csproj" />
   </Folder>
 </Solution>
