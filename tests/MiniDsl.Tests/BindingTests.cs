@@ -1,0 +1,654 @@
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
+
+namespace MiniDsl.Tests
+{
+    /// <summary>
+    /// Binding a small calculator with switches over its views and the generated All helper, by
+    /// hand and with [GeneratedCompiler].
+    /// </summary>
+    public class BindingTests
+    {
+        private const string Grammar = """
+            Program   ::= Statement ( NEWLINE Statement )*
+            Statement ::= 'let' Name '=' Sum | 'print' Sum
+            Sum       ::= Term ( '+' Term )*
+            Term      ::= Number | Name
+            """;
+
+        private const string Parser = """
+            using System.Collections.Generic;
+            using MiniDsl;
+
+            namespace Demo
+            {
+                [GeneratedParser("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                public static partial class Calc
+                {
+                    private static partial string? ExpectedLabel(Expectation at) => null;
+                    private static partial string? FoundLabel(Token token) => null;
+
+                    /// <summary>Words split by spaces, a line per statement.</summary>
+                    public static Result Read(string text)
+                    {
+                        var tokens = new List<Token>();
+                        var at = 0;
+                        foreach (var line in text.Split('\n'))
+                        {
+                            if (tokens.Count > 0)
+                            {
+                                tokens.Add(new Token(TokenKind.Newline, "\n", new Span(at - 1, 1)));
+                            }
+
+                            foreach (var word in line.Split(' '))
+                            {
+                                var kind = word is "let" or "print" ? TokenKind.Keyword
+                                    : word is "=" or "+" ? TokenKind.Punctuation
+                                    : char.IsDigit(word[0]) ? TokenKind.Number
+                                    : TokenKind.Name;
+                                tokens.Add(new Token(kind, word, new Span(at, word.Length)));
+                                at += word.Length + 1;
+                            }
+                        }
+
+                        tokens.Add(new Token(TokenKind.EndOfFile, "", new Span(at, 0)));
+                        return Parse(tokens);
+                    }
+                }
+            }
+            """;
+
+        private const string Compiler = """
+            using System.Collections.Generic;
+            using System.Linq;
+            using MiniDsl;
+
+            namespace Demo
+            {
+                [GeneratedCompiler("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                public static partial class Calc
+                {
+                    private static partial string? ExpectedLabel(Expectation at) => null;
+                    private static partial string? FoundLabel(Token token) => null;
+
+                    /// <summary>Words split by spaces, a line per statement. A word of symbols other than = and + can't be read.</summary>
+                    private static partial IReadOnlyList<Token> Lex(string text, Problems problems)
+                    {
+                        var tokens = new List<Token>();
+                        var at = 0;
+                        foreach (var line in text.Split('\n'))
+                        {
+                            if (tokens.Count > 0)
+                            {
+                                tokens.Add(new Token(TokenKind.Newline, "\n", new Span(at - 1, 1)));
+                            }
+
+                            foreach (var word in line.Split(' '))
+                            {
+                                var span = new Span(at, word.Length);
+                                var kind = word is "let" or "print" ? TokenKind.Keyword
+                                    : word is "=" or "+" ? TokenKind.Punctuation
+                                    : char.IsDigit(word[0]) ? TokenKind.Number
+                                    : char.IsLetter(word[0]) ? TokenKind.Name
+                                    : TokenKind.Error;
+                                if (kind == TokenKind.Error)
+                                {
+                                    problems.Error(span, "Can't read " + word);
+                                }
+
+                                tokens.Add(new Token(kind, word, span));
+                                at += word.Length + 1;
+                            }
+                        }
+
+                        tokens.Add(new Token(TokenKind.EndOfFile, "", new Span(at, 0)));
+                        return tokens;
+                    }
+                }
+
+                public sealed class Evaluator : Calc.IBinder<string>
+                {
+                    private readonly IReadOnlyDictionary<string, int> _variables = new Dictionary<string, int> { ["x"] = 40 };
+
+                    public static string Run(string text) => Calc.Compile(text, new Evaluator()) is var result && result.Value is { } value
+                        ? value
+                        : string.Join("\n", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}"));
+
+                    public string? Bind(Calc.ProgramSyntax program, Calc.Problems problems) =>
+                        Calc.All(program.Statements, s => Bind(s, problems)) is { } statements ? string.Join("; ", statements) : null;
+
+                    private string? Bind(Calc.StatementSyntax statement, Calc.Problems problems) => statement.Choice switch
+                    {
+                        Calc.LetStatementSyntax let => Bind(let.Sum, problems) is { } sum && let.Name is { } name ? name.Text + " = " + sum : null,
+                        Calc.PrintStatementSyntax print => Bind(print.Sum, problems)?.ToString(),
+                        null => null,
+                    };
+
+                    private int? Bind(Calc.SumSyntax? sum, Calc.Problems problems) =>
+                        sum != null && Calc.All(sum.Terms, t => Bind(t, problems)) is { } terms ? terms.Sum() : null;
+
+                    private int? Bind(Calc.TermSyntax term, Calc.Problems problems)
+                    {
+                        switch (term.Choice)
+                        {
+                            case Calc.NumberToken number:
+                                return int.Parse(number.Text);
+                            case Calc.NameToken name when _variables.TryGetValue(name.Text, out var value):
+                                return value;
+                            case Calc.NameToken name:
+                                problems.Error(name.Span, "No variable named " + name.Text);
+                                return null;
+                            case null:
+                                return null;
+                        }
+                    }
+                }
+            }
+            """;
+
+        [Fact]
+        public void Binds_with_switches_and_All()
+        {
+            var assembly = Build(Parser, """
+                using System.Collections.Generic;
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public static class Evaluator
+                    {
+                        public static List<string> Errors { get; } = new List<string>();
+
+                        public static string? Run(string text, IReadOnlyDictionary<string, int> variables) =>
+                            Calc.All(new Calc.ProgramSyntax(Calc.Read(text).Root).Statements, s => Bind(s, variables)) is { } statements
+                                ? string.Join("; ", statements)
+                                : null;
+
+                        private static string? Bind(Calc.StatementSyntax statement, IReadOnlyDictionary<string, int> variables) => statement.Choice switch
+                        {
+                            Calc.LetStatementSyntax let => Bind(let.Sum, variables) is { } sum && let.Name is { } name ? name.Text + " = " + sum : null,
+                            Calc.PrintStatementSyntax print => Bind(print.Sum, variables)?.ToString(),
+                            null => null,
+                        };
+
+                        private static int? Bind(Calc.SumSyntax? sum, IReadOnlyDictionary<string, int> variables) =>
+                            sum != null && Calc.All(sum.Terms, t => Bind(t, variables)) is { } terms ? terms.Sum() : null;
+
+                        private static int? Bind(Calc.TermSyntax term, IReadOnlyDictionary<string, int> variables) => term.Choice switch
+                        {
+                            Calc.NumberToken number => int.Parse(number.Text),
+                            Calc.NameToken name when variables.TryGetValue(name.Text, out var value) => value,
+                            Calc.NameToken name => Fail(name.Span.Start + ": no variable " + name.Text),
+                            null => null,
+                        };
+
+                        private static int? Fail(string message)
+                        {
+                            Errors.Add(message);
+                            return null;
+                        }
+                    }
+                }
+                """);
+
+            var evaluator = assembly.GetType("Demo.Evaluator")!;
+            var run = evaluator.GetMethod("Run")!;
+            var variables = new System.Collections.Generic.Dictionary<string, int> { ["x"] = 40 };
+
+            Assert.Equal("y = 42; 43", run.Invoke(null, new object[] { "let y = 2 + x\nprint 1 + 2 + x", variables }));
+            Assert.Null(run.Invoke(null, new object[] { "print a + b\nprint 1", variables }));
+            Assert.Equal(new[] { "6: no variable a", "10: no variable b" }, (System.Collections.Generic.List<string>)evaluator.GetProperty("Errors")!.GetValue(null)!);
+        }
+
+        /// <summary>
+        /// Bound answers whether a part has a value and whether something is wrong, and holds the
+        /// problems it found. Composing carries problems along, goes on with a recovered value, and
+        /// stops without a value. A warning doesn't make a part wrong. Zip keeps both parts'
+        /// problems, After puts earlier problems first, and Unless drops the value when a check
+        /// fails it.
+        /// </summary>
+        [Fact]
+        public void Bound_composes_values_and_errors()
+        {
+            var assembly = Build(Compiler, """
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public static class Bounds
+                    {
+                        public static string Run()
+                        {
+                            var at = new Calc.Span(4, 1);
+                            var ok = Calc.Bound<string>.Of("a");
+                            var recovered = Calc.Bound<string>.Recovered("?");
+                            var failed = Calc.Bound<string>.Failed;
+                            var absent = Calc.Bound<string>.Absent;
+                            var calls = 0;
+                            Calc.Bound<string> Next(string s)
+                            {
+                                calls++;
+                                return Calc.Bound<string>.Of(s + "!");
+                            }
+
+                            return string.Join("\n", new[]
+                            {
+                                Show(ok),
+                                Show(recovered),
+                                Show(failed),
+                                Show(absent),
+                                Show(from a in ok from b in recovered select a + b),
+                                Show(from a in ok select a.Length),
+                                Show(from a in recovered from b in failed select a + b),
+                                Show(failed.SelectMany(Next)),
+                                Show(absent.SelectMany(Next)),
+                                Show(Calc.Bound.Optional<string, string>(null, s => s)),
+                                Show(Calc.Bound.Optional("x", s => (string?)null)),
+                                Show(Calc.Bound.From((int?)3)),
+                                Show(Calc.Bound<string>.Error(at, "bad")),
+                                Show(ok.WithError(at, "odd")),
+                                Show(ok.WithWarning(at, "hm")),
+                                Show(from a in recovered.WithError(at, "first") from b in Calc.Bound<string>.Of("b").WithError(at, "second") select a + b),
+                                Show(Calc.Bound<string>.Error(at, "stops").SelectMany(Next)),
+                                Show(Calc.Bound.All(new[] { "x", "y" }, s => Calc.Bound<string>.Error(at, s))),
+                                Show(ok.Zip(recovered, (a, b) => a + b)),
+                                Show(Calc.Bound<string>.Error(at, "p").Zip(Calc.Bound<string>.Error(at, "q"), (a, b) => a + b)),
+                                Show(ok.With(Calc.Bound<string>.Error(at, "r").WithWarning(at, "s").Problems)),
+                                Show(ok.WithWarning(at, "late").After(Calc.Bound<string>.Error(at, "early").Problems)),
+                                Show(ok.Unless(ok.WithWarning(at, "fine").Problems)),
+                                Show(ok.WithWarning(at, "first").Unless(Calc.Bound<string>.Error(at, "no").Problems)),
+                                "calls " + calls,
+                            });
+                        }
+
+                        private static string Show<T>(Calc.Bound<T> part)
+                            where T : notnull =>
+                            part + (part.TryGetWithoutErrors(out _) ? " kept" : part.TryGet(out _) ? " recovered" : " none")
+                            + (part.Problems.Count > 0 ? " [" + string.Join(", ", part.Problems.Select(p => (p.IsError ? "" : "warning ") + p.Message)) + "]" : "");
+                    }
+                }
+                """);
+
+            var run = assembly.GetType("Demo.Bounds")!.GetMethod("Run")!;
+            Assert.Equal(
+                new[]
+                {
+                    "Ok(a) kept",
+                    "Recovered(?) recovered",
+                    "Failed none",
+                    "Absent none",
+                    "Recovered(a?) recovered",
+                    "Ok(1) kept",
+                    "Failed none",
+                    "Failed none",
+                    "Absent none",
+                    "Absent none",
+                    "Failed none",
+                    "Ok(3) kept",
+                    "Failed none [bad]",
+                    "Recovered(a) recovered [odd]",
+                    "Ok(a) kept [warning hm]",
+                    "Recovered(?b) recovered [first, second]",
+                    "Failed none [stops]",
+                    "Failed none [x, y]",
+                    "Recovered(a?) recovered",
+                    "Failed none [p, q]",
+                    "Recovered(a) recovered [r, warning s]",
+                    "Recovered(a) recovered [early, warning late]",
+                    "Ok(a) kept [warning fine]",
+                    "Failed none [warning first, no]",
+                    "calls 0",
+                },
+                ((string)run.Invoke(null, null)!).Split('\n'));
+        }
+
+        /// <summary>
+        /// A section binds the first time it is read, and once. While it binds, it is evaluating,
+        /// and Evaluating gives the path of a cycle. EvaluateAll binds the sections nothing read,
+        /// and Evaluated gives the order they finished in.
+        /// </summary>
+        [Fact]
+        public void Sections_bind_on_demand_once()
+        {
+            var assembly = Build(Compiler, """
+                using System.Collections.Generic;
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public static class Lazy
+                    {
+                        public static List<string> Run()
+                        {
+                            var nodes = Calc.Compile("print 1\nprint 2\nprint 3").Syntax.Statements.Select(s => s.Node).ToList();
+                            var sections = new Calc.Sections();
+                            var log = new List<string>();
+                            Calc.Section<int>? a = null;
+                            Calc.Section<int>? b = null;
+                            a = sections.Add(nodes[0], () =>
+                            {
+                                log.Add("a binds");
+                                return b!.Value.Select(x => x + 1);
+                            });
+                            b = sections.Add(nodes[1], () =>
+                            {
+                                log.Add("b binds");
+                                if (a!.IsEvaluating)
+                                {
+                                    log.Add("cycle " + string.Join(" -> ", sections.Evaluating.Select(n => nodes.IndexOf(n))));
+                                    return Calc.Bound<int>.Recovered(0);
+                                }
+
+                                return a.Value;
+                            });
+                            var c = sections.Add(nodes[2], () =>
+                            {
+                                log.Add("c binds");
+                                return Calc.Bound<int>.Of(3);
+                            });
+
+                            log.Add("added");
+                            log.Add("a is " + a.Value);
+                            log.Add("a is " + a.Value);
+                            log.Add("c is evaluated: " + c.IsEvaluated);
+                            sections.EvaluateAll();
+                            log.Add("c is " + c.Value);
+                            log.Add("finished " + string.Join(", ", sections.Evaluated.Select(n => nodes.IndexOf(n))));
+
+                            var own = new Calc.Sections();
+                            Calc.Section<int>? self = null;
+                            self = own.Add(nodes[0], () => self!.Value);
+                            try
+                            {
+                                _ = self.Value;
+                            }
+                            catch (System.InvalidOperationException)
+                            {
+                                log.Add("reading itself throws");
+                            }
+
+                            return log;
+                        }
+                    }
+                }
+                """);
+
+            var log = (System.Collections.Generic.List<string>)assembly.GetType("Demo.Lazy")!.GetMethod("Run")!.Invoke(null, null)!;
+            Assert.Equal(
+                new[]
+                {
+                    "added",
+                    "a binds",
+                    "b binds",
+                    "cycle 0 -> 1",
+                    "a is Recovered(1)",
+                    "a is Recovered(1)",
+                    "c is evaluated: False",
+                    "c binds",
+                    "c is Ok(3)",
+                    "finished 1, 0, 2",
+                    "reading itself throws",
+                },
+                log);
+        }
+
+        /// <summary>
+        /// With Binds and Context, Compile prepares the context once, then calls Process once for
+        /// each node it binds: when something first reads it, or, with a sweep, after the root, in
+        /// tree order. Read narrows through nested unions, and a node that is binding shows in
+        /// IsEvaluating and Evaluating. A node's errors are reported once, though another node read
+        /// it, and reading it doesn't hand them over.
+        /// </summary>
+        [Fact]
+        public void Compile_calls_Process_once_for_each_node()
+        {
+            var compiler = Compiler.Replace(
+                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" })]",
+                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" }, Binds = typeof(Outer), Context = typeof(Statements))]");
+            var assembly = Build(compiler, """
+                using System.Collections.Generic;
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public union Inner(string, int);
+
+                    public union Outer(Inner, bool);
+
+                    public sealed class Statements
+                    {
+                        public Statements(List<Calc.Node> nodes) => Nodes = nodes;
+
+                        public List<Calc.Node> Nodes { get; }
+
+                        public string Describe(Calc.Node node) => node.Kind == Calc.Kind.Statement ? "Statement " + Nodes.IndexOf(node) : node.Kind.ToString();
+                    }
+
+                    public static partial class Calc
+                    {
+                        public static List<string> Log { get; } = new List<string>();
+
+                        private static partial Statements Prepare(ProgramSyntax root)
+                        {
+                            Log.Add("prepare");
+                            return new Statements(root.Statements.Select(s => s.Node).ToList());
+                        }
+
+                        private static partial Bound<Outer> Process(Syntax node, Binding binding)
+                        {
+                            var statements = binding.Context.Nodes;
+                            switch (node)
+                            {
+                                case ProgramSyntax:
+                                    Log.Add("process Program");
+                                    Log.Add("program read " + binding.Read<int>(statements[0]));
+                                    Log.Add("program read " + binding.Read<string>(statements[2]));
+                                    try
+                                    {
+                                        binding.Read<bool>(statements[2]);
+                                    }
+                                    catch (System.InvalidOperationException)
+                                    {
+                                        Log.Add("reading another case throws");
+                                    }
+
+                                    return Bound<Outer>.Of((Inner)"done");
+                                case StatementSyntax statement:
+                                    var index = statements.IndexOf(statement.Node);
+                                    Log.Add("process Statement " + index);
+                                    if (index == 0)
+                                    {
+                                        return binding.Read<int>(statements[1]).Select(x => (Outer)(Inner)(x + 1));
+                                    }
+
+                                    if (index == 1 && binding.IsEvaluating(statements[0]))
+                                    {
+                                        Log.Add("cycle " + string.Join(", ", binding.Evaluating.Select(binding.Context.Describe)));
+                                        return Bound<Outer>.Recovered((Inner)10).WithError(statement.Node.Span, "cycle");
+                                    }
+
+                                    return Bound<Outer>.Of((Inner)"three");
+                                case SumSyntax:
+                                    Log.Add("process Sum");
+                                    return Bound<Outer>.Absent;
+                                case TermSyntax:
+                                    Log.Add("process Term");
+                                    return Bound<Outer>.Absent;
+                                default:
+                                    return Bound<Outer>.Absent;
+                            }
+                        }
+                    }
+
+                    public static class Driven
+                    {
+                        public static List<string> Run()
+                        {
+                            foreach (var sweep in new[] { true, false })
+                            {
+                                Calc.Log.Add("sweep " + sweep);
+                                var result = Calc.Compile<string>("print 1\nprint 2\nprint 3", sweep);
+                                Calc.Log.Add("root is " + (result.Value ?? "null") + "; " + string.Join(", ", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}")));
+                            }
+
+                            return Calc.Log;
+                        }
+                    }
+                }
+                """);
+
+            var log = (System.Collections.Generic.List<string>)assembly.GetType("Demo.Driven")!.GetMethod("Run")!.Invoke(null, null)!;
+            Assert.Equal(
+                new[]
+                {
+                    "sweep True",
+                    "prepare",
+                    "process Program",
+                    "process Statement 0",
+                    "process Statement 1",
+                    "cycle Program, Statement 0, Statement 1",
+                    "program read Recovered(11)",
+                    "process Statement 2",
+                    "program read Ok(three)",
+                    "reading another case throws",
+                    "process Sum",
+                    "process Term",
+                    "process Sum",
+                    "process Term",
+                    "process Sum",
+                    "process Term",
+                    "root is null; Semantic 8: cycle",
+                    "sweep False",
+                    "prepare",
+                    "process Program",
+                    "process Statement 0",
+                    "process Statement 1",
+                    "cycle Program, Statement 0, Statement 1",
+                    "program read Recovered(11)",
+                    "process Statement 2",
+                    "program read Ok(three)",
+                    "reading another case throws",
+                    "root is null; Semantic 8: cycle",
+                },
+                log);
+        }
+
+        /// <summary>
+        /// With Sections, a sweep reads only the nodes of the productions it names, and doesn't
+        /// call Process for the nodes inside them.
+        /// </summary>
+        [Fact]
+        public void A_sweep_reads_only_the_sections()
+        {
+            var compiler = Compiler.Replace(
+                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" })]",
+                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" }, Binds = typeof(string), Sections = new[] { \"Statement\" })]");
+            var assembly = Build(compiler, """
+                using System.Collections.Generic;
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public static partial class Calc
+                    {
+                        public static List<string> Log { get; } = new List<string>();
+
+                        private static partial Bound<string> Process(Syntax node, Binding binding)
+                        {
+                            switch (node)
+                            {
+                                case ProgramSyntax program:
+                                    Log.Add("process Program");
+                                    return binding.Read<string>(program.Statements.First().Node);
+                                case StatementSyntax statement:
+                                    Log.Add("process Statement " + statement.Node.Span.Start);
+                                    return Bound<string>.Of("statement");
+                                default:
+                                    Log.Add("process another node");
+                                    return Bound<string>.Absent;
+                            }
+                        }
+                    }
+
+                    public static class Driven
+                    {
+                        public static List<string> Run()
+                        {
+                            Calc.Compile<string>("print 1\nprint 2 + 3\nprint 4", sweep: true);
+                            return Calc.Log;
+                        }
+                    }
+                }
+                """);
+
+            var log = (System.Collections.Generic.List<string>)assembly.GetType("Demo.Driven")!.GetMethod("Run")!.Invoke(null, null)!;
+            Assert.Equal(new[] { "process Program", "process Statement 0", "process Statement 8", "process Statement 20" }, log);
+        }
+
+        /// <summary>
+        /// Compile runs Lex, the parser and the binder, and keeps one error per line: a line the
+        /// lexer couldn't read gets no syntax error, and a line with a syntax error gets no
+        /// semantic error.
+        /// </summary>
+        [Fact]
+        public void Compiles_with_GeneratedCompiler()
+        {
+            var run = Build(Compiler).GetType("Demo.Evaluator")!.GetMethod("Run")!;
+            string Run(string text) => (string)run.Invoke(null, new object[] { text })!;
+
+            Assert.Equal("y = 42; 43", Run("let y = 2 + x\nprint 1 + 2 + x"));
+            Assert.Equal(
+                "Semantic 6: No variable named a\nSyntax 17: Expected Number or Name, found the end of the line\nLexical 24: Can't read ?\nSemantic 36: No variable named c",
+                Run("print a\nprint 1 +\nprint ? + b\nprint c"));
+        }
+
+        private static Assembly Build(params string[] sources)
+        {
+            var (diagnostics, compilation) = Diagnose(sources);
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+
+            using var stream = new MemoryStream();
+            var emit = compilation.Emit(stream);
+            Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
+            return Assembly.Load(stream.ToArray());
+        }
+
+        private static (ImmutableArray<Diagnostic> Diagnostics, Compilation Compilation) Diagnose(params string[] sources)
+        {
+            var parse = new CSharpParseOptions(LanguageVersion.Preview);
+            var compilation = CSharpCompilation.Create(
+                "Demo" + System.Guid.NewGuid().ToString("N"),
+                sources.Select(t => CSharpSyntaxTree.ParseText(t, parse)),
+                TestReferences.Platform,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            var driver = CSharpGeneratorDriver.Create(
+                new[] { new MiniDsl.ParserGenerator().AsSourceGenerator() },
+                ImmutableArray.Create<AdditionalText>(new Text("/repo/calc.ebnf", Grammar)),
+                parse);
+            driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+            return (diagnostics, output);
+        }
+
+        private sealed class Text : AdditionalText
+        {
+            private readonly string _text;
+
+            public Text(string path, string text)
+            {
+                Path = path;
+                _text = text;
+            }
+
+            public override string Path { get; }
+
+            public override SourceText GetText(CancellationToken cancellationToken = default) => SourceText.From(_text);
+        }
+    }
+}

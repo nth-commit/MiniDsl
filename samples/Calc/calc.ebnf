@@ -1,0 +1,4 @@
+Program   ::= Statement ( NEWLINE Statement )*
+Statement ::= 'let' Name '=' Sum | 'print' Sum
+Sum       ::= Term ( '+' Term )*
+Term      ::= Number | Name

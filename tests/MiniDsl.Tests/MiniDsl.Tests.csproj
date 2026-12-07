@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Verify.Xunit" />
+    <!-- A .NET 11 build of Roslyn, from the dotnet-tools feed, newer than the 4.14 the generator builds against: the
+         tests compile the code it writes, which uses union types. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="5.9.0-1.26381.105" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The tests run the generator on grammars of their own. -->
+    <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" />
+    <!-- The calculator sample, built with the generator, run as a program. -->
+    <ProjectReference Include="../../samples/Calc/Calc.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Snapshots of generated code (GeneratedCodeTests) are C# for reading, not part of this project. -->
+    <Compile Remove="GeneratedCode/**/*.cs" />
+    <None Include="GeneratedCode/**/*.cs" />
+  </ItemGroup>
+
+</Project>

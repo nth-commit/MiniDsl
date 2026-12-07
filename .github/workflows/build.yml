@@ -1,0 +1,31 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Nerdbank.GitVersioning counts commits for the version.
+          fetch-depth: 0
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          # The SDK global.json pins builds the code. The tests run on .NET 10.
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build MiniDsl.slnx -c Release
+      - name: Test
+        run: dotnet test MiniDsl.slnx -c Release --no-build
