@@ -38,9 +38,13 @@ namespace MiniDsl.LanguageServer
         {
             var attribute = grammar.GetCustomAttributesData().FirstOrDefault(a => a.AttributeType.FullName == "MiniDsl.GeneratedCompilerAttribute");
             var sections = attribute?.NamedArguments.FirstOrDefault(a => a.MemberName == "Sections").TypedValue.Value;
-            return sections is IEnumerable<CustomAttributeTypedArgument> names
-                ? names.Select(n => (string)n.Value!).ToImmutableHashSet(StringComparer.Ordinal)
-                : ImmutableHashSet<string>.Empty;
+            // CoreCLR gives an array argument as typed arguments; Mono, as on WebAssembly, gives the array itself.
+            return sections switch
+            {
+                IEnumerable<CustomAttributeTypedArgument> names => names.Select(n => (string)n.Value!).ToImmutableHashSet(StringComparer.Ordinal),
+                IEnumerable<string> names => names.ToImmutableHashSet(StringComparer.Ordinal),
+                _ => ImmutableHashSet<string>.Empty,
+            };
         }
 
         /// <summary>A generated <c>Compilation&lt;T&gt;</c>, read: its tree, problems and references.</summary>
