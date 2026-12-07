@@ -1,0 +1,37 @@
+<Project>
+
+  <!--
+    The WebAssembly settings a playground's server needs (see MiniDsl.Playground.targets). They come
+    before the app's own properties, which can change them, and before the SDK's targets, which read
+    them. From a package, NuGet imports this file first, and the targets last. From a MiniDsl
+    checkout, the targets import it, in the app's body.
+
+    In a package this file takes the place of the props a Razor class library's pack writes, so it
+    imports what those would: the library's static web assets, which the pack writes beside it.
+  -->
+
+  <Import Project="$(MSBuildThisFileDirectory)Microsoft.AspNetCore.StaticWebAssetEndpoints.props" Condition="Exists('$(MSBuildThisFileDirectory)Microsoft.AspNetCore.StaticWebAssetEndpoints.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)Microsoft.AspNetCore.StaticWebAssets.props" Condition="Exists('$(MSBuildThisFileDirectory)Microsoft.AspNetCore.StaticWebAssets.props')" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- A language's host is often a console app, the stdio server; only its language runs here. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <!-- The worker imports _framework/dotnet.js by name: a worker has no import map. -->
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+    <!-- Trim only the framework: Newtonsoft, OmniSharp's models, Roslyn and GeneratedLanguage find members by reflection. -->
+    <TrimMode>partial</TrimMode>
+    <!-- The framework's own messages, in full: a check that fails shows its exception's message. -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <InvariantGlobalization Condition="'$(InvariantGlobalization)' == ''">true</InvariantGlobalization>
+    <SatelliteResourceLanguages Condition="'$(SatelliteResourceLanguages)' == ''">en</SatelliteResourceLanguages>
+    <!--
+      No symbols in the boot config. `dotnet run`'s server (WasmAppHost) serves files by extension and
+      has no type for .pdb, so in a Debug build the runtime's download of each one fails, and it stops.
+    -->
+    <CopyOutputSymbolsToOutputDirectory Condition="'$(CopyOutputSymbolsToOutputDirectory)' == ''">false</CopyOutputSymbolsToOutputDirectory>
+    <!-- The app's own symbols go in the boot config apart from the rest; it's often only Main. -->
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+</Project>

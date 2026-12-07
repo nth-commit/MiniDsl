@@ -17,38 +17,22 @@
                                in a tab of its own, and opens it on the server, where a run gets it.
 
     `dotnet run` serves the playground; `dotnet publish` writes it to publish/wwwroot as a static
-    site, for a host such as GitHub Pages. A package would carry this file in build/, where NuGet
-    imports it; from a MiniDsl checkout the app imports it, and it references the project itself.
+    site, for a host such as GitHub Pages. The package carries this file in build/, where NuGet
+    imports it, after MiniDsl.Playground.props and the app's own properties; from a MiniDsl checkout
+    the app imports it, and it imports the props and references the project itself.
   -->
 
+  <!-- From a MiniDsl checkout: the settings NuGet would import first, and the library itself. -->
+  <Import Project="$(MSBuildThisFileDirectory)MiniDsl.Playground.props" Condition="Exists('$(MSBuildThisFileDirectory)../MiniDsl.Playground.csproj')" />
   <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)../MiniDsl.Playground.csproj')">
     <ProjectReference Include="$(MSBuildThisFileDirectory)../MiniDsl.Playground.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <PlaygroundFileExtension Condition="'$(PlaygroundFileExtension)' == ''">.$(PlaygroundLanguage)</PlaygroundFileExtension>
     <PlaygroundName Condition="'$(PlaygroundName)' == ''">$(PlaygroundLanguage)</PlaygroundName>
     <PlaygroundTitle Condition="'$(PlaygroundTitle)' == ''">$(PlaygroundName) playground</PlaygroundTitle>
     <PlaygroundGenerateMain Condition="'$(PlaygroundGenerateMain)' == '' and '$(PlaygroundCreate)' != ''">true</PlaygroundGenerateMain>
-
-    <!-- A language's host is often a console app, the stdio server; only its language runs here. -->
-    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
-    <!-- The worker imports _framework/dotnet.js by name: a worker has no import map. -->
-    <WasmFingerprintAssets>false</WasmFingerprintAssets>
-    <!-- Trim only the framework: Newtonsoft, OmniSharp's models, Roslyn and GeneratedLanguage find members by reflection. -->
-    <TrimMode>partial</TrimMode>
-    <!-- The framework's own messages, in full: a check that fails shows its exception's message. -->
-    <UseSystemResourceKeys>false</UseSystemResourceKeys>
-    <InvariantGlobalization Condition="'$(InvariantGlobalization)' == ''">true</InvariantGlobalization>
-    <SatelliteResourceLanguages Condition="'$(SatelliteResourceLanguages)' == ''">en</SatelliteResourceLanguages>
-    <!--
-      No symbols in the boot config. `dotnet run`'s server (WasmAppHost) serves files by extension and
-      has no type for .pdb, so in a Debug build the runtime's download of each one fails, and it stops.
-    -->
-    <CopyOutputSymbolsToOutputDirectory Condition="'$(CopyOutputSymbolsToOutputDirectory)' == ''">false</CopyOutputSymbolsToOutputDirectory>
-    <!-- The app's own symbols go in the boot config apart from the rest; it's often only Main. -->
-    <DebugType>none</DebugType>
   </PropertyGroup>
 
   <Target Name="CheckPlayground" BeforeTargets="BeforeBuild">

@@ -4,7 +4,7 @@ A prototype Language Server Protocol server for any language MiniDsl compiles. I
 
 ## Use
 
-A language host is a console app that gives the server its grammar class and a call to `Compile<T>`:
+The server is [MiniDsl.LanguageServer on NuGet](https://www.nuget.org/packages/MiniDsl.LanguageServer). A language host references it, and is a console app that gives the server its grammar class and a call to `Compile<T>`:
 
 ```csharp
 var calc = GeneratedLanguage.Create(typeof(CalcGrammar), "calc", text => CalcGrammar.Compile<BoundProgram>(text, sweep: true));

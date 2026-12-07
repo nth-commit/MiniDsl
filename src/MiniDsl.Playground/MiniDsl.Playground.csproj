@@ -5,14 +5,36 @@
     runs in .NET on WebAssembly, in a Web Worker of the page. A language's playground is a
     WebAssembly app that references this and names its language (see build/MiniDsl.Playground.targets).
     As a Razor class library, its page files reach the app under _content/MiniDsl.Playground/, from
-    a project reference or a package alike. A package would carry build/ for NuGet to import.
+    a project reference or a package alike. The package carries build/ for NuGet to import.
   -->
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>MiniDsl.Playground</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- The package: the host, the page's files as static web assets, and build/. It depends on MiniDsl.LanguageServer. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>MiniDsl.Playground</PackageId>
+    <Authors>nth-commit</Authors>
+    <Description>A playground for a MiniDsl language: a static site with a Monaco editor, whose language server runs in the browser, in .NET on WebAssembly. A WebAssembly app references it and names its language and examples, and the build writes the site.</Description>
+    <PackageTags>lsp;playground;webassembly;monaco;dsl;minidsl</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/nth-commit/MiniDsl</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <!--
+      build/MiniDsl.Playground.props takes the place of the props the pack would write, which only
+      import the static web assets' props. A playground references the package itself, so it has
+      no props for buildTransitive/ or buildMultiTargeting/, which would bring a playground's
+      settings to a project that references one.
+    -->
+    <StaticWebAssetsDisableProjectBuildPropsFileGeneration>true</StaticWebAssetsDisableProjectBuildPropsFileGeneration>
+    <StaticWebAssetsDisableProjectBuildMultiTargetingPropsFileGeneration>true</StaticWebAssetsDisableProjectBuildMultiTargetingPropsFileGeneration>
+    <StaticWebAssetsDisableProjectBuildTransitivePropsFileGeneration>true</StaticWebAssetsDisableProjectBuildTransitivePropsFileGeneration>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +47,11 @@
 
   <ItemGroup>
     <None Include="build/**" Pack="true" PackagePath="build/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Nerdbank.GitVersioning" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>

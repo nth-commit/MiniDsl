@@ -391,6 +391,8 @@ The binder runs on every tree, broken or not, so every error shows at once. Each
 
 [src/MiniDsl.Playground](src/MiniDsl.Playground) makes a static site where a language's server runs in the browser, behind an editor. A DSL's playground is a small WebAssembly project; [samples/Calc.Playground](samples/Calc.Playground) is Calc's: `dotnet run --project samples/Calc.Playground`, then open http://localhost:5290. Each push to main publishes it to GitHub Pages, at https://nth-commit.github.io/MiniDsl/.
 
+The server and the playground are on NuGet too, as [MiniDsl.LanguageServer](https://www.nuget.org/packages/MiniDsl.LanguageServer) and [MiniDsl.Playground](https://www.nuget.org/packages/MiniDsl.Playground).
+
 ## Build errors
 
 | ID    | Meaning |

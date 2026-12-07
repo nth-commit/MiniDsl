@@ -10,11 +10,29 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>MiniDsl.LanguageServer</RootNamespace>
-    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- The package: the server library, for a language host to reference. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>MiniDsl.LanguageServer</PackageId>
+    <Authors>nth-commit</Authors>
+    <Description>A Language Server Protocol server for any language MiniDsl generates a compiler for: diagnostics, document symbols, semantic tokens, completion, go to definition and find references, with optional slower checks and runs. It runs over stdio, or over whole messages, as in a browser's Web Worker.</Description>
+    <PackageTags>lsp;language-server;dsl;parser;minidsl</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/nth-commit/MiniDsl</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="OmniSharp.Extensions.LanguageServer" />
+    <PackageReference Include="Nerdbank.GitVersioning" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

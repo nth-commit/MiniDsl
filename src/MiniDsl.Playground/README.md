@@ -39,18 +39,18 @@ A language's playground is a WebAssembly app that names the language. It needs n
 
 ## From a package
 
-MiniDsl.Playground isn't packed yet. A package would carry the page's files and `build/MiniDsl.Playground.targets`. A playground would then reference the package and drop the `Import`:
+The playground is [MiniDsl.Playground on NuGet](https://www.nuget.org/packages/MiniDsl.Playground). A playground references the package in place of the `Import`. The package depends on MiniDsl.LanguageServer, so it brings the server too:
 
 ```xml
-<PackageReference Include="MiniDsl.Playground" Version="…" />
+<PackageReference Include="MiniDsl.Playground" Version="1.0.0-beta.*" />
 ```
 
-NuGet imports a package's `build/<id>.targets` itself. The targets add a project reference to MiniDsl.Playground only when they sit in a checkout, next to the project.
+NuGet imports the package's `build/MiniDsl.Playground.props` before the app's own properties, and `build/MiniDsl.Playground.targets` after them. In a checkout, the app imports the targets, which import the props and add a project reference to MiniDsl.Playground.
 
 ## How it works
 
 - **The library.** MiniDsl.Playground is a Razor class library, so its page files (`app.js`, `lsp.js`, `worker.js`, `style.css`) reach the app under `_content/MiniDsl.Playground/`, from a project reference or a package alike.
-- **The build.** `build/MiniDsl.Playground.targets` writes the site's own files to a folder under `obj` and adds them as static web assets: `index.html` with the title in it and a hash of the page files in their URLs (`app.js?v=…`), so a browser loads them anew after a deploy that changes them, `playground.json` with the title, the language, the examples' names and their companions' names, each example as `examples/<name>.txt` and each companion beside it, and `.nojekyll`. It sets the WebAssembly properties the server needs: only the framework and the packages marked trimmable trimmed, and the other libraries kept whole, since Newtonsoft, OmniSharp's models, Roslyn and `GeneratedLanguage` find members by reflection, and the framework's own exception messages kept.
+- **The build.** `build/MiniDsl.Playground.targets` writes the site's own files to a folder under `obj` and adds them as static web assets: `index.html` with the title in it and a hash of the page files in their URLs (`app.js?v=…`), so a browser loads them anew after a deploy that changes them, `playground.json` with the title, the language, the examples' names and their companions' names, each example as `examples/<name>.txt` and each companion beside it, and `.nojekyll`. `build/MiniDsl.Playground.props` sets the WebAssembly properties the server needs, which the app can change: only the framework and the packages marked trimmable trimmed, and the other libraries kept whole, since Newtonsoft, OmniSharp's models, Roslyn and `GeneratedLanguage` find members by reflection, and the framework's own exception messages kept.
 - **The worker.** The page starts `worker.js` as a module worker. The worker starts .NET, runs `Main`, which names the language, and calls `PlaygroundHost.Start`. That makes a `MessageServer` (see [MiniDsl.LanguageServer](../MiniDsl.LanguageServer)). The page and the worker pass each LSP message as a string.
 - **Companions.** Each example opens on the server as a document of its own name, `/playground/<name>`, so a language that reads the name sees the example's: Nosfy names a rule set's class after its file. An example's companions open with it, each with the LSP language ID that Monaco gives its extension, such as `csharp`. The server keeps them apart from the language's documents, and a run gets them as `RunRequest.OtherFiles`. The build writes each as `examples/<example>/<name>.txt`. Monaco only colors a companion's text; nothing checks it until a run.
 - **Runs.** The page shows Run when the server's `initialize` result says `run` in its experimental capabilities. Run sends `minidsl/run` for the document and shows the output, in red when the run failed. The server has the latest text, since each change went before the request.
