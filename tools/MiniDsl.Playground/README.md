@@ -20,7 +20,7 @@ The app runs each server from its own build output with the dotnet that runs the
 
 ## What it shows
 
-- **Diagnostics** as squiggles and in the Problems panel, with each problem's stage and code.
+- **Diagnostics** as squiggles and in the Problems panel, with each problem's stage and code. Nosfy's server also publishes the C# errors in a file's code blocks and its package restore errors, about a second after typing stops.
 - **Symbols** in the Outline panel and with Cmd+Shift+O. Click one to go to its name.
 - **Semantic tokens** color the text. Monaco's own tokenizer only finds `//` comments.
 - **Completion** with Ctrl+Space, or as you type a word.

@@ -9,9 +9,10 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 namespace MiniDsl.LspProbe
 {
     /// <summary>
-    /// <c>LspProbe FILE LANGUAGE [--complete LINE:COL]... [--definition LINE:COL]... -- SERVER [ARGS]</c>:
+    /// <c>LspProbe FILE LANGUAGE [--wait SECONDS] [--complete LINE:COL]... [--definition LINE:COL]... -- SERVER [ARGS]</c>:
     /// starts the server, opens the file as LANGUAGE, and prints what the server gives for it. Lines
-    /// and columns count from 1, as an editor shows them.
+    /// and columns count from 1, as an editor shows them. With --wait, the diagnostics are the last
+    /// the server published in that time, for a server that publishes again after a slower check.
     /// </summary>
     public static class Program
     {
@@ -20,7 +21,7 @@ namespace MiniDsl.LspProbe
             var split = Array.IndexOf(args, "--");
             if (split < 2 || split == args.Length - 1)
             {
-                Console.Error.WriteLine("Usage: LspProbe FILE LANGUAGE [--complete LINE:COL]... [--definition LINE:COL]... -- SERVER [ARGS]");
+                Console.Error.WriteLine("Usage: LspProbe FILE LANGUAGE [--wait SECONDS] [--complete LINE:COL]... [--definition LINE:COL]... -- SERVER [ARGS]");
                 return 2;
             }
 
@@ -29,11 +30,20 @@ namespace MiniDsl.LspProbe
             var language = options[1];
             var completions = Positions(options, "--complete");
             var definitions = Positions(options, "--definition");
+            var wait = Array.IndexOf(options, "--wait") is var at and >= 0 && at + 1 < options.Length ? double.Parse(options[at + 1], System.Globalization.CultureInfo.InvariantCulture) : 0;
             var uri = DocumentUri.FromFileSystemPath(path);
             var text = await File.ReadAllTextAsync(path);
 
             await using var session = await LspSession.StartAsync(args[split + 1], args[(split + 2)..]);
+            var started = System.Diagnostics.Stopwatch.StartNew();
             var diagnostics = await session.OpenAsync(uri, language, text);
+            if (wait > 0)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(wait));
+                diagnostics = await session.DiagnosticsAsync(uri, _ => true);
+                Console.WriteLine($"Waited {started.Elapsed.TotalSeconds:0.0} s for the server's last diagnostics.");
+            }
+
             Console.WriteLine($"Diagnostics ({diagnostics.Diagnostics.Count()}):");
             foreach (var diagnostic in diagnostics.Diagnostics)
             {

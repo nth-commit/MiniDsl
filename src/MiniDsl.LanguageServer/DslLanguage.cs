@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Threading;
+using System.Threading.Tasks;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 namespace MiniDsl.LanguageServer
@@ -43,6 +45,19 @@ namespace MiniDsl.LanguageServer
         /// the cursor's offset.
         /// </summary>
         public Func<string, DocumentAnalysis, int, IEnumerable<CompletionItem>> CompleteTerminal { get; init; } = (_, _, _) => Array.Empty<CompletionItem>();
+
+        /// <summary>
+        /// Problems that take longer to find than a compile, such as errors in code that the
+        /// language embeds; none by default. The server runs it off the request path, once the
+        /// text has gone unchanged for <see cref="CheckDelay"/>, and publishes its problems with
+        /// the compile's. A change cancels a check that is running, and moves the last check's
+        /// problems with the text until the next check replaces them. It gets the document's
+        /// path, its text and the token that cancels it.
+        /// </summary>
+        public Func<string, string, CancellationToken, Task<ImmutableArray<TextProblem>>>? Check { get; init; }
+
+        /// <summary>How long the text must go unchanged before <see cref="Check"/> runs.</summary>
+        public TimeSpan CheckDelay { get; init; } = TimeSpan.FromMilliseconds(300);
     }
 
     /// <summary>A semantic token type and its modifiers, from the server's legend (<see cref="Highlighting.Legend"/>).</summary>

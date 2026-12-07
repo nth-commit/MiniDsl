@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -28,7 +30,7 @@ namespace MiniDsl.LanguageServer.Server
 
         public override Task<Unit> Handle(DidOpenTextDocumentParams request, CancellationToken cancellationToken)
         {
-            Publish(request.TextDocument.Uri, request.TextDocument.Version, _workspace.Update(request.TextDocument.Uri, request.TextDocument.Text));
+            Update(request.TextDocument.Uri, request.TextDocument.Version, request.TextDocument.Text);
             return Unit.Task;
         }
 
@@ -37,7 +39,7 @@ namespace MiniDsl.LanguageServer.Server
             // Full sync: the last change holds the whole text.
             if (request.ContentChanges.LastOrDefault() is { } change)
             {
-                Publish(request.TextDocument.Uri, request.TextDocument.Version, _workspace.Update(request.TextDocument.Uri, change.Text));
+                Update(request.TextDocument.Uri, request.TextDocument.Version, change.Text);
             }
 
             return Unit.Task;
@@ -59,12 +61,47 @@ namespace MiniDsl.LanguageServer.Server
             Save = new SaveOptions { IncludeText = false },
         };
 
+        /// <summary>Compiles the new text and publishes its problems, then starts a check of it when the language has one.</summary>
+        private void Update(DocumentUri uri, int? version, string text)
+        {
+            var (document, check) = _workspace.Update(uri, text);
+            Publish(uri, version, document);
+            if (_workspace.Language.Check is { } run)
+            {
+                _ = Task.Run(() => CheckAsync(uri, version, document, run, check));
+            }
+        }
+
+        private async Task CheckAsync(DocumentUri uri, int? version, Document document, Func<string, string, CancellationToken, Task<ImmutableArray<TextProblem>>> run, CancellationToken check)
+        {
+            ImmutableArray<TextProblem> problems;
+            try
+            {
+                await Task.Delay(_workspace.Language.CheckDelay, check).ConfigureAwait(false);
+                problems = await run(uri.GetFileSystemPath(), document.Text, check).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (check.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                problems = ImmutableArray.Create(new TextProblem("Check", new TextSpan(0, 0), $"The {_workspace.Language.Id} check failed: {exception.GetBaseException().Message}", true, null));
+            }
+
+            if (!check.IsCancellationRequested && _workspace.Checked(uri, document, problems))
+            {
+                Publish(uri, version, document);
+            }
+        }
+
+        /// <summary>The compile's problems, then the latest check's.</summary>
         private void Publish(DocumentUri uri, int? version, Document document) =>
             _server.TextDocument.PublishDiagnostics(new PublishDiagnosticsParams
             {
                 Uri = uri,
                 Version = version,
-                Diagnostics = new Container<Diagnostic>(Diagnostics.Of(document)),
+                Diagnostics = new Container<Diagnostic>(Diagnostics.Of(document).Concat(_workspace.CheckedProblems(uri).Select(p => Diagnostics.Of(document, p)))),
             });
     }
 

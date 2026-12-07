@@ -11,7 +11,7 @@ var calc = GeneratedLanguage.Create(typeof(CalcGrammar), "calc", text => CalcGra
 await DslServer.RunOverStdioAsync(calc);
 ```
 
-[samples/Calc.LanguageServer](../../samples/Calc.LanguageServer) runs Calc. Nosfy's host is `src/Nosfy.LanguageServer` in the Nosfy repository. A host can set the optional hooks of `DslLanguage` with `with`: the kind of each symbol, the semantic token of a named terminal from the nodes around it, and completions for a named terminal, such as the variables a `Name` can be.
+[samples/Calc.LanguageServer](../../samples/Calc.LanguageServer) runs Calc. Nosfy's host is `src/Nosfy.LanguageServer` in the Nosfy repository. A host can set the optional hooks of `DslLanguage` with `with`: the kind of each symbol, the semantic token of a named terminal from the nodes around it, completions for a named terminal, such as the variables a `Name` can be, and a slower check of the document.
 
 [tools/MiniDsl.Playground](../../tools/MiniDsl.Playground) runs the servers behind a Monaco editor in a browser, with Calc and, given a Nosfy checkout, Nosfy.
 
@@ -21,9 +21,12 @@ await DslServer.RunOverStdioAsync(calc);
 dotnet run --project tools/MiniDsl.LspProbe -- samples/Calc.LanguageServer/examples/broken.calc calc --complete 7:7 --definition 3:11 -- dotnet samples/Calc.LanguageServer/bin/Debug/net10.0/Calc.LanguageServer.dll
 ```
 
+`--wait SECONDS` prints the last diagnostics the server published in that time, for a server with a slower check.
+
 ## What it does
 
 - **Diagnostics.** Each `Problem` is a diagnostic. Its `Span` becomes an LSP range: lines end at `\n`, `\r\n` or `\r`, and a character counts UTF-16 code units, as LSP and .NET strings both do. An error is an Error and a warning a Warning, the `Stage` is in the source (`calc syntax`), and the `Code` is the diagnostic's code.
+- **Slower checks.** A host can set `Check` for problems that take longer to find than a compile, such as errors in code the language embeds. The server runs it once the text has gone unchanged for `CheckDelay` (300 ms), off the request path, and publishes its problems after the compile's. A change cancels a check that is running. Until the next check finishes, the last check's problems move with the text: the server finds the changed region between the old and new text, keeps problems before it, moves those after it, and drops those inside it.
 - **Document symbols.** A symbol for each node of a production that `[GeneratedCompiler]`'s `Sections` names, nested as the nodes are: the file, selectors and rules in Nosfy, the program and statements in Calc. A symbol's name is its first line, and its selection is its first named terminal, such as the Name in `let x = 1`.
 - **Semantic tokens.** A keyword is a keyword and punctuation an operator. A named terminal is what the host says, from the nodes around it, or else a number, a string or a variable by its terminal's name. A token over several lines gives one token for each line.
 - **Completion.** The server cuts the text at the start of the word being typed and puts a word there. It asks the generated `ExpectedAt(text, offset)` what the parser tests at that word. A quoted literal is a keyword or punctuation to insert. A named terminal goes to the host. The word keeps the line's indentation for a lexer that drops blank lines, such as Nosfy's.

@@ -1,26 +1,95 @@
-using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 
 namespace MiniDsl.LanguageServer.Server
 {
-    /// <summary>The open documents, each compiled from its latest text.</summary>
+    /// <summary>
+    /// The open documents, each compiled from its latest text, with the problems of each one's
+    /// latest check (<see cref="DslLanguage.Check"/>), moved to the latest text.
+    /// </summary>
     public sealed class Workspace
     {
-        private readonly ConcurrentDictionary<DocumentUri, Document> _documents = new();
+        private readonly object _lock = new();
+        private readonly Dictionary<DocumentUri, Entry> _entries = new();
 
         public Workspace(DslLanguage language) => Language = language;
 
         public DslLanguage Language { get; }
 
-        public Document Update(DocumentUri uri, string text)
+        /// <summary>
+        /// Compiles the document's new text. The last check's problems move with the change, and
+        /// those in the changed text drop. A check that is running is cancelled.
+        /// </summary>
+        /// <returns>The document, and a token that a check of this text should stop on.</returns>
+        public (Document Document, CancellationToken Check) Update(DocumentUri uri, string text)
         {
             var document = Document.Compile(Language, text);
-            _documents[uri] = document;
-            return document;
+            lock (_lock)
+            {
+                var problems = ImmutableArray<TextProblem>.Empty;
+                if (_entries.TryGetValue(uri, out var previous))
+                {
+                    previous.Check.Cancel();
+                    var change = TextChange.Between(previous.Document.Text, text);
+                    problems = previous.Checked
+                        .Select(p => change.Map(p.Span) is { } span ? p with { Span = span } : null)
+                        .OfType<TextProblem>()
+                        .ToImmutableArray();
+                }
+
+                var entry = new Entry(document, problems, new CancellationTokenSource());
+                _entries[uri] = entry;
+                return (document, entry.Check.Token);
+            }
         }
 
-        public Document? Get(DocumentUri uri) => _documents.TryGetValue(uri, out var document) ? document : null;
+        /// <summary>Keeps a check's problems, if the document is still the one checked.</summary>
+        /// <returns>Whether it was.</returns>
+        public bool Checked(DocumentUri uri, Document document, ImmutableArray<TextProblem> problems)
+        {
+            lock (_lock)
+            {
+                if (!_entries.TryGetValue(uri, out var entry) || entry.Document != document)
+                {
+                    return false;
+                }
 
-        public void Close(DocumentUri uri) => _documents.TryRemove(uri, out _);
+                _entries[uri] = entry with { Checked = problems };
+                return true;
+            }
+        }
+
+        public Document? Get(DocumentUri uri)
+        {
+            lock (_lock)
+            {
+                return _entries.TryGetValue(uri, out var entry) ? entry.Document : null;
+            }
+        }
+
+        /// <summary>The problems of the document's latest check, placed in its latest text.</summary>
+        public ImmutableArray<TextProblem> CheckedProblems(DocumentUri uri)
+        {
+            lock (_lock)
+            {
+                return _entries.TryGetValue(uri, out var entry) ? entry.Checked : ImmutableArray<TextProblem>.Empty;
+            }
+        }
+
+        public void Close(DocumentUri uri)
+        {
+            lock (_lock)
+            {
+                if (_entries.Remove(uri, out var entry))
+                {
+                    entry.Check.Cancel();
+                }
+            }
+        }
+
+        private sealed record Entry(Document Document, ImmutableArray<TextProblem> Checked, CancellationTokenSource Check);
     }
 }

@@ -16,21 +16,23 @@ using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
 namespace MiniDsl.LspProbe
 {
     /// <summary>
-    /// A language server process and an LSP client talking to it over the process's standard
-    /// input and output, as an editor does.
+    /// An LSP client talking to a language server, as an editor does: a server process over its
+    /// standard input and output, or a server on a pair of streams.
     /// </summary>
     public sealed class LspSession : IAsyncDisposable
     {
-        private readonly Process _process;
+        private readonly Process? _process;
         private readonly ConcurrentDictionary<DocumentUri, TaskCompletionSource<PublishDiagnosticsParams>> _diagnostics = new();
+        private readonly object _publishedLock = new();
+        private readonly Dictionary<DocumentUri, PublishDiagnosticsParams> _latest = new();
+        private TaskCompletionSource _published = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private LspSession(Process process, LanguageClient client)
+        private LspSession(Process? process)
         {
             _process = process;
-            Client = client;
         }
 
-        public LanguageClient Client { get; }
+        public LanguageClient Client { get; private set; } = null!;
 
         /// <summary>What the server wrote to its standard error.</summary>
         public string Errors { get; private set; } = "";
@@ -51,10 +53,25 @@ namespace MiniDsl.LspProbe
             }
 
             var process = Process.Start(start) ?? throw new InvalidOperationException($"Couldn't start {command}");
-            LspSession? session = null;
-            var client = LanguageClient.Create(options => options
-                .WithInput(process.StandardOutput.BaseStream)
-                .WithOutput(process.StandardInput.BaseStream)
+            var session = new LspSession(process);
+            _ = Task.Run(async () => session.Errors = await process.StandardError.ReadToEndAsync(), cancellationToken);
+            await session.InitializeAsync(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, cancellationToken).ConfigureAwait(false);
+            return session;
+        }
+
+        /// <summary>Initializes a server that reads <paramref name="serverInput"/> and writes <paramref name="serverOutput"/>, such as one in this process.</summary>
+        public static async Task<LspSession> ConnectAsync(System.IO.Stream serverOutput, System.IO.Stream serverInput, CancellationToken cancellationToken = default)
+        {
+            var session = new LspSession(null);
+            await session.InitializeAsync(serverOutput, serverInput, cancellationToken).ConfigureAwait(false);
+            return session;
+        }
+
+        private async Task InitializeAsync(System.IO.Stream input, System.IO.Stream output, CancellationToken cancellationToken)
+        {
+            Client = LanguageClient.Create(options => options
+                .WithInput(input)
+                .WithOutput(output)
                 .WithRootUri(DocumentUri.FromFileSystemPath(Environment.CurrentDirectory))
                 .WithCapability(new DocumentSymbolCapability { HierarchicalDocumentSymbolSupport = true })
                 .WithCapability(new CompletionCapability())
@@ -68,14 +85,49 @@ namespace MiniDsl.LspProbe
                     Formats = new Container<SemanticTokenFormat>(SemanticTokenFormat.Relative),
                 })
                 .WithCapability(new PublishDiagnosticsCapability())
-                .OnPublishDiagnostics(published =>
+                .OnPublishDiagnostics(Published));
+            await Client.Initialize(cancellationToken).ConfigureAwait(false);
+        }
+
+        private void Published(PublishDiagnosticsParams published)
+        {
+            _diagnostics.GetOrAdd(published.Uri, _ => new TaskCompletionSource<PublishDiagnosticsParams>()).TrySetResult(published);
+            lock (_publishedLock)
+            {
+                _latest[published.Uri] = published;
+                _published.TrySetResult();
+                _published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        /// <summary>
+        /// Waits until the latest diagnostics the server published for a document pass
+        /// <paramref name="until"/>, as a server that publishes again after a slower check does.
+        /// </summary>
+        public async Task<PublishDiagnosticsParams> DiagnosticsAsync(DocumentUri uri, Func<PublishDiagnosticsParams, bool> until, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        {
+            var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(30));
+            while (true)
+            {
+                Task next;
+                lock (_publishedLock)
                 {
-                    session!._diagnostics.GetOrAdd(published.Uri, _ => new TaskCompletionSource<PublishDiagnosticsParams>()).TrySetResult(published);
-                }));
-            session = new LspSession(process, client);
-            _ = Task.Run(async () => session.Errors = await process.StandardError.ReadToEndAsync(), cancellationToken);
-            await client.Initialize(cancellationToken).ConfigureAwait(false);
-            return session;
+                    if (_latest.TryGetValue(uri, out var latest) && until(latest))
+                    {
+                        return latest;
+                    }
+
+                    next = _published.Task;
+                }
+
+                var left = deadline - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero)
+                {
+                    throw new TimeoutException($"The server published no diagnostics for {uri} that passed the test");
+                }
+
+                await next.WaitAsync(left, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <summary>Opens a document, and gives the diagnostics the server publishes for it.</summary>
@@ -167,7 +219,10 @@ namespace MiniDsl.LspProbe
             {
                 await Client.Shutdown().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Client.SendExit();
-                await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                if (_process != null)
+                {
+                    await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                }
             }
             catch (Exception)
             {
@@ -175,13 +230,13 @@ namespace MiniDsl.LspProbe
             }
             finally
             {
-                if (!_process.HasExited)
+                if (_process is { HasExited: false })
                 {
                     _process.Kill(entireProcessTree: true);
                 }
 
                 Client.Dispose();
-                _process.Dispose();
+                _process?.Dispose();
             }
         }
     }
