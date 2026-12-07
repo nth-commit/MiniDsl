@@ -341,6 +341,8 @@ Each node's problems are its own. `binding.Read<T>(node)` gives the node's value
 
 `binding.Read<T>(node)` reads a node: it binds now, or gives its result again. `T` is the case the node binds to, or a union that holds it. A node that reads itself, through others or not, is a cycle: while a node binds, `binding.IsEvaluating(node)` is true and `binding.Evaluating` gives the path, outermost first. Reading a node that is binding throws, so a language that allows a cycle checks first and reports it. `binding.Evaluated` gives the order the nodes finished in, each after the nodes it read.
 
+`binding.Read<T>(node, span)` reads a node for a name in the text that refers to it, such as a variable's use and its declaration. The compilation keeps each such read in `References`: a `Reference` holds the name's `Span` and the `Target` node it names, in the order binding read them, so an editor can go from a name to its node and find the names of a node. [samples/Calc](samples/Calc) reads a let with the name that uses it.
+
 Scoping is the language's. `Context` names a type built once from the tree before anything binds, such as the names the text declares; the class implements `Prepare` to build it, and `binding.Context` gives it. It is built from the syntax alone, so it doesn't change as binding goes on. A name the text declares twice keeps the first in the context, and a node whose syntax holds the second reports it, so which node binds first changes no result. `Input` names a type the caller passes to `Compile<T>(text, input, sweep)` from outside the text, such as options; `Prepare` gets it too. `binding.Context` is internal, so the context's type can be internal too. [samples/Calc](samples/Calc) gives each statement a scope of the lets above it, so a statement can't see a `let` below it. Its program reads only the prints, and a `print` that uses a name reads that `let`'s statement, so a `let` nothing prints isn't checked without a sweep.
 
 ### Sections
@@ -380,6 +382,14 @@ var result = Calc.Compile(text, new Evaluator());
 The binder runs on every tree, broken or not, so every error shows at once. Each problem has the `Stage` that reported it: `Lexical` from `Lex`, `Syntax` from the parser, and `Semantic` from the binder. A line with an error from one stage gets no problems from the stages after it, so one mistake reports one error: a line `Lex` couldn't read gets no syntax error, and a line with a syntax error gets no semantic error. A binder that checks what the grammar leaves to it, such as the order of lines, reports with `problems.SyntaxError`.
 
 `problems.Warning` reports a warning, which doesn't make `Value` null. Each report takes an optional code of the reporter's own, for a tool that sorts problems by kind: Nosfy gives its NOSFY IDs. A new `Problems` is at the semantic stage, to test a binder on its own.
+
+## Editors
+
+`ExpectedAt(tokens, index)` gives the terminals the grammar lets stand at a token, as the grammar writes them: `'let'` for a literal, `Name` for a named terminal. The parser reads the tokens with that one read as a token the lexer couldn't read, which matches nothing, so every choice there tests each of its options, and collects the terminals it tests there, up to the first line that fails there. Misplaced-line attempts don't count. `[GeneratedCompiler]` adds `ExpectedAt(text, offset)`, which lexes the text and asks about the first token at the offset or after it, layout aside. An editor completes with it: it gives the text up to the cursor, with a word where the user types.
+
+[src/MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) is a prototype Language Server Protocol server for any `[GeneratedCompiler]` class: diagnostics, document symbols, semantic tokens, completion, go to definition and find references. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc.
+
+[tools/MiniDsl.Playground](tools/MiniDsl.Playground) is a page for trying the servers in a browser editor: `dotnet run --project tools/MiniDsl.Playground`, then open http://localhost:5288.
 
 ## Build errors
 

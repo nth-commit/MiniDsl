@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A Language Server Protocol server for any language MiniDsl compiles. A language host gives it
+    the grammar class and a call to the generated Compile<T>, and runs it over stdio. On each
+    change it compiles the whole document again: diagnostics, document symbols, semantic tokens,
+    completion, and go to definition and find references from the binder's references.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>MiniDsl.LanguageServer</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OmniSharp.Extensions.LanguageServer" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MiniDsl.LanguageServer.Tests" />
+  </ItemGroup>
+
+</Project>

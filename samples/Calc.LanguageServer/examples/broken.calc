@@ -1,0 +1,7 @@
+let x = 1 + 2
+let y = x + z
+print x + y
+print 1 +
+let ? = 3
+
+print 

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MiniDsl playground</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>MiniDsl playground</h1>
+    <label>Language <select id="language"></select></label>
+    <label>Example <select id="example"></select></label>
+    <button id="reset" type="button" title="Put the example's text back">Reset</button>
+    <span id="status" class="status">Loading…</span>
+  </header>
+  <main>
+    <div id="editor"></div>
+    <aside>
+      <section>
+        <h2>Outline</h2>
+        <ul id="outline" class="tree"></ul>
+      </section>
+      <section>
+        <h2>Problems <span id="problem-count" class="count"></span></h2>
+        <ul id="problems"></ul>
+      </section>
+      <section class="help">
+        <h2>Try</h2>
+        <ul>
+          <li><kbd>Ctrl</kbd>+<kbd>Space</kbd> completes what the grammar expects at the cursor.</li>
+          <li><kbd>F12</kbd> or <kbd>Cmd</kbd>-click goes to a name's definition.</li>
+          <li><kbd>Shift</kbd>+<kbd>F12</kbd> finds a name's references.</li>
+          <li><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> lists the symbols.</li>
+        </ul>
+      </section>
+    </aside>
+  </main>
+  <details id="traffic-panel">
+    <summary>LSP traffic <span id="traffic-summary" class="count"></span></summary>
+    <ol id="traffic"></ol>
+  </details>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
+  <script src="lsp.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

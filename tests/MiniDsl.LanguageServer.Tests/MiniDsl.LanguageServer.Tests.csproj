@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
+    <!-- Calc's language, for the features; its server, run as a process over stdio. -->
+    <ProjectReference Include="../../samples/Calc.LanguageServer/Calc.LanguageServer.csproj" />
+    <!-- The LSP client that drives the server. -->
+    <ProjectReference Include="../../tools/MiniDsl.LspProbe/MiniDsl.LspProbe.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

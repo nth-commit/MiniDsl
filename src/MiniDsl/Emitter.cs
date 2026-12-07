@@ -680,6 +680,29 @@ namespace MiniDsl
                 public static Result Parse(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens) => new Parser(tokens).Run();
 
                 /// <summary>
+                /// The terminals the grammar lets stand at token <paramref name="index"/>, as the
+                /// grammar writes them: <c>'let'</c> for a literal, <c>Name</c> for a named terminal,
+                /// <c>{{GrammarAnalysis.EndOfFile}}</c> for the end of the input. They are the ones the parser
+                /// tests there, in the order it first tests them, while it parses <paramref name="tokens"/>
+                /// with that token read as one the lexer couldn't read, up to the first line that
+                /// fails there: they hold for the tokens before it. An editor completes with them.
+                /// </summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int index)
+                {
+                    // The token there reads as one the lexer couldn't read, which matches nothing, so
+                    // every choice tests each of its options there.
+                    var read = new global::System.Collections.Generic.List<{{Token}}>(tokens);
+                    if (index >= 0 && index < read.Count - 1)
+                    {
+                        read[index] = new {{Token}}(TokenKind.Error, read[index].Text, read[index].Span);
+                    }
+
+                    var parser = new Parser(read, index);
+                    parser.Run();
+                    return parser.Expected;
+                }
+
+                /// <summary>
                 /// Binds every item, so each reports its own errors, and gives the results in order;
                 /// null when any item gives null. A node with parts that can fail binds its list
                 /// with this: <c>All(sum.Terms, Bind)</c>.
@@ -1675,6 +1698,8 @@ namespace MiniDsl
                     /// <summary>The nodes in the order they were first read, which is the order their problems are reported in: a node's before those of the nodes it reads.</summary>
                     private readonly global::System.Collections.Generic.List<Node> _read = new global::System.Collections.Generic.List<Node>();
 
+                    private readonly global::System.Collections.Generic.List<Reference> _references = new global::System.Collections.Generic.List<Reference>();
+
                     {{constructor}}
                 {{contextMember}}
                     /// <summary>The nodes being bound, outermost first: the path of a cycle.</summary>
@@ -1687,9 +1712,10 @@ namespace MiniDsl
                     /// Binds the tree under <paramref name="root"/>: the root, and what it reads; with
                     /// <paramref name="sweep"/>, every other node that binds on its own too, in tree
                     /// order. Gives the root's binding as <typeparamref name="T"/>, and reports the
-                    /// problems of every node that bound in <paramref name="problems"/>.
+                    /// problems of every node that bound in <paramref name="problems"/>, and the places
+                    /// the text named a node in <paramref name="references"/>.
                     /// </summary>
-                    internal static Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, Problems problems)
+                    internal static Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, Problems problems, global::System.Collections.Generic.List<Reference> references)
                         where T : notnull
                     {
                         var binding = new Binding({{prepared}});
@@ -1707,6 +1733,7 @@ namespace MiniDsl
                             }
                         }
 
+                        references.AddRange(binding._references);
                         return bound;
                     }
 
@@ -1762,6 +1789,19 @@ namespace MiniDsl
                         return section.Value.WithoutProblems().Select(As<T>);
                     }
 
+                    /// <summary>
+                    /// Reads <paramref name="node"/> as <see cref="Read{T}(Node)"/> does, for a name in the
+                    /// text at <paramref name="reference"/> that refers to it, such as a variable's use
+                    /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
+                    /// so an editor can go from the name to the node, and find the names of a node.
+                    /// </summary>
+                    public Bound<T> Read<T>(Node node, Span reference)
+                        where T : notnull
+                    {
+                        _references.Add(new Reference(reference, node));
+                        return Read<T>(node);
+                    }
+
                     /// <summary>The value as <typeparamref name="T"/>, looking inside unions.</summary>
                     private static T As<T>({{binds}} bound)
                     {
@@ -1788,8 +1828,11 @@ namespace MiniDsl
                 /// directly or through others, so a part nothing uses isn't checked.
                 /// </param>
                 public static Compilation<T> Compile<T>(string text{{inputParameter}}, bool sweep)
-                    where T : notnull =>
-                    Compile<T>(text, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems).TryGet(out var value) ? value : default);
+                    where T : notnull
+                {
+                    var references = new global::System.Collections.Generic.List<Reference>();
+                    return Compile<T>(text, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
+                }
 
                 """);
         }
@@ -1892,15 +1935,37 @@ namespace MiniDsl
                     TResult? Bind({{root}} root, Problems problems);
                 }
 
+                /// <summary>A place in the text that names a node: a name, and the node that declares it.</summary>
+                public sealed class Reference
+                {
+                    public Reference(Span span, Node target)
+                    {
+                        Span = span;
+                        Target = target;
+                    }
+
+                    /// <summary>Where the text names the node.</summary>
+                    public Span Span { get; }
+
+                    /// <summary>The node it names.</summary>
+                    public Node Target { get; }
+
+                    public override string ToString() => $"{Span} -> {Target}";
+                }
+
                 /// <summary>What <see cref="Compile{TResult}"/> gives: the tree, the binder's result, and the problems.</summary>
                 public sealed class Compilation<TResult>
                 {
-                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<Problem> problems)
+                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                     {
                         Syntax = syntax;
                         Value = value;
                         Problems = problems;
+                        References = references ?? global::System.Array.Empty<Reference>();
                     }
+
+                    /// <summary>The places the text names a node, in the order binding read them: each read that gave a span.</summary>
+                    public global::System.Collections.Generic.IReadOnlyList<Reference> References { get; }
 
                     /// <summary>The tree, always there, with Error and Misplaced nodes where the text is broken.</summary>
                     public {{root}} Syntax { get; }
@@ -1927,7 +1992,26 @@ namespace MiniDsl
                 /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result: for a language whose binder isn't written yet.</summary>
                 public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text, (root, _) => root);
 
-                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, Problems, TResult?> bind)
+                /// <summary>
+                /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
+                /// that starts at <paramref name="offset"/> or after it, layout aside: see
+                /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{Token}, int)"/>.
+                /// An editor gives it the text up to the cursor and the word being typed there.
+                /// </summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
+                {
+                    var tokens = Lex(text, new Problems { Stage = Stage.Lexical });
+                    var index = 0;
+                    while (index < tokens.Count - 1
+                        && (tokens[index].Span.Start < offset || Matches(tokens[index], "{{Newline}}") || Matches(tokens[index], "{{Indent}}") || Matches(tokens[index], "{{Dedent}}")))
+                    {
+                        index++;
+                    }
+
+                    return ExpectedAt(tokens, index);
+                }
+
+                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
                     var problems = new Problems { Stage = Stage.Lexical };
                     var parse = Parse(Lex(text, problems));
@@ -1940,7 +2024,7 @@ namespace MiniDsl
                     problems.Stage = Stage.Semantic;
                     var value = bind(syntax, problems);
                     var kept = OnePerLine(text, problems.Reported);
-                    return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept);
+                    return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
                 }
 
                 /// <summary>
@@ -1991,6 +2075,7 @@ namespace MiniDsl
 
         private void Runtime()
         {
+            var named = string.Join(" or ", new[] { GrammarAnalysis.EndOfFile }.Concat(_kinds.Keys.OrderBy(k => k, StringComparer.Ordinal)).Select(Quote));
             Lines($$"""
                 /// <summary>A syntax error that abandons the line: what was expected at a token.</summary>
                 private sealed class Failure : global::System.Exception
@@ -2045,7 +2130,34 @@ namespace MiniDsl
                     /// <summary>Where the last recovery stopped: a failure there follows from the last one, and isn't reported.</summary>
                     private int _quiet = -1;
 
-                    public Parser(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens) => _tokens = tokens;
+                    /// <summary>The token whose tests <see cref="Expected"/> collects; -1 for none.</summary>
+                    private readonly int _watch;
+
+                    private readonly global::System.Collections.Generic.List<string> _expected = new global::System.Collections.Generic.List<string>();
+
+                    /// <summary>Whether a line failed at the watched token or after it: what recovery tests there is no prediction.</summary>
+                    private bool _stopped;
+
+                    /// <summary>Stops collecting at a failure at the watched token or after it.</summary>
+                    private void Stop(int index)
+                    {
+                        if (_watch >= 0 && index >= _watch)
+                        {
+                            _stopped = true;
+                        }
+                    }
+
+                    public Parser(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int watch = -1)
+                    {
+                        _tokens = tokens;
+                        _watch = watch;
+                    }
+
+                    /// <summary>
+                    /// The terminals the parser tested at the watched token, in the order it first
+                    /// tested them, outside misplaced-line attempts: what the grammar lets stand there.
+                    /// </summary>
+                    public global::System.Collections.Generic.IReadOnlyList<string> Expected => _expected;
 
                     public Result Run()
                     {
@@ -2145,8 +2257,15 @@ namespace MiniDsl
 
                     private {{Token}} Peek(int k) => _tokens[global::System.Math.Min(_pos + k, _tokens.Count - 1)];
 
-                    private bool At(int k, string terminal) =>
-                        terminal == "{{GrammarAnalysis.EndOfFile}}" ? IsEnd(Peek(k)) : Matches(Peek(k), terminal);
+                    private bool At(int k, string terminal)
+                    {
+                        if (_pos + k == _watch && _trying == 0 && !_stopped && (terminal[0] == '\'' || terminal is {{named}}) && !_expected.Contains(terminal))
+                        {
+                            _expected.Add(terminal);
+                        }
+
+                        return terminal == "{{GrammarAnalysis.EndOfFile}}" ? IsEnd(Peek(k)) : Matches(Peek(k), terminal);
+                    }
 
                     private static bool IsLayout({{Token}} token) =>
                         IsEnd(token) || Matches(token, "{{Newline}}") || Matches(token, "{{Indent}}") || Matches(token, "{{Dedent}}");
@@ -2290,6 +2409,8 @@ namespace MiniDsl
                             throw failure;
                         }
 
+                        Stop(failure.Index);
+
                         var quiet = _quiet;
                         var read = into.GetRange(mark, into.Count - mark);
                         into.RemoveRange(mark, into.Count - mark);
@@ -2360,6 +2481,8 @@ namespace MiniDsl
                         {
                             throw failure;
                         }
+
+                        Stop(failure.Index);
 
                         var quiet = _quiet;
                         while (!IsEnd(Peek(0)) && _depth >= depth)
@@ -2508,6 +2631,8 @@ namespace MiniDsl
                         {
                             throw failure;
                         }
+
+                        Stop(failure.Index);
 
                         var quiet = _quiet;
                         var start = _pos;

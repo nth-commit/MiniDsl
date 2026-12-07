@@ -64,12 +64,13 @@ namespace Calc
         };
 
         /// <summary>
-        /// A name's value: it reads the let it refers to, which binds that let now if nothing has.
+        /// A name's value: it reads the let it refers to, which binds that let now if nothing has,
+        /// and gives the name's span, so the compilation keeps the name as a reference to the let.
         /// A failed let fails the name, with no error of its own: the error is the let's. A let
         /// only sees lets above it, so reading one is never a cycle.
         /// </summary>
         private static Bound<int> Variable(NameToken name, Scope scope, Binding binding) =>
-            scope.Let(name.Text) is { } let ? binding.Read<BoundLet>(let).Select(bound => bound.Value)
+            scope.Let(name.Text) is { } let ? binding.Read<BoundLet>(let, name.Span).Select(bound => bound.Value)
             : scope.IsAssigned(name.Text) ? Bound<int>.Error(name.Span, $"'{name.Text}' is assigned below; assign it before using it")
             : Bound<int>.Error(name.Span, $"No variable is named '{name.Text}'");
     }

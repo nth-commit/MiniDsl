@@ -14,37 +14,48 @@ namespace Calc
 
         private static partial string? FoundLabel(Token token) => null;
 
-        /// <summary>Words split by spaces, a line per statement. A word that isn't a keyword, a number, a name, = or + can't be read.</summary>
+        /// <summary>
+        /// Words split by spaces, a line per statement; blank lines and extra spaces are skipped. A
+        /// word that isn't a keyword, a number, a name, = or + can't be read.
+        /// </summary>
         private static partial IReadOnlyList<Token> Lex(string text, Problems problems)
         {
             var tokens = new List<Token>();
             var at = 0;
             foreach (var line in text.Split('\n'))
             {
-                if (tokens.Count > 0)
+                // A line ends with the \n before the next; the first word of a line after another starts a new statement.
+                var newline = at - 1;
+                var first = true;
+                foreach (var word in line.Split(' ', '\r'))
                 {
-                    tokens.Add(new Token(TokenKind.Newline, "\n", new Span(at - 1, 1)));
-                }
-
-                foreach (var word in line.Split(' '))
-                {
-                    var span = new Span(at, word.Length);
-                    var kind = word is "let" or "print" ? TokenKind.Keyword
-                        : word is "=" or "+" ? TokenKind.Punctuation
-                        : word.Length > 0 && char.IsDigit(word[0]) ? TokenKind.Number
-                        : word.Length > 0 && char.IsLetter(word[0]) ? TokenKind.Name
-                        : TokenKind.Error;
-                    if (kind == TokenKind.Error)
+                    if (word.Length > 0)
                     {
-                        problems.Error(span, $"Can't read '{word}'");
+                        if (first && tokens.Count > 0)
+                        {
+                            tokens.Add(new Token(TokenKind.Newline, "\n", new Span(newline, 1)));
+                        }
+
+                        first = false;
+                        var span = new Span(at, word.Length);
+                        var kind = word is "let" or "print" ? TokenKind.Keyword
+                            : word is "=" or "+" ? TokenKind.Punctuation
+                            : char.IsDigit(word[0]) ? TokenKind.Number
+                            : char.IsLetter(word[0]) ? TokenKind.Name
+                            : TokenKind.Error;
+                        if (kind == TokenKind.Error)
+                        {
+                            problems.Error(span, $"Can't read '{word}'");
+                        }
+
+                        tokens.Add(new Token(kind, word, span));
                     }
 
-                    tokens.Add(new Token(kind, word, span));
                     at += word.Length + 1;
                 }
             }
 
-            tokens.Add(new Token(TokenKind.EndOfFile, "", new Span(at, 0)));
+            tokens.Add(new Token(TokenKind.EndOfFile, "", new Span(text.Length, 0)));
             return tokens;
         }
     }

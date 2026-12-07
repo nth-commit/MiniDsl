@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    An LSP client for trying a MiniDsl language server from the command line: it starts the
+    server, opens a file, and prints the diagnostics, symbols, semantic tokens, completions and
+    definitions the server gives. The tests drive the Calc server with its LspSession.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>MiniDsl.LspProbe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OmniSharp.Extensions.LanguageClient" />
+  </ItemGroup>
+
+</Project>

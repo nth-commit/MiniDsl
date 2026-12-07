@@ -49,6 +49,35 @@ namespace MiniDsl.Tests
                 Run("print a", "print 1 +", "print ? + b"));
         }
 
+        /// <summary>Blank lines, extra spaces and \r are skipped, as an editor's file has them.</summary>
+        [Fact]
+        public void Skips_blank_lines_and_extra_spaces()
+        {
+            Assert.Equal("3", Run("let x =  1", "", "print x + 2\r", ""));
+        }
+
+        /// <summary>What the grammar lets stand at a token: the terminals the parser tests there, as the grammar writes them.</summary>
+        [Theory]
+        [InlineData("x", 0, "'let' 'print'")]
+        [InlineData("let x = y", 8, "Number Name")]
+        [InlineData("print 1 x", 8, "'+' NEWLINE")]
+        [InlineData("print 1\nlet", 8, "'let' 'print'")]
+        public void Expects_the_terminals_the_parser_tests_at_a_token(string text, int offset, string expected)
+        {
+            Assert.Equal(expected, string.Join(" ", Calc.CalcGrammar.ExpectedAt(text, offset)));
+        }
+
+        /// <summary>A name that reads its let is a reference to the let's statement.</summary>
+        [Fact]
+        public void Keeps_each_name_that_reads_a_let_as_a_reference()
+        {
+            var result = Calc.CalcGrammar.Compile<Calc.BoundProgram>("let x = 1\nprint x + x", sweep: true);
+
+            Assert.Equal(
+                "[16..17) -> Statement [0..9), [20..21) -> Statement [0..9)",
+                string.Join(", ", result.References));
+        }
+
         private static string Run(params string[] lines) => Calc.Program.Run(string.Join("\n", lines), sweep: false);
 
         private static string Sweep(params string[] lines) => Calc.Program.Run(string.Join("\n", lines), sweep: true);

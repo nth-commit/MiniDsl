@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    A page for trying MiniDsl's language servers in a browser editor. The page runs Monaco with
+    a small LSP client. The app starts a language server process for each page and relays LSP
+    messages between a WebSocket and the server's stdin and stdout.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>MiniDsl.Playground</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Built first, but run from its own output: a web app's output lacks the libraries a console app gets from NuGet. -->
+    <ProjectReference Include="../../samples/Calc.LanguageServer/Calc.LanguageServer.csproj" ReferenceOutputAssembly="false" />
+    <AssemblyMetadata Include="CalcServer" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../samples/Calc.LanguageServer/bin/$(Configuration)/net10.0/Calc.LanguageServer.dll'))" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../samples/Calc.LanguageServer/examples/broken.calc" Link="examples/broken.calc" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="examples/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

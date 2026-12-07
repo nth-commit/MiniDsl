@@ -502,6 +502,29 @@ namespace Demo
         public static Result Parse(global::System.Collections.Generic.IReadOnlyList<Token> tokens) => new Parser(tokens).Run();
 
         /// <summary>
+        /// The terminals the grammar lets stand at token <paramref name="index"/>, as the
+        /// grammar writes them: <c>'let'</c> for a literal, <c>Name</c> for a named terminal,
+        /// <c>end of file</c> for the end of the input. They are the ones the parser
+        /// tests there, in the order it first tests them, while it parses <paramref name="tokens"/>
+        /// with that token read as one the lexer couldn't read, up to the first line that
+        /// fails there: they hold for the tokens before it. An editor completes with them.
+        /// </summary>
+        public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<Token> tokens, int index)
+        {
+            // The token there reads as one the lexer couldn't read, which matches nothing, so
+            // every choice tests each of its options there.
+            var read = new global::System.Collections.Generic.List<Token>(tokens);
+            if (index >= 0 && index < read.Count - 1)
+            {
+                read[index] = new Token(TokenKind.Error, read[index].Text, read[index].Span);
+            }
+
+            var parser = new Parser(read, index);
+            parser.Run();
+            return parser.Expected;
+        }
+
+        /// <summary>
         /// Binds every item, so each reports its own errors, and gives the results in order;
         /// null when any item gives null. A node with parts that can fail binds its list
         /// with this: <c>All(sum.Terms, Bind)</c>.
@@ -830,7 +853,34 @@ namespace Demo
             /// <summary>Where the last recovery stopped: a failure there follows from the last one, and isn't reported.</summary>
             private int _quiet = -1;
 
-            public Parser(global::System.Collections.Generic.IReadOnlyList<Token> tokens) => _tokens = tokens;
+            /// <summary>The token whose tests <see cref="Expected"/> collects; -1 for none.</summary>
+            private readonly int _watch;
+
+            private readonly global::System.Collections.Generic.List<string> _expected = new global::System.Collections.Generic.List<string>();
+
+            /// <summary>Whether a line failed at the watched token or after it: what recovery tests there is no prediction.</summary>
+            private bool _stopped;
+
+            /// <summary>Stops collecting at a failure at the watched token or after it.</summary>
+            private void Stop(int index)
+            {
+                if (_watch >= 0 && index >= _watch)
+                {
+                    _stopped = true;
+                }
+            }
+
+            public Parser(global::System.Collections.Generic.IReadOnlyList<Token> tokens, int watch = -1)
+            {
+                _tokens = tokens;
+                _watch = watch;
+            }
+
+            /// <summary>
+            /// The terminals the parser tested at the watched token, in the order it first
+            /// tested them, outside misplaced-line attempts: what the grammar lets stand there.
+            /// </summary>
+            public global::System.Collections.Generic.IReadOnlyList<string> Expected => _expected;
 
             public Result Run()
             {
@@ -930,8 +980,15 @@ namespace Demo
 
             private Token Peek(int k) => _tokens[global::System.Math.Min(_pos + k, _tokens.Count - 1)];
 
-            private bool At(int k, string terminal) =>
-                terminal == "end of file" ? IsEnd(Peek(k)) : Matches(Peek(k), terminal);
+            private bool At(int k, string terminal)
+            {
+                if (_pos + k == _watch && _trying == 0 && !_stopped && (terminal[0] == '\'' || terminal is "end of file" or "NEWLINE" or "Name" or "Number") && !_expected.Contains(terminal))
+                {
+                    _expected.Add(terminal);
+                }
+
+                return terminal == "end of file" ? IsEnd(Peek(k)) : Matches(Peek(k), terminal);
+            }
 
             private static bool IsLayout(Token token) =>
                 IsEnd(token) || Matches(token, "NEWLINE") || Matches(token, "INDENT") || Matches(token, "DEDENT");
@@ -1075,6 +1132,8 @@ namespace Demo
                     throw failure;
                 }
 
+                Stop(failure.Index);
+
                 var quiet = _quiet;
                 var read = into.GetRange(mark, into.Count - mark);
                 into.RemoveRange(mark, into.Count - mark);
@@ -1145,6 +1204,8 @@ namespace Demo
                 {
                     throw failure;
                 }
+
+                Stop(failure.Index);
 
                 var quiet = _quiet;
                 while (!IsEnd(Peek(0)) && _depth >= depth)
@@ -1293,6 +1354,8 @@ namespace Demo
                 {
                     throw failure;
                 }
+
+                Stop(failure.Index);
 
                 var quiet = _quiet;
                 var start = _pos;
