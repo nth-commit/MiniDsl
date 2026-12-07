@@ -9,10 +9,11 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 namespace MiniDsl.LspProbe
 {
     /// <summary>
-    /// <c>LspProbe FILE LANGUAGE [--wait SECONDS] [--complete LINE:COL]... [--definition LINE:COL]... -- SERVER [ARGS]</c>:
+    /// <c>LspProbe FILE LANGUAGE [--wait SECONDS] [--complete LINE:COL]... [--definition LINE:COL]... [--run] -- SERVER [ARGS]</c>:
     /// starts the server, opens the file as LANGUAGE, and prints what the server gives for it. Lines
     /// and columns count from 1, as an editor shows them. With --wait, the diagnostics are the last
     /// the server published in that time, for a server that publishes again after a slower check.
+    /// With --run, it runs the file, for a server whose language has a run.
     /// </summary>
     public static class Program
     {
@@ -21,7 +22,7 @@ namespace MiniDsl.LspProbe
             var split = Array.IndexOf(args, "--");
             if (split < 2 || split == args.Length - 1)
             {
-                Console.Error.WriteLine("Usage: LspProbe FILE LANGUAGE [--wait SECONDS] [--complete LINE:COL]... [--definition LINE:COL]... -- SERVER [ARGS]");
+                Console.Error.WriteLine("Usage: LspProbe FILE LANGUAGE [--wait SECONDS] [--complete LINE:COL]... [--definition LINE:COL]... [--run] -- SERVER [ARGS]");
                 return 2;
             }
 
@@ -70,6 +71,23 @@ namespace MiniDsl.LspProbe
                 var targets = await session.DefinitionAsync(uri, position);
                 var references = await session.ReferencesAsync(uri, position);
                 Console.WriteLine($"Definition at {Show(position)}: {string.Join(" ", targets.Select(t => Show(t.Range)))}; references: {string.Join(" ", references.Select(r => Show(r.Range)))}");
+            }
+
+            if (options.Contains("--run"))
+            {
+                if (session.CanRun)
+                {
+                    var (output, succeeded) = await session.RunAsync(uri);
+                    Console.WriteLine($"Run ({(succeeded ? "succeeded" : "failed")}):");
+                    foreach (var line in output.Split('\n'))
+                    {
+                        Console.WriteLine($"  {line}");
+                    }
+                }
+                else
+                {
+                    Console.WriteLine("Run: the server's language has no run.");
+                }
             }
 
             return 0;

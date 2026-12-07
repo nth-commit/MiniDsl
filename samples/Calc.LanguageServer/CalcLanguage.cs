@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using MiniDsl.LanguageServer;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
@@ -7,8 +8,8 @@ namespace Calc.LanguageServer
 {
     /// <summary>
     /// Calc for the language server: the generated compiler, read by <see cref="GeneratedLanguage"/>,
-    /// with what only Calc knows: a let declares a variable, a print prints, and a name can be any
-    /// variable a let above the cursor assigns.
+    /// with what only Calc knows: a let declares a variable, a print prints, a name can be any
+    /// variable a let above the cursor assigns, and a run prints what each print prints.
     /// </summary>
     public static class CalcLanguage
     {
@@ -20,7 +21,21 @@ namespace Calc.LanguageServer
                     ? ((TokenClass)SemanticTokenType.Variable).With(SemanticTokenModifier.Declaration)
                     : null,
                 CompleteTerminal = (terminal, analysis, offset) => terminal == "Name" ? Variables(analysis, offset) : Enumerable.Empty<CompletionItem>(),
+                Run = (request, _) => Task.FromResult(Run(request.Text)),
             };
+
+        /// <summary>What each print prints, a line each; or, for a program with problems, each problem and its line, since it can't run.</summary>
+        public static RunResult Run(string text)
+        {
+            var result = CalcGrammar.Compile<BoundProgram>(text, sweep: true);
+            if (result.Problems.Count == 0 && result.Value is { } program)
+            {
+                return new RunResult(string.Join("\n", program.Printed), true);
+            }
+
+            var problems = result.Problems.Select(p => $"Line {text.Take(p.Span.Start).Count(c => c == '\n') + 1}: {p.Message}");
+            return new RunResult(string.Join("\n", problems.Prepend("The program has problems, so it can't run.")), false);
+        }
 
         private static bool IsLet(SyntaxNode statement) => statement.Tokens().FirstOrDefault()?.Terminal == "'let'";
 

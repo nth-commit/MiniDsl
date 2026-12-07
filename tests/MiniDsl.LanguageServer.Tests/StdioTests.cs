@@ -55,6 +55,18 @@ namespace MiniDsl.LanguageServer.Tests
             Assert.Equal("1:9 Expected Number or Name, found the end of the input", broken.Diagnostics.Select(d => $"{d.Range.Start.Line}:{d.Range.Start.Character} {d.Message.String}").Single());
         }
 
+        [Fact]
+        public async Task Runs_a_calc_file_over_stdio()
+        {
+            await using var session = await StartAsync();
+            await session.OpenAsync(Uri, "calc", "let x = 6\nprint x * 7");
+
+            var (output, succeeded) = await session.RunAsync(Uri);
+
+            Assert.True(session.CanRun);
+            Assert.Equal(("42", true), (output, succeeded));
+        }
+
         /// <summary>Starts the Calc server built beside the tests, with the dotnet that runs them.</summary>
         private static Task<LspSession> StartAsync()
         {

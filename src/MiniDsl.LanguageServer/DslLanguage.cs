@@ -52,13 +52,41 @@ namespace MiniDsl.LanguageServer
         /// text has gone unchanged for <see cref="CheckDelay"/>, and publishes its problems with
         /// the compile's. A change cancels a check that is running, and moves the last check's
         /// problems with the text until the next check replaces them. It gets the document's
-        /// path, its text and the token that cancels it.
+        /// path and text, the client, and the token that cancels it.
         /// </summary>
-        public Func<string, string, CancellationToken, Task<ImmutableArray<TextProblem>>>? Check { get; init; }
+        public Func<CheckRequest, CancellationToken, Task<ImmutableArray<TextProblem>>>? Check { get; init; }
 
         /// <summary>How long the text must go unchanged before <see cref="Check"/> runs.</summary>
         public TimeSpan CheckDelay { get; init; } = TimeSpan.FromMilliseconds(300);
+
+        /// <summary>
+        /// Runs a document and gives its output, such as what a program prints; none by default.
+        /// A client asks with <c>minidsl/run</c>, which the server answers when the language has a
+        /// run, and says so with <c>run</c> in the experimental capabilities of its <c>initialize</c>
+        /// result. It gets the document's path and text, the client, and the token that cancels it.
+        /// </summary>
+        public Func<RunRequest, CancellationToken, Task<RunResult>>? Run { get; init; }
     }
+
+    /// <summary>What a check gets: the document's path and text, and the client, which a check may ask for what the server can't get itself.</summary>
+    public sealed record CheckRequest(string Path, string Text, Server.DslClient Client);
+
+    /// <summary>What a run gets: the document's path and text, and the client.</summary>
+    public sealed record RunRequest(string Path, string Text, Server.DslClient Client)
+    {
+        /// <summary>
+        /// The files in other languages that the client has open on the server, such as code that
+        /// a run builds with the document. A playground opens an example's companion files. An
+        /// editor opens only the language's documents on its server, so a run there gets none.
+        /// </summary>
+        public ImmutableArray<OpenFile> OtherFiles { get; init; } = ImmutableArray<OpenFile>.Empty;
+    }
+
+    /// <summary>A file open in another language: its path, its LSP language ID, such as <c>csharp</c>, and its text.</summary>
+    public sealed record OpenFile(string Path, string LanguageId, string Text);
+
+    /// <summary>What a run gives: its output, as text, and whether it succeeded.</summary>
+    public sealed record RunResult(string Output, bool Succeeded);
 
     /// <summary>A semantic token type and its modifiers, from the server's legend (<see cref="Highlighting.Legend"/>).</summary>
     public readonly record struct TokenClass(SemanticTokenType Type, ImmutableArray<SemanticTokenModifier> Modifiers)

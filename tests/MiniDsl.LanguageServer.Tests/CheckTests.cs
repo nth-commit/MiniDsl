@@ -52,7 +52,7 @@ namespace MiniDsl.LanguageServer.Tests
         [Fact]
         public async Task A_check_that_throws_is_an_error()
         {
-            await using var server = await StartAsync((_, _, _) => throw new InvalidOperationException("no compiler"));
+            await using var server = await StartAsync((_, _) => throw new InvalidOperationException("no compiler"));
 
             await server.Session.OpenAsync(Uri, "calc", "print 1");
             var failed = await server.Session.DiagnosticsAsync(Uri, d => d.Diagnostics.Any());
@@ -60,21 +60,62 @@ namespace MiniDsl.LanguageServer.Tests
             Assert.Equal("0:0 calc check The calc check failed: no compiler", Show(failed.Diagnostics.Single()));
         }
 
+        [Fact]
+        public async Task A_check_can_ask_a_client_that_says_it_answers()
+        {
+            // A check that asks the client how to spell each print, when the client says it knows.
+            async Task<ImmutableArray<TextProblem>> Ask(CheckRequest request, CancellationToken cancellationToken)
+            {
+                if (!request.Client.Supports("spelling"))
+                {
+                    return ImmutableArray<TextProblem>.Empty;
+                }
+
+                var answer = await request.Client.RequestAsync<string>("test/spell", new { word = "print" }, cancellationToken);
+                return ImmutableArray.Create(new TextProblem("Check", new TextSpan(0, 5), answer, false, null));
+            }
+
+            await using var asking = await StartAsync(Ask, configure: options =>
+            {
+                options.ClientCapabilities.Experimental = new System.Collections.Generic.Dictionary<string, Newtonsoft.Json.Linq.JToken> { ["spelling"] = true };
+                options.OnRequest("test/spell", (Newtonsoft.Json.Linq.JObject p, CancellationToken _) => Task.FromResult($"{p["word"]} is spelled P-R-I-N-T"));
+            });
+            await asking.Session.OpenAsync(Uri, "calc", "print 1");
+            var answered = await asking.Session.DiagnosticsAsync(Uri, d => d.Diagnostics.Any());
+
+            Assert.Equal("0:0 calc check print is spelled P-R-I-N-T", Show(answered.Diagnostics.Single()));
+        }
+
+        [Fact]
+        public async Task A_client_that_doesnt_say_so_isnt_asked()
+        {
+            var supported = new TaskCompletionSource<bool>();
+            await using var server = await StartAsync((request, _) =>
+            {
+                supported.TrySetResult(request.Client.Supports("spelling"));
+                return Task.FromResult(ImmutableArray<TextProblem>.Empty);
+            });
+
+            await server.Session.OpenAsync(Uri, "calc", "print 1");
+
+            Assert.False(await supported.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+
         /// <summary>A check that finds each print, as a check would find errors in embedded code.</summary>
-        private static Task<ImmutableArray<TextProblem>> FindPrints(string path, string text, CancellationToken cancellationToken) =>
-            Task.FromResult(Regex.Matches(text, "print")
+        private static Task<ImmutableArray<TextProblem>> FindPrints(CheckRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(Regex.Matches(request.Text, "print")
                 .Select(m => new TextProblem("Check", new TextSpan(m.Index, m.Length), "A print", true, null))
                 .ToImmutableArray());
 
         private static string Show(Diagnostic d) => $"{d.Range.Start.Line}:{d.Range.Start.Character} {d.Source} {d.Message.String}";
 
-        private static async Task<Server> StartAsync(Func<string, string, CancellationToken, Task<ImmutableArray<TextProblem>>> check, TimeSpan? delay = null)
+        private static async Task<Server> StartAsync(Func<CheckRequest, CancellationToken, Task<ImmutableArray<TextProblem>>> check, TimeSpan? delay = null, Action<OmniSharp.Extensions.LanguageServer.Client.LanguageClientOptions>? configure = null)
         {
             var language = CalcLanguage.Create() with { Check = check, CheckDelay = delay ?? TimeSpan.FromMilliseconds(10) };
             var toServer = new Pipe();
             var toClient = new Pipe();
             var running = DslServer.RunAsync(language, toServer.Reader.AsStream(), toClient.Writer.AsStream());
-            var session = await LspSession.ConnectAsync(toClient.Reader.AsStream(), toServer.Writer.AsStream());
+            var session = await LspSession.ConnectAsync(toClient.Reader.AsStream(), toServer.Writer.AsStream(), configure);
             return new Server(session, running);
         }
 

@@ -8,12 +8,14 @@ namespace MiniDsl.LanguageServer.Server
 {
     /// <summary>
     /// The open documents, each compiled from its latest text, with the problems of each one's
-    /// latest check (<see cref="DslLanguage.Check"/>), moved to the latest text.
+    /// latest check (<see cref="DslLanguage.Check"/>), moved to the latest text. It also keeps the
+    /// open files in other languages, uncompiled, for runs (<see cref="RunRequest.OtherFiles"/>).
     /// </summary>
     public sealed class Workspace
     {
         private readonly object _lock = new();
         private readonly Dictionary<DocumentUri, Entry> _entries = new();
+        private readonly Dictionary<DocumentUri, OpenFile> _others = new();
 
         public Workspace(DslLanguage language) => Language = language;
 
@@ -79,14 +81,53 @@ namespace MiniDsl.LanguageServer.Server
             }
         }
 
-        public void Close(DocumentUri uri)
+        /// <summary>Keeps a file in another language that opened.</summary>
+        public void OpenOther(DocumentUri uri, string languageId, string text)
         {
             lock (_lock)
             {
+                _others[uri] = new OpenFile(uri.GetFileSystemPath(), languageId, text);
+            }
+        }
+
+        /// <summary>Keeps the new text of a file in another language.</summary>
+        /// <returns>Whether the file is one, open.</returns>
+        public bool ChangeOther(DocumentUri uri, string text)
+        {
+            lock (_lock)
+            {
+                if (!_others.TryGetValue(uri, out var file))
+                {
+                    return false;
+                }
+
+                _others[uri] = file with { Text = text };
+                return true;
+            }
+        }
+
+        /// <summary>The open files in other languages, in order of their paths.</summary>
+        public ImmutableArray<OpenFile> OtherFiles()
+        {
+            lock (_lock)
+            {
+                return _others.Values.OrderBy(f => f.Path, System.StringComparer.Ordinal).ToImmutableArray();
+            }
+        }
+
+        /// <returns>Whether it was a document of the language.</returns>
+        public bool Close(DocumentUri uri)
+        {
+            lock (_lock)
+            {
+                _others.Remove(uri);
                 if (_entries.Remove(uri, out var entry))
                 {
                     entry.Check.Cancel();
+                    return true;
                 }
+
+                return false;
             }
         }
 

@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using OmniSharp.Extensions.LanguageServer.Client;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
@@ -60,16 +61,24 @@ namespace MiniDsl.LspProbe
         }
 
         /// <summary>Initializes a server that reads <paramref name="serverInput"/> and writes <paramref name="serverOutput"/>, such as one in this process.</summary>
-        public static async Task<LspSession> ConnectAsync(System.IO.Stream serverOutput, System.IO.Stream serverInput, CancellationToken cancellationToken = default)
+        /// <param name="configure">More for the client, such as an experimental capability and a handler for the request it allows.</param>
+        public static async Task<LspSession> ConnectAsync(System.IO.Stream serverOutput, System.IO.Stream serverInput, Action<LanguageClientOptions>? configure = null, CancellationToken cancellationToken = default)
         {
             var session = new LspSession(null);
-            await session.InitializeAsync(serverOutput, serverInput, cancellationToken).ConfigureAwait(false);
+            await session.InitializeAsync(serverOutput, serverInput, cancellationToken, configure).ConfigureAwait(false);
             return session;
         }
 
-        private async Task InitializeAsync(System.IO.Stream input, System.IO.Stream output, CancellationToken cancellationToken)
+        private async Task InitializeAsync(System.IO.Stream input, System.IO.Stream output, CancellationToken cancellationToken, Action<LanguageClientOptions>? configure = null)
         {
-            Client = LanguageClient.Create(options => options
+            Client = LanguageClient.Create(options => Configure(options, input, output, configure));
+            await Client.Initialize(cancellationToken).ConfigureAwait(false);
+        }
+
+        private void Configure(LanguageClientOptions options, System.IO.Stream input, System.IO.Stream output, Action<LanguageClientOptions>? configure)
+        {
+            configure?.Invoke(options);
+            options
                 .WithInput(input)
                 .WithOutput(output)
                 .WithRootUri(DocumentUri.FromFileSystemPath(Environment.CurrentDirectory))
@@ -85,8 +94,7 @@ namespace MiniDsl.LspProbe
                     Formats = new Container<SemanticTokenFormat>(SemanticTokenFormat.Relative),
                 })
                 .WithCapability(new PublishDiagnosticsCapability())
-                .OnPublishDiagnostics(Published));
-            await Client.Initialize(cancellationToken).ConfigureAwait(false);
+                .OnPublishDiagnostics(Published);
         }
 
         private void Published(PublishDiagnosticsParams published)
@@ -184,6 +192,17 @@ namespace MiniDsl.LspProbe
                 new ReferenceParams { TextDocument = uri, Position = position, Context = new ReferenceContext { IncludeDeclaration = true } },
                 cancellationToken);
             return locations?.ToList() ?? new List<Location>();
+        }
+
+        /// <summary>Whether the server runs documents: it says <c>run</c> in the experimental capabilities of its initialize result.</summary>
+        public bool CanRun =>
+            Client.ServerSettings.Capabilities.Experimental.TryGetValue("run", out var run) && run.Type == JTokenType.Boolean && run.Value<bool>();
+
+        /// <summary>Runs the document with MiniDsl's <c>minidsl/run</c> request: its output, and whether it succeeded.</summary>
+        public async Task<(string Output, bool Succeeded)> RunAsync(DocumentUri uri, CancellationToken cancellationToken = default)
+        {
+            var result = await Client.SendRequest("minidsl/run", new { textDocument = new { uri = uri.ToString() } }).Returning<JObject>(cancellationToken);
+            return (result["output"]?.Value<string>() ?? "", result["succeeded"]?.Value<bool>() ?? false);
         }
 
         /// <summary>The semantic tokens, decoded: each one's range, type and modifiers.</summary>
