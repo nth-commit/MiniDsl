@@ -12,6 +12,19 @@ namespace MiniDsl.Tests
             Assert.Equal("45\n3", Run("let y = 2 + 40", "print 1 + 2 + y", "print 3"));
         }
 
+        [Fact]
+        public void Multiplies()
+        {
+            Assert.Equal("80\n24", Run("let width = 40", "let height = 2", "print width * height", "print 2 * 3 * 4"));
+        }
+
+        /// <summary>A product is inside a sum, so * comes before +.</summary>
+        [Fact]
+        public void Multiplies_before_adding()
+        {
+            Assert.Equal("11\n10", Run("print 1 + 2 * 3 + 4", "print 2 * 3 + 4"));
+        }
+
         /// <summary>A let sees the lets above it, the last of a name winning: `let x = x + 1` uses the x above.</summary>
         [Fact]
         public void A_let_sees_the_lets_above_it()
@@ -60,7 +73,8 @@ namespace MiniDsl.Tests
         [Theory]
         [InlineData("x", 0, "'let' 'print'")]
         [InlineData("let x = y", 8, "Number Name")]
-        [InlineData("print 1 x", 8, "'+' NEWLINE")]
+        [InlineData("print 1 x", 8, "'*' '+' NEWLINE")]
+        [InlineData("print 1 * x", 10, "Number Name")]
         [InlineData("print 1\nlet", 8, "'let' 'print'")]
         public void Expects_the_terminals_the_parser_tests_at_a_token(string text, int offset, string expected)
         {

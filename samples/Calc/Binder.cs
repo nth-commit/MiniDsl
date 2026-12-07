@@ -7,7 +7,7 @@ namespace Calc
     /// Calc's binding: <see cref="Process"/> is a switch over the views, which the generated
     /// <see cref="Binding"/> calls once for each node it binds. The program reads each print, and a
     /// print reads the lets it uses, so a let nothing uses doesn't bind unless the compile sweeps.
-    /// Sums and terms bind inside their statement.
+    /// Sums, products and terms bind inside their statement.
     /// </summary>
     /// <remarks>
     /// The functions are static and keep no state. Errors are values: each comes back in a
@@ -22,7 +22,7 @@ namespace Calc
             ProgramSyntax program => Program(program, binding).Select(bound => (BoundNode)bound),
             StatementSyntax statement => Statement(statement, binding.Context[statement], binding).Select(bound => (BoundNode)bound),
 
-            // Sums and terms bind in their statement. The parser reported error and misplaced lines.
+            // Sums, products and terms bind in their statement. The parser reported error and misplaced lines.
             _ => Bound<BoundNode>.Absent,
         };
 
@@ -51,8 +51,12 @@ namespace Calc
             Sum(print.Sum, scope, binding).Select(value => new BoundPrint(value));
 
         // A sum or term the parser stopped in is null or has no choice: it fails, and the parser reported it.
+        // The grammar puts products inside sums, so * comes before +.
         private static Bound<int> Sum(SumSyntax? sum, Scope scope, Binding binding) =>
-            sum == null ? Bound<int>.Failed : Bound.All(sum.Terms, term => Term(term, scope, binding)).Select(values => values.Sum());
+            sum == null ? Bound<int>.Failed : Bound.All(sum.Products, product => Product(product, scope, binding)).Select(values => values.Sum());
+
+        private static Bound<int> Product(ProductSyntax product, Scope scope, Binding binding) =>
+            Bound.All(product.Terms, term => Term(term, scope, binding)).Select(values => values.Aggregate(1, (total, value) => total * value));
 
         private static Bound<int> Term(TermSyntax term, Scope scope, Binding binding) => term.Choice switch
         {

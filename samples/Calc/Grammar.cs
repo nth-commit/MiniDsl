@@ -16,7 +16,7 @@ namespace Calc
 
         /// <summary>
         /// Words split by spaces, a line per statement; blank lines and extra spaces are skipped. A
-        /// word that isn't a keyword, a number, a name, = or + can't be read.
+        /// word that isn't a keyword, a number, a name, =, + or * can't be read.
         /// </summary>
         private static partial IReadOnlyList<Token> Lex(string text, Problems problems)
         {
@@ -39,7 +39,7 @@ namespace Calc
                         first = false;
                         var span = new Span(at, word.Length);
                         var kind = word is "let" or "print" ? TokenKind.Keyword
-                            : word is "=" or "+" ? TokenKind.Punctuation
+                            : word is "=" or "+" or "*" ? TokenKind.Punctuation
                             : char.IsDigit(word[0]) ? TokenKind.Number
                             : char.IsLetter(word[0]) ? TokenKind.Name
                             : TokenKind.Error;

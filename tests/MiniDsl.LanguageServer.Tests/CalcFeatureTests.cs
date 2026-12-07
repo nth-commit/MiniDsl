@@ -64,7 +64,7 @@ namespace MiniDsl.LanguageServer.Tests
         [InlineData("let x = 1\n|", "let print")]
         [InlineData("let x = 1\npr|", "let print")]
         [InlineData("let x = 1\nlet y = 2\nprint |", "x y")]
-        [InlineData("let x = 1\nprint x |", "+")]
+        [InlineData("let x = 1\nprint x |", "* +")]
         [InlineData("let x = 1\nprint x +|", "x")]
         [InlineData("let x = |", "")]
         [InlineData("let x = 1\nlet |", "x")]
