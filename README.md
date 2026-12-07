@@ -6,7 +6,7 @@ It was written for the `.nosfy` language of [Nosfy](https://github.com/nth-commi
 
 ## Use
 
-The package isn't published to NuGet. Pack it with `dotnet pack src/MiniDsl` and add it from a local feed.
+The package is [MiniDsl on NuGet](https://www.nuget.org/packages/MiniDsl). Each push to main publishes a prerelease, `1.0.0-beta.N`.
 
 Reference the package, add the grammar as an `AdditionalFiles` item, and mark a top-level partial class:
 
