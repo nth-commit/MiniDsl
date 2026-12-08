@@ -134,6 +134,15 @@ namespace MiniDsl
                     /// <see cref="Binds"/>.
                     /// </summary>
                     public string[]? BindingUnits { get; set; }
+
+                    /// <summary>
+                    /// The language's own type for what is wrong, usually a union or a record with a case
+                    /// for each mistake. With it, the class has a <c>Problem</c> of its own, whose
+                    /// <c>Error</c> is one of these, beside its span and message. The class implements
+                    /// <c>LexicalError</c> and <c>SyntaxError</c>, which give the one for a problem of the
+                    /// lexer or the parser, and <c>Bound&lt;T&gt;.Error</c> takes the one for a semantic error.
+                    /// </summary>
+                    public global::System.Type? Error { get; set; }
                 }
             }
             """;
@@ -263,7 +272,9 @@ namespace MiniDsl
 
         /// <summary>
         /// Bound, which a compiler holds for its binding. <c>SHARED</c> stands for the lexer, which
-        /// holds Span, Stage and Problem.
+        /// holds Span and Stage, and <c>PROBLEM</c> for its Problem, or the compiler's own with
+        /// [GeneratedCompiler]'s Error: then <c>TYPED_PARAMETER</c> and <c>TYPED_ARGUMENT</c> are the
+        /// error's, and otherwise nothing.
         /// </summary>
         public const string Bound = """
             /// <summary>
@@ -289,9 +300,9 @@ namespace MiniDsl
             {
                 private readonly T _value;
 
-                private readonly global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? _problems;
+                private readonly global::System.Collections.Generic.IReadOnlyList<PROBLEM>? _problems;
 
-                private Bound(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? problems)
+                private Bound(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<PROBLEM>? problems)
                 {
                     HasValue = hasValue;
                     HasErrors = hasErrors;
@@ -315,7 +326,7 @@ namespace MiniDsl
                 public bool IsAbsent => !HasValue && !HasErrors;
 
                 /// <summary>The errors and warnings binding the part found, in the order found; not those of other nodes it read.</summary>
-                public global::System.Collections.Generic.IReadOnlyList<SHARED.Problem> Problems => _problems ?? global::System.Array.Empty<SHARED.Problem>();
+                public global::System.Collections.Generic.IReadOnlyList<PROBLEM> Problems => _problems ?? global::System.Array.Empty<PROBLEM>();
 
                 /// <summary>The value, a stand-in when the part recovered; only when <see cref="HasValue"/>.</summary>
                 public T Value => HasValue ? _value : throw new global::System.InvalidOperationException(IsAbsent ? "The part is absent" : "The part failed");
@@ -327,25 +338,25 @@ namespace MiniDsl
                 public static Bound<T> Recovered(T value) => new Bound<T>(true, true, value, null);
 
                 /// <summary>A part that didn't bind, with the error that says why.</summary>
-                public static Bound<T> Error(SHARED.Span span, string message, string? code = null) =>
-                    Failed.WithError(span, message, code);
+                public static Bound<T> Error(SHARED.Span span, string messageTYPED_PARAMETER, string? code = null) =>
+                    Failed.WithError(span, messageTYPED_ARGUMENT, code);
 
                 /// <summary>The same, with an error: a value stays, as recovered.</summary>
-                public Bound<T> WithError(SHARED.Span span, string message, string? code = null) =>
-                    With(new SHARED.Problem(SHARED.Stage.Semantic, span, message, true, code));
+                public Bound<T> WithError(SHARED.Span span, string messageTYPED_PARAMETER, string? code = null) =>
+                    With(new PROBLEM(SHARED.Stage.Semantic, span, messageTYPED_ARGUMENT, true, code));
 
                 /// <summary>The same, with a warning: what is wrong doesn't change.</summary>
-                public Bound<T> WithWarning(SHARED.Span span, string message, string? code = null) =>
-                    With(new SHARED.Problem(SHARED.Stage.Semantic, span, message, false, code));
+                public Bound<T> WithWarning(SHARED.Span span, string messageTYPED_PARAMETER, string? code = null) =>
+                    With(new PROBLEM(SHARED.Stage.Semantic, span, messageTYPED_ARGUMENT, false, code));
 
                 /// <summary>The same, with <paramref name="problem"/>; an error makes it wrong, and a value stays, as recovered.</summary>
-                public Bound<T> With(SHARED.Problem problem) =>
+                public Bound<T> With(PROBLEM problem) =>
                     new Bound<T>(HasValue, HasErrors || problem.IsError, _value, Concat(_problems, new[] { problem }));
 
                 /// <summary>The same, with <paramref name="problems"/> after its own, in order.</summary>
-                public Bound<T> With(global::System.Collections.Generic.IEnumerable<SHARED.Problem> problems)
+                public Bound<T> With(global::System.Collections.Generic.IEnumerable<PROBLEM> problems)
                 {
-                    var added = new global::System.Collections.Generic.List<SHARED.Problem>(problems);
+                    var added = new global::System.Collections.Generic.List<PROBLEM>(problems);
                     return new Bound<T>(HasValue, HasErrors || added.Exists(problem => problem.IsError), _value, Concat(_problems, added));
                 }
 
@@ -353,9 +364,9 @@ namespace MiniDsl
                 /// The same, with <paramref name="problems"/> before its own: for checks that ran
                 /// before it bound, so the problems stay in the order they were found.
                 /// </summary>
-                public Bound<T> After(global::System.Collections.Generic.IEnumerable<SHARED.Problem> problems)
+                public Bound<T> After(global::System.Collections.Generic.IEnumerable<PROBLEM> problems)
                 {
-                    var added = new global::System.Collections.Generic.List<SHARED.Problem>(problems);
+                    var added = new global::System.Collections.Generic.List<PROBLEM>(problems);
                     return new Bound<T>(HasValue, HasErrors || added.Exists(problem => problem.IsError), _value, Concat(added, _problems));
                 }
 
@@ -363,9 +374,9 @@ namespace MiniDsl
                 /// The same, with <paramref name="problems"/> after its own, when they hold no
                 /// error; with an error, it has no value: for checks of the value that fail it.
                 /// </summary>
-                public Bound<T> Unless(global::System.Collections.Generic.IEnumerable<SHARED.Problem> problems)
+                public Bound<T> Unless(global::System.Collections.Generic.IEnumerable<PROBLEM> problems)
                 {
-                    var added = new global::System.Collections.Generic.List<SHARED.Problem>(problems);
+                    var added = new global::System.Collections.Generic.List<PROBLEM>(problems);
                     var fails = added.Exists(problem => problem.IsError);
                     return new Bound<T>(HasValue && !fails, HasErrors || fails, fails ? default! : _value, Concat(_problems, added));
                 }
@@ -437,7 +448,7 @@ namespace MiniDsl
                 /// <summary>The same value and state, without its problems: what a node that reads this one gets, since the problems are this one's to report.</summary>
                 public Bound<T> WithoutProblems() => new Bound<T>(HasValue, HasErrors, _value, null);
 
-                internal static global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? Concat(global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? first, global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? second)
+                internal static global::System.Collections.Generic.IReadOnlyList<PROBLEM>? Concat(global::System.Collections.Generic.IReadOnlyList<PROBLEM>? first, global::System.Collections.Generic.IReadOnlyList<PROBLEM>? second)
                 {
                     if (first is not { Count: > 0 })
                     {
@@ -449,12 +460,12 @@ namespace MiniDsl
                         return first;
                     }
 
-                    var both = new global::System.Collections.Generic.List<SHARED.Problem>(first);
+                    var both = new global::System.Collections.Generic.List<PROBLEM>(first);
                     both.AddRange(second);
                     return both;
                 }
 
-                internal static Bound<T> Make(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? problems) =>
+                internal static Bound<T> Make(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<PROBLEM>? problems) =>
                     new Bound<T>(hasValue, hasErrors, value, problems);
 
                 public override string ToString() =>
@@ -496,7 +507,7 @@ namespace MiniDsl
                     var values = new global::System.Collections.Generic.List<T>();
                     var hasValue = true;
                     var hasErrors = false;
-                    global::System.Collections.Generic.IReadOnlyList<SHARED.Problem>? problems = null;
+                    global::System.Collections.Generic.IReadOnlyList<PROBLEM>? problems = null;
                     foreach (var item in items)
                     {
                         var part = bind(item);

@@ -1680,7 +1680,7 @@ namespace MiniDsl
                     /// problems of every node that bound in <paramref name="problems"/>, and the places
                     /// the text named a node in <paramref name="references"/>.
                     /// </summary>
-                    internal static {{_target.FullName}}.Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, {{Shared}}.Problems problems, global::System.Collections.Generic.List<Reference> references)
+                    internal static {{_target.FullName}}.Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, {{ProblemSink}} problems, global::System.Collections.Generic.List<Reference> references)
                         where T : notnull
                     {
                         var binding = new Binding({{prepared}});
@@ -1694,7 +1694,7 @@ namespace MiniDsl
                         {
                             foreach (var problem in binding._byNode[node].Value.Problems)
                             {
-                                problems.Report(problem);
+                                problems.{{ReportProblem}}(problem);
                             }
                         }
 
@@ -1822,6 +1822,66 @@ namespace MiniDsl
 
         // ------------------------------------------------------------ compiler
 
+        /// <summary>The type of a compile's problems: the lexer's, or with Error the compiler's own.</summary>
+        private string CompilerProblem => _target.Error == null ? Shared + ".Problem" : _target.FullName + ".Problem";
+
+        /// <summary>What a compile collects its problems in: the lexer's Problems, or with Error a list of the compiler's own.</summary>
+        private string ProblemSink => _target.Error == null ? Shared + ".Problems" : $"global::System.Collections.Generic.List<{CompilerProblem}>";
+
+        /// <summary>The method of <see cref="ProblemSink"/> that adds a problem.</summary>
+        private string ReportProblem => _target.Error == null ? "Report" : "Add";
+
+        /// <summary>
+        /// What [GeneratedCompiler] adds with Error: a Problem that holds one, and the hooks that give
+        /// the one for a problem of the lexer or the parser.
+        /// </summary>
+        private void TypedProblem(string error)
+        {
+            Lines($$"""
+                /// <summary>An error or warning in the text, from one stage of a compile, with the language's own <see cref="Error"/>.</summary>
+                public sealed class Problem
+                {
+                    public Problem({{Shared}}.Stage stage, {{Shared}}.Span span, string message, {{error}} error, bool isError = true, string? code = null)
+                    {
+                        Stage = stage;
+                        Span = span;
+                        Message = message;
+                        Error = error;
+                        IsError = isError;
+                        Code = code;
+                    }
+
+                    public {{Shared}}.Stage Stage { get; }
+
+                    /// <summary>Where the problem is in the text.</summary>
+                    public {{Shared}}.Span Span { get; }
+
+                    public string Message { get; }
+
+                    /// <summary>What is wrong, as the language's own type.</summary>
+                    public {{error}} Error { get; }
+
+                    /// <summary>Whether it is an error; false for a warning.</summary>
+                    public bool IsError { get; }
+
+                    /// <summary>The reporter's own code for the problem, for a tool that sorts problems by kind; null for none.</summary>
+                    public string? Code { get; }
+
+                    public override string ToString() => $"{Span}: {Message}";
+                }
+
+                /// <summary>The <see cref="Problem.Error"/> of <paramref name="problem"/>, which the lexer reported.</summary>
+                private static partial {{error}} LexicalError({{Shared}}.Problem problem);
+
+                /// <summary>
+                /// The <see cref="Problem.Error"/> of <paramref name="error"/>, which the parser reported:
+                /// its At is the place in the grammar where the parse failed.
+                /// </summary>
+                private static partial {{error}} SyntaxError({{Parser}}.Diagnostic error);
+
+                """);
+        }
+
         /// <summary>
         /// What [GeneratedCompiler] writes: the Compilation it gives, Compile, and ExpectedAt from the
         /// parser, for an editor; with Binds, the binding too.
@@ -1829,6 +1889,40 @@ namespace MiniDsl
         private void Compiler()
         {
             var root = $"{Parser}.{_start}Syntax";
+            if (_target.Error is { } wrong)
+            {
+                TypedProblem(wrong);
+            }
+
+            var parse = _target.Error == null
+                ? $$"""
+                    var problems = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
+                    var parse = {{Parser}}.Parse(text, problems);
+                    foreach (var error in parse.Diagnostics)
+                    {
+                        problems.Report(new {{Shared}}.Problem({{Shared}}.Stage.Syntax, error.Span, error.Message));
+                    }
+
+                    var syntax = new {{root}}(parse.Root);
+                    problems.Stage = {{Shared}}.Stage.Semantic;
+                """
+                : $$"""
+                    var lexical = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
+                    var parse = {{Parser}}.Parse(text, lexical);
+                    var problems = new {{ProblemSink}}();
+                    foreach (var problem in lexical.Reported)
+                    {
+                        problems.Add(new {{CompilerProblem}}(problem.Stage, problem.Span, problem.Message, LexicalError(problem), problem.IsError, problem.Code));
+                    }
+
+                    foreach (var error in parse.Diagnostics)
+                    {
+                        problems.Add(new {{CompilerProblem}}({{Shared}}.Stage.Syntax, error.Span, error.Message, SyntaxError(error)));
+                    }
+
+                    var syntax = new {{root}}(parse.Root);
+                """;
+            var reported = _target.Error == null ? "problems.Reported" : "problems";
             Lines($$"""
                 /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
                 public sealed class Reference
@@ -1851,7 +1945,7 @@ namespace MiniDsl
                 /// <summary>What <see cref="Compile(string)"/> gives: the tree, what it bound to, and the problems.</summary>
                 public sealed class Compilation<TResult>
                 {
-                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<{{CompilerProblem}}> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                     {
                         Syntax = syntax;
                         Value = value;
@@ -1869,7 +1963,7 @@ namespace MiniDsl
                     public TResult? Value { get; }
 
                     /// <summary>One error per line at most, in the order of their position.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> Problems { get; }
+                    public global::System.Collections.Generic.IReadOnlyList<{{CompilerProblem}}> Problems { get; }
 
                     public bool HasErrors => global::System.Linq.Enumerable.Any(Problems, p => p.IsError);
                 }
@@ -1884,19 +1978,11 @@ namespace MiniDsl
                 /// </summary>
                 public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => {{Parser}}.ExpectedAt(text, offset);
 
-                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, {{Shared}}.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, {{ProblemSink}}, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
-                    var problems = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
-                    var parse = {{Parser}}.Parse(text, problems);
-                    foreach (var error in parse.Diagnostics)
-                    {
-                        problems.Report(new {{Shared}}.Problem({{Shared}}.Stage.Syntax, error.Span, error.Message));
-                    }
-
-                    var syntax = new {{root}}(parse.Root);
-                    problems.Stage = {{Shared}}.Stage.Semantic;
+                {{parse}}
                     var value = bind(syntax, problems);
-                    var kept = OnePerLine(text, problems.Reported);
+                    var kept = OnePerLine(text, {{reported}});
                     return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
                 }
 
@@ -1904,7 +1990,7 @@ namespace MiniDsl
                 /// The problems that are first on their line: a line with an error from one stage gets
                 /// none from the stages after it. Sorted by position, in the order reported where two start together.
                 /// </summary>
-                private static global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> problems)
+                private static global::System.Collections.Generic.IReadOnlyList<{{CompilerProblem}}> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<{{CompilerProblem}}> problems)
                 {
                     var keep = new bool[problems.Count];
                     var broken = new global::System.Collections.Generic.HashSet<int>();
@@ -1947,7 +2033,11 @@ namespace MiniDsl
             }
 
             Line();
-            Lines(SharedTypes.Bound.Replace("SHARED", Shared));
+            Lines(SharedTypes.Bound
+                .Replace("SHARED", Shared)
+                .Replace("PROBLEM", CompilerProblem)
+                .Replace("TYPED_PARAMETER", _target.Error == null ? "" : $", {_target.Error} error")
+                .Replace("TYPED_ARGUMENT", _target.Error == null ? "" : ", error"));
         }
 
         /// <summary>

@@ -641,6 +641,97 @@ namespace MiniDsl.Tests
                 Run("print a\nprint 1 +\nprint ? + b\nprint c"));
         }
 
+        /// <summary>
+        /// With Error, each problem holds the language's own error: LexicalError gives it for a
+        /// problem of the lexer, SyntaxError for one of the parser, and Bound.Error takes it. A
+        /// compile keeps the same problems as without it, with their spans and messages.
+        /// </summary>
+        [Fact]
+        public void Gives_each_problem_the_languages_own_error()
+        {
+            var run = Build(TypedCompiler, TypedEvaluator).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
+            string Run(string text) => (string)run.Invoke(null, new object[] { text })!;
+
+            Assert.Equal("y = 42; 43", Run("let y = 2 + x\nprint 1 + 2 + x"));
+            Assert.Equal(
+                new[]
+                {
+                    "Semantic 6: No variable named a, Undefined { Name = a }",
+                    "Semantic 10: No variable named b, Undefined { Name = b }",
+                    "Syntax 21: Expected Number or Name, found the end of the line, Incomplete { At = Term_Choice }",
+                    "Lexical 28: Can't read ?, Unreadable { Length = 1 }",
+                    "Semantic 40: No variable named c, Undefined { Name = c }",
+                },
+                Run("print a + b\nprint 1 +\nprint ? + b\nprint c").Split('\n'));
+        }
+
+        /// <summary>A warning holds an error of the language's own too, and the compile still has a value.</summary>
+        [Fact]
+        public void Gives_a_warning_the_languages_own_error()
+        {
+            var warns = TypedEvaluator.Replace("NameToken { Text: \"x\" } => Bound<int>.Of(40)", "NameToken { Text: \"x\" } x => Bound<int>.Of(40).WithWarning(x.Span, \"x is old\", new CalcError.Undefined(\"x\"), \"W1\")")
+                .Replace("? value", "? value + string.Concat(result.Problems.Select(p => $\" {p.IsError} {p.Code} {p.Error}\"))");
+            var run = Build(TypedCompiler, warns).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
+
+            Assert.Equal("40 False W1 Undefined { Name = x }", run.Invoke(null, new object[] { "print x" }));
+        }
+
+        /// <summary>A class that leaves out a hook, or an error's type, doesn't compile, so no problem goes without one.</summary>
+        [Theory]
+        [InlineData("private static partial CalcError LexicalError(CalcLexer.Problem problem) => new CalcError.Unreadable(problem.Span.Length);", "", "CS8795")]
+        [InlineData("private static partial CalcError SyntaxError(Diagnostic error) => new CalcError.Incomplete(error.At);", "", "CS8795")]
+        [InlineData(", new CalcError.Undefined(name.Text))", ")", "CS7036")]
+        public void Needs_an_error_for_each_problem(string part, string replacement, string expected)
+        {
+            Assert.Contains(part, TypedEvaluator);
+            var (_, compilation) = Diagnose(TypedCompiler, TypedEvaluator.Replace(part, replacement));
+            Assert.Equal(new[] { expected }, compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id));
+        }
+
+        /// <summary>Error works without Binds: a compile that only parses maps the lexer's and the parser's problems.</summary>
+        [Fact]
+        public void Gives_errors_without_binding()
+        {
+            var run = Build(
+                Compiler.Replace("[GeneratedCompiler(typeof(Calc))]", "[GeneratedCompiler(typeof(Calc), Error = typeof(string))]"),
+                """
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public static partial class CalcCompiler
+                    {
+                        public static string Run(string text) => string.Join(", ", Compile(text).Problems.Select(p => p.Error));
+                        private static partial string LexicalError(CalcLexer.Problem problem) => "lexical";
+                        private static partial string SyntaxError(Calc.Diagnostic error) => "syntax";
+                    }
+                }
+                """).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
+
+            Assert.Equal("syntax, lexical", run.Invoke(null, new object[] { "print\nprint ?" }));
+        }
+
+        private static readonly string TypedCompiler = Compiler.Replace("[GeneratedCompiler(typeof(Calc))]", "[GeneratedCompiler(typeof(Calc), Binds = typeof(string), Error = typeof(CalcError))]");
+
+        /// <summary>The evaluator, with an error type of its own.</summary>
+        private static readonly string TypedEvaluator = Evaluator
+            .Replace("{p.Message}\"", "{p.Message}, {p.Error}\"")
+            .Replace("\"No variable named \" + name.Text)", "\"No variable named \" + name.Text, new CalcError.Undefined(name.Text))")
+            .Replace("    public static partial class CalcCompiler\n    {\n", """
+                public abstract record CalcError
+                {
+                    public sealed record Unreadable(int Length) : CalcError;
+                    public sealed record Incomplete(Position? At) : CalcError;
+                    public sealed record Undefined(string Name) : CalcError;
+                }
+
+                public static partial class CalcCompiler
+                {
+                    private static partial CalcError LexicalError(CalcLexer.Problem problem) => new CalcError.Unreadable(problem.Span.Length);
+                    private static partial CalcError SyntaxError(Diagnostic error) => new CalcError.Incomplete(error.At);
+
+                """);
+
         private static Assembly Build(params string[] sources)
         {
             var (diagnostics, compilation) = Diagnose(sources);

@@ -84,6 +84,55 @@ namespace MiniDsl.Tests
             """;
 
         /// <summary>
+        /// A compiler with an error type of its own, the union CalcError: each stage's problems get one of its
+        /// cases, from LexicalError, SyntaxError, and the Bound.Error of Process.
+        /// </summary>
+        private const string CalcErrorsCompilerClass = """
+            #nullable enable
+            using System.Linq;
+            using MiniDsl;
+            using static Demo.Calc;
+
+            namespace Demo
+            {
+                internal sealed record UnreadableText(int Length);
+
+                internal sealed record MissingValue;
+
+                internal sealed record InvalidSyntax(string Expected, string Found);
+
+                internal sealed record UndefinedName(string Name);
+
+                internal union CalcError(UnreadableText, MissingValue, InvalidSyntax, UndefinedName);
+
+                [GeneratedCompiler(typeof(Calc), Binds = typeof(string), BindingUnits = new[] { "File", "Line" }, Error = typeof(CalcError))]
+                internal static partial class CalcCompiler
+                {
+                    private static partial CalcError LexicalError(CalcLexer.Problem problem) => new UnreadableText(problem.Span.Length);
+
+                    private static partial CalcError SyntaxError(Diagnostic error) => error.At switch
+                    {
+                        Position.Let_Equals => new MissingValue(),
+                        _ => new InvalidSyntax(error.Expected, error.Found),
+                    };
+
+                    private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
+                    {
+                        FileSyntax file => Bound.All(file.Lines, line => line is LineSyntax read ? binding.Read<string>(read) : Bound<string>.Failed)
+                            .Select(lines => string.Join("; ", lines)),
+                        LineSyntax line => line.Choice switch
+                        {
+                            LetSyntax { Name: { } name, Number: { } number } => Bound<string>.Of(name.Text + " = " + number.Text),
+                            PrintSyntax { Name: { Text: "pi" } } => Bound<string>.Of("3.14"),
+                            PrintSyntax { Name: { } name } => Bound<string>.Error(name.Span, $"No variable is named '{name.Text}'", new UndefinedName(name.Text)),
+                            _ => Bound<string>.Failed,
+                        },
+                    };
+                }
+            }
+            """;
+
+        /// <summary>
         /// The lexer's token types, Matches, the Lex hook and the types every stage shares; and
         /// the attributes, which every compilation gets.
         /// </summary>
@@ -151,6 +200,16 @@ namespace MiniDsl.Tests
         [Fact]
         public Task Calc_compiler() =>
             VerifyGenerated(new[] { CalcLexerClass, CalcClass, CalcCompilerClass }, "calc.ebnf", Calc, compiles: true, skip: new[] { "CalcLexer.", "Calc.", "UnionTypes." });
+
+        /// <summary>The compiler with Error: a Problem of its own, the hooks that give its Error, and a Bound that takes one.</summary>
+        [Fact]
+        public Task Calc_compiler_with_errors() =>
+            VerifyGenerated(
+                new[] { CalcLexerClass, CalcClass, CalcErrorsCompilerClass },
+                "calc.ebnf",
+                Calc,
+                compiles: true,
+                skip: new[] { "CalcLexer.", "Calc.", "UnionTypes." });
 
         /// <param name="compiles">Whether the source and the generated code compile on their own, which the test checks.</param>
         /// <param name="skip">The starts of the names of generated files other tests keep.</param>

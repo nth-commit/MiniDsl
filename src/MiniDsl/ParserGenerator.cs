@@ -550,7 +550,8 @@ namespace MiniDsl
             string? GrammarText = null,
             bool WritesLex = false,
             string Brackets = "",
-            bool SkipWhitespace = true)
+            bool SkipWhitespace = true,
+            string? Error = null)
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -646,6 +647,7 @@ namespace MiniDsl
                 string? bindContext = null;
                 string? input = null;
                 string? bindingUnits = null;
+                string? error = null;
                 foreach (var argument in attribute.NamedArguments)
                 {
                     if (argument.Key == "Binds" && argument.Value.Value is ITypeSymbol bound)
@@ -659,6 +661,10 @@ namespace MiniDsl
                     else if (argument.Key == "Input" && argument.Value.Value is ITypeSymbol given)
                     {
                         input = given.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                    }
+                    else if (argument.Key == "Error" && argument.Value.Value is ITypeSymbol wrong)
+                    {
+                        error = wrong.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     }
 
 
@@ -712,7 +718,8 @@ namespace MiniDsl
                     // The symbol holds what source declares, and not what generators add.
                     WritesLex: stage == 0 && symbol.GetMembers("Lex").Any(),
                     Brackets: brackets,
-                    SkipWhitespace: skipWhitespace);
+                    SkipWhitespace: skipWhitespace,
+                    Error: error);
             }
         }
     }

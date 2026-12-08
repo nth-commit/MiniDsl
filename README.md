@@ -118,6 +118,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - `Context` is built once by `Prepare`, before anything binds. `Input` is what the caller passes to `Compile` for `Prepare`.
 - `Compile` lexes, parses and binds. A line gets at most one problem: a line with a lexical error gets no syntax error, and a line with a syntax error gets no semantic error.
 - With `sweep: true`, every unit binds. Otherwise, only what the root reads binds.
+- `Error` is the language's own type for what is wrong. With it, each problem also has a typed `Error`. The class writes `LexicalError` and `SyntaxError`, which map the lexer's and the parser's problems, and `Bound<T>.Error` takes the error of a semantic one.
 - `Bound<T>` holds a value or the problems that stopped it. `Bound.All`, `Select` and query syntax combine them.
 
 ## Language server and playground

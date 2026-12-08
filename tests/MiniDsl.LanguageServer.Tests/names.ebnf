@@ -1,0 +1,3 @@
+Names ::= Name ( NEWLINE Name )*
+
+Name  ::= [a-z]+
