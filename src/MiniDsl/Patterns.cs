@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace MiniDsl
+{
+    /// <summary>A terminal the generated lexer reads with a pattern: its TokenKind member, and the pattern.</summary>
+    internal sealed record TerminalPattern(string Kind, string Pattern);
+
+    /// <summary>
+    /// How a lexer gets Lex: the generator writes it from <see cref="Terminals"/>, or, when
+    /// <see cref="Unwritten"/> says why it can't, the class writes it.
+    /// </summary>
+    /// <param name="Terminals">The terminals' patterns, in the order of the attribute's Terminals.</param>
+    /// <param name="Unwritten">Why the generator can't write Lex; null when it does.</param>
+    /// <param name="Newline">Whether the lexer makes NEWLINE tokens.</param>
+    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline)
+    {
+        /// <summary>The plan for a class that writes Lex itself.</summary>
+        public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false);
+    }
+
+    /// <summary>
+    /// Turns a terminal's lexical production into a .NET regular expression, with the helper
+    /// productions it refers to written in place: <c>[a-z]</c> and <c>#x20</c> become character
+    /// classes, a literal its escaped text, and <c>?</c>, <c>*</c>, <c>+</c> and <c>|</c> their own.
+    /// </summary>
+    /// <remarks>
+    /// A pattern matches as .NET does: a choice takes the first option that leads to a match, and
+    /// a repetition takes as many as it can. A lexical production can't refer to itself, since a
+    /// pattern can't.
+    /// </remarks>
+    internal static class Patterns
+    {
+        /// <summary>
+        /// The plan for a lexer with <paramref name="terminals"/>, in the attribute's order, whose
+        /// class doesn't write Lex itself.
+        /// </summary>
+        public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds)
+        {
+            if (terminals.FirstOrDefault(t => t is "INDENT" or "DEDENT") is { } layout)
+            {
+                return Unwritten($"the generator doesn't make {layout} tokens yet");
+            }
+
+            var patterns = ImmutableArray.CreateBuilder<TerminalPattern>();
+            foreach (var terminal in terminals.Where(t => t != "NEWLINE"))
+            {
+                if (!file.Productions.TryGetValue(terminal, out var production))
+                {
+                    return Unwritten($"the grammar has no production for the terminal {terminal}");
+                }
+
+                var path = new List<string> { terminal };
+                if (Pattern(production, file, path, out var reason) is not { } pattern)
+                {
+                    return Unwritten($"the terminal {terminal}'s production {reason}");
+                }
+
+                patterns.Add(new TerminalPattern(kinds[terminal], pattern));
+            }
+
+            return new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"));
+
+            static LexPlan Unwritten(string reason) => new LexPlan(ImmutableArray<TerminalPattern>.Empty, reason, false);
+        }
+
+        /// <summary>The pattern of <paramref name="node"/>; null, with the reason, when it has none.</summary>
+        /// <param name="path">The productions being written, outermost first: a reference to one of them is a cycle.</param>
+        private static string? Pattern(GrammarNode node, GrammarFile file, List<string> path, out string reason)
+        {
+            reason = "";
+            switch (node)
+            {
+                case Literal literal:
+                    return Regex.Escape(literal.Text);
+
+                case CharacterClass c:
+                    return Class(c.Text, out reason);
+
+                case Sequence sequence:
+                    var items = new StringBuilder();
+                    foreach (var item in sequence.Items)
+                    {
+                        if (Pattern(item, file, path, out reason) is not { } part)
+                        {
+                            return null;
+                        }
+
+                        items.Append(Group(item, part));
+                    }
+
+                    return items.ToString();
+
+                case Alternatives alternatives:
+                    var options = new List<string>();
+                    foreach (var option in alternatives.Options)
+                    {
+                        if (Pattern(option, file, path, out reason) is not { } part)
+                        {
+                            return null;
+                        }
+
+                        options.Add(part);
+                    }
+
+                    return string.Join("|", options);
+
+                case Optional optional:
+                    return Pattern(optional.Item, file, path, out reason) is { } inner ? Atom(inner) + "?" : null;
+
+                case Repeat repeat:
+                    return Pattern(repeat.Item, file, path, out reason) is { } repeated ? Atom(repeated) + (repeat.AtLeastOnce ? "+" : "*") : null;
+
+                case Reference reference:
+                    if (path.Contains(reference.Name))
+                    {
+                        reason = $"refers to itself, through {string.Join(" > ", path.SkipWhile(p => p != reference.Name).Append(reference.Name))}";
+                        return null;
+                    }
+
+                    if (!file.Productions.TryGetValue(reference.Name, out var production))
+                    {
+                        reason = $"refers to {reference.Name}, which the grammar doesn't define";
+                        return null;
+                    }
+
+                    path.Add(reference.Name);
+                    var referred = Pattern(production, file, path, out reason);
+                    path.RemoveAt(path.Count - 1);
+                    return referred is null ? null : "(?:" + referred + ")";
+
+                default:
+                    reason = "holds something a pattern can't";
+                    return null;
+            }
+        }
+
+        /// <summary>A part of a sequence: a choice in it needs a group, so its bars don't split the sequence.</summary>
+        private static string Group(GrammarNode node, string pattern) =>
+            node.Value is Alternatives ? "(?:" + pattern + ")" : pattern;
+
+        /// <summary>The pattern as one atom, for a quantifier to follow.</summary>
+        private static string Atom(string pattern) =>
+            IsAtom(pattern) ? pattern : "(?:" + pattern + ")";
+
+        /// <summary>Whether a quantifier after the pattern applies to all of it: one character, escape or class, or a group around the whole.</summary>
+        private static bool IsAtom(string pattern)
+        {
+            if (pattern.Length == 1 || (pattern.Length == 2 && pattern[0] == '\\') || (pattern.Length == 6 && pattern.StartsWith("\\u", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+
+            var close = pattern[0] == '[' ? ClassEnd(pattern) : pattern.StartsWith("(?:", StringComparison.Ordinal) ? GroupEnd(pattern) : -1;
+            return close == pattern.Length - 1;
+        }
+
+        /// <summary>Where the class that starts the pattern ends.</summary>
+        private static int ClassEnd(string pattern)
+        {
+            for (var i = 1; i < pattern.Length; i++)
+            {
+                if (pattern[i] == '\\')
+                {
+                    i++;
+                }
+                else if (pattern[i] == ']')
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>Where the group that starts the pattern ends.</summary>
+        private static int GroupEnd(string pattern)
+        {
+            var depth = 0;
+            for (var i = 0; i < pattern.Length; i++)
+            {
+                switch (pattern[i])
+                {
+                    case '\\':
+                        i++;
+                        break;
+                    case '[':
+                        i += ClassEnd(pattern.Substring(i));
+                        break;
+                    case '(':
+                        depth++;
+                        break;
+                    case ')':
+                        if (--depth == 0)
+                        {
+                            return i;
+                        }
+
+                        break;
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// A W3C character class, <c>[a-z]</c>, <c>[^"#xA]</c> or <c>#x20</c>, as a .NET one. Each
+        /// character is written as <c>\uXXXX</c>, so none means anything to .NET.
+        /// </summary>
+        private static string? Class(string text, out string reason)
+        {
+            reason = "";
+            if (text[0] == '#')
+            {
+                return Character(text, 0, out _, out reason) is { } single ? single : null;
+            }
+
+            var result = new StringBuilder("[");
+            var i = 1;
+            if (i < text.Length - 1 && text[i] == '^')
+            {
+                result.Append('^');
+                i++;
+            }
+
+            while (i < text.Length - 1)
+            {
+                if (Character(text, i, out i, out reason) is not { } from)
+                {
+                    return null;
+                }
+
+                result.Append(from);
+                if (i < text.Length - 2 && text[i] == '-')
+                {
+                    if (Character(text, i + 1, out i, out reason) is not { } to)
+                    {
+                        return null;
+                    }
+
+                    result.Append('-').Append(to);
+                }
+            }
+
+            return result.Append(']').ToString();
+        }
+
+        /// <summary>The character at <paramref name="at"/>, a letter or <c>#xN</c>, as <c>\uXXXX</c>.</summary>
+        private static string? Character(string text, int at, out int next, out string reason)
+        {
+            reason = "";
+            int code;
+            if (text[at] == '#' && at + 2 < text.Length && text[at + 1] == 'x' && Uri.IsHexDigit(text[at + 2]))
+            {
+                next = at + 2;
+                while (next < text.Length && Uri.IsHexDigit(text[next]))
+                {
+                    next++;
+                }
+
+                code = int.Parse(text.Substring(at + 2, next - at - 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                code = text[at];
+                next = at + 1;
+            }
+
+            if (code > 0xFFFF)
+            {
+                reason = $"holds #x{code:X}, past the characters a .NET pattern reads one by one";
+                return null;
+            }
+
+            return "\\u" + code.ToString("X4", CultureInfo.InvariantCulture);
+        }
+    }
+}

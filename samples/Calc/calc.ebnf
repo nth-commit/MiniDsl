@@ -3,3 +3,6 @@ Statement ::= 'let' Name '=' Sum | 'print' Sum
 Sum       ::= Product ( '+' Product )*
 Product   ::= Term ( '*' Term )*
 Term      ::= Number | Name
+
+Name      ::= [A-Za-z] [A-Za-z0-9]*
+Number    ::= [0-9]+

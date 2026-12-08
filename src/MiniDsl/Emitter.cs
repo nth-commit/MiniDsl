@@ -71,9 +71,11 @@ namespace MiniDsl
             GrammarAnalysis? analysis,
             Views? views,
             SweepKinds? sweep = null,
-            string? grammarText = null)
+            string? grammarText = null,
+            LexPlan? lex = null)
         {
             _target = target;
+            _lex = lex ?? LexPlan.Written;
             _grammarText = grammarText ?? "";
             _sweep = sweep;
             _file = file;
@@ -92,6 +94,9 @@ namespace MiniDsl
 
         /// <summary>The grammar's text, which a lexer keeps for a parser in another assembly.</summary>
         private readonly string _grammarText;
+
+        /// <summary>Whether a lexer's Lex is generated, and how.</summary>
+        private readonly LexPlan _lex;
 
         /// <summary>The lexer's Token: in full in a parser, which is another class.</summary>
         private string Token => _target.TokenType;
@@ -312,7 +317,7 @@ namespace MiniDsl
 
         /// <summary>
         /// What a lexer adds to its token types: Matches, which tests a token against a terminal,
-        /// and the Lex hook its class implements.
+        /// and Lex, generated or the hook its class implements.
         /// </summary>
         private void LexerMembers()
         {
@@ -346,14 +351,27 @@ namespace MiniDsl
             _indent--;
             Line("}");
             Line();
-            Lines($$"""
-                /// <summary>
-                /// The tokens of <paramref name="text"/>, ending with an EndOfFile token. A part it
-                /// can't read is reported in <paramref name="problems"/> and given as an Error token.
-                /// A parser of this lexer's tokens calls it.
-                /// </summary>
-                {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
+            if (_lex.Unwritten == null && _lex != LexPlan.Written)
+            {
+                GeneratedLex();
+            }
+            else
+            {
+                var unwritten = _lex.Unwritten is { } reason
+                    ? $"\n/// <remarks>The generator writes Lex when it can read every terminal from the grammar, but {Escape(reason)}.</remarks>"
+                    : "";
+                Lines($$"""
+                    /// <summary>
+                    /// The tokens of <paramref name="text"/>, ending with an EndOfFile token. A part it
+                    /// can't read is reported in <paramref name="problems"/> and given as an Error token.
+                    /// A parser of this lexer's tokens calls it.
+                    /// </summary>{{unwritten}}
+                    {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
 
+                    """);
+            }
+
+            Lines($$"""
                 /// <summary>
                 /// The text of the grammar, {{Escape(_target.Grammar)}}. A parser in another assembly reads it from
                 /// here, since that assembly's AdditionalFiles don't have it.
@@ -362,6 +380,135 @@ namespace MiniDsl
 
                 /// <summary>The MiniDsl that generated the lexer. A parser in another assembly needs the same one.</summary>
                 public const string GeneratorVersion = {{Quote(ParserGenerator.Version)}};
+                """);
+        }
+
+        /// <summary>
+        /// Lex, from the terminals' patterns: at each place the longest token, where a keyword or
+        /// punctuation wins a tie with a terminal, and a terminal one with a terminal after it.
+        /// Spaces, tabs and line breaks between tokens are skipped, and NEWLINE comes between
+        /// two lines that hold tokens.
+        /// </summary>
+        private void GeneratedLex()
+        {
+            const string regex = "global::System.Text.RegularExpressions.Regex";
+            var patterns = string.Join(",\n", _lex.Terminals.Select(t =>
+                $"    new {regex}({Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(@"\G(?:" + t.Pattern + ")", quote: true)}, global::System.Text.RegularExpressions.RegexOptions.CultureInvariant)"));
+            var kinds = string.Join(", ", _lex.Terminals.Select(t => "TokenKind." + t.Kind));
+            var newline = _lex.Newline
+                ? """
+
+                        if (lineBreak >= 0 && tokens.Count > 0)
+                        {
+                            tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
+                        }
+
+                """
+                : "";
+            Lines($$"""
+                /// <summary>The pattern of each terminal, from its production in the grammar.</summary>
+                private static readonly {{regex}}[] TerminalPatterns =
+                {
+                {{patterns}}
+                };
+
+                /// <summary>The kind of token each of <see cref="TerminalPatterns"/> reads.</summary>
+                private static readonly TokenKind[] TerminalKinds = { {{kinds}} };
+
+                /// <summary>
+                /// The tokens of <paramref name="text"/>, ending with an EndOfFile token: at each place,
+                /// the longest a keyword, punctuation or terminal reads. A keyword or punctuation wins a
+                /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
+                /// and line breaks between tokens are skipped. A run of characters nothing reads is
+                /// reported in <paramref name="problems"/> and given as an Error token.
+                /// </summary>
+                {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems)
+                {
+                    var tokens = new global::System.Collections.Generic.List<Token>();
+                    var at = 0;
+
+                    // The first line break since the last token, or -1.
+                    var lineBreak = -1;
+                    while (true)
+                    {
+                        while (at < text.Length && IsSpace(text[at]))
+                        {
+                            if (text[at] == '\n' && lineBreak < 0)
+                            {
+                                lineBreak = at;
+                            }
+
+                            at++;
+                        }
+
+                        if (at >= text.Length)
+                        {
+                            break;
+                        }
+                {{newline}}
+                        lineBreak = -1;
+                        var length = LongestToken(text, at, out var kind);
+                        if (length == 0)
+                        {
+                            var start = at;
+                            do
+                            {
+                                at++;
+                            }
+                            while (at < text.Length && !IsSpace(text[at]) && LongestToken(text, at, out _) == 0);
+
+                            var unread = text.Substring(start, at - start);
+                            problems.Error(new global::MiniDsl.Span(start, unread.Length), "Can't read '" + unread + "'");
+                            tokens.Add(new Token(TokenKind.Error, unread, new global::MiniDsl.Span(start, unread.Length)));
+                            continue;
+                        }
+
+                        tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
+                        at += length;
+                    }
+
+                    tokens.Add(new Token(TokenKind.EndOfFile, "", new global::MiniDsl.Span(text.Length, 0)));
+                    return tokens;
+                }
+
+                private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+
+                /// <summary>The length of the longest token at <paramref name="at"/>, and its kind; 0 when nothing reads a token there.</summary>
+                private static int LongestToken(string text, int at, out TokenKind kind)
+                {
+                    var length = 0;
+                    kind = TokenKind.Error;
+                    foreach (var keyword in Keywords)
+                    {
+                        if (keyword.Length > length && string.CompareOrdinal(text, at, keyword, 0, keyword.Length) == 0)
+                        {
+                            length = keyword.Length;
+                            kind = TokenKind.Keyword;
+                        }
+                    }
+
+                    foreach (var punctuation in Punctuation)
+                    {
+                        if (punctuation.Length > length && string.CompareOrdinal(text, at, punctuation, 0, punctuation.Length) == 0)
+                        {
+                            length = punctuation.Length;
+                            kind = TokenKind.Punctuation;
+                        }
+                    }
+
+                    for (var i = 0; i < TerminalPatterns.Length; i++)
+                    {
+                        var match = TerminalPatterns[i].Match(text, at);
+                        if (match.Success && match.Length > length)
+                        {
+                            length = match.Length;
+                            kind = TerminalKinds[i];
+                        }
+                    }
+
+                    return length;
+                }
+
                 """);
         }
 

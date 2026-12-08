@@ -60,6 +60,17 @@ namespace MiniDsl.Tests
             }
             """;
 
+        /// <summary>A lexer whose class leaves Lex to the generator, which writes it from the grammar's Name and Number.</summary>
+        private const string CalcWrittenLexerClass = """
+            namespace Demo
+            {
+                [MiniDsl.GeneratedLexer("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                internal static partial class CalcLexer
+                {
+                }
+            }
+            """;
+
         /// <summary>The compiler: Compile and ExpectedAt, and with Binds and Sections, the Process hook and the binding.</summary>
         private const string CalcCompilerClass = """
             namespace Demo
@@ -76,6 +87,11 @@ namespace MiniDsl.Tests
         [Fact]
         public Task Calc_lexer() =>
             VerifyGenerated(new[] { CalcLexerClass }, "calc.ebnf", Calc, compiles: true);
+
+        /// <summary>The lexer, with the Lex the generator writes from the grammar's lexical productions.</summary>
+        [Fact]
+        public Task Calc_generated_lexer() =>
+            VerifyGenerated(new[] { CalcWrittenLexerClass }, "calc.ebnf", Calc + "\nName   ::= [A-Za-z] [A-Za-z0-9]*\nNumber ::= [0-9]+ ( '.' [0-9]+ )?\n", compiles: true);
 
         /// <summary>
         /// A small grammar, with a choice of productions, recovery by lines, a union for Line,

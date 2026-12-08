@@ -291,7 +291,12 @@ namespace MiniDsl
 
             if (lexes)
             {
-                var tokens = new Emitter(target, file, syntactic, kinds, null, null, grammarText: grammar.Text).Emit();
+                // The generator writes Lex when the grammar says how to read every terminal, and the
+                // class doesn't write it.
+                var lex = target.WritesLex
+                    ? LexPlan.Written
+                    : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds);
+                var tokens = new Emitter(target, file, syntactic, kinds, null, null, grammarText: grammar.Text, lex: lex).Emit();
                 context.AddSource($"{target.ClassName}.Tokens.g.cs", SourceText.From(tokens, Encoding.UTF8));
                 return;
             }
@@ -434,7 +439,8 @@ namespace MiniDsl
             string PreviousName = "",
             bool Foreign = false,
             string? ForeignVersion = null,
-            string? GrammarText = null)
+            string? GrammarText = null,
+            bool WritesLex = false)
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -582,7 +588,9 @@ namespace MiniDsl
                     new LocationInfo(lines.Path, location.SourceSpan, lines.Span),
                     symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                     symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
-                    stage >= 1 ? previous : null);
+                    stage >= 1 ? previous : null,
+                    // The symbol holds what source declares, and not what generators add.
+                    WritesLex: stage == 0 && symbol.GetMembers("Lex").Any());
             }
         }
     }
