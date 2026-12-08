@@ -35,7 +35,7 @@ namespace MiniDsl.Tests
 
             namespace Demo
             {
-                [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
+                [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS }BRACKETS)]
                 public static partial class DemoLexer
                 {
                     public static string Show(string text)
@@ -234,6 +234,89 @@ namespace MiniDsl.Tests
             Assert.Equal(expected, Invoke(compilation, "Demo.DemoParser", "Check", text));
         }
 
+        /// <summary>A grammar of names, each with arguments in brackets and a block indented under it.</summary>
+        private const string Bracketed = """
+            File  ::= Item ( NEWLINE Item )*
+            Item  ::= Name Args? Block?
+            Args  ::= '(' Name* ')' | '[' Name* ']'
+            Block ::= INDENT Item ( NEWLINE Item )* DEDENT
+
+            Name  ::= [a-z]+
+            """;
+
+        private const string Pairs = "\"()\", \"[]\"";
+
+        /// <summary>
+        /// Inside brackets a line break is only space: no NEWLINE, INDENT or DEDENT, and no
+        /// layout error, though the closing bracket stands less indented on a line of its own.
+        /// </summary>
+        [Fact]
+        public void Makes_no_layout_inside_brackets()
+        {
+            Assert.Equal(
+                "Name 'a' 0 | Punctuation '(' 2 | Name 'b' 3 | Name 'c' 9 | Punctuation ')' 11 | Newline '\\n' 12 | Name 'd' 13 | EndOfFile '' 14",
+                Show("a (b\n    c\n)\nd", OutlineTerminals, Bracketed, brackets: Pairs));
+        }
+
+        /// <summary>Each pair opens and closes the same count, so brackets of one kind can stand inside the other.</summary>
+        [Fact]
+        public void Counts_brackets_of_every_pair()
+        {
+            Assert.Equal(
+                "Name 'a' 0 | Punctuation '[' 2 | Name 'b' 3 | Punctuation '(' 5 | Name 'c' 6 | Name 'd' 8 | Punctuation ')' 9 | Name 'e' 11 | Punctuation ']' 12 | EndOfFile '' 13",
+                Show("a [b (c\nd)\ne]", OutlineTerminals, Bracketed, brackets: Pairs));
+        }
+
+        /// <summary>
+        /// A closing bracket with none open counts for nothing, and an opening one never closed
+        /// leaves the rest of the text inside it; the parser reports either.
+        /// </summary>
+        [Theory]
+        [InlineData("a )\nb", "Name 'a' 0 | Punctuation ')' 2 | Newline '\\n' 3 | Name 'b' 4 | EndOfFile '' 5")]
+        [InlineData("a (\n  b\nc", "Name 'a' 0 | Punctuation '(' 2 | Name 'b' 6 | Name 'c' 8 | EndOfFile '' 9")]
+        public void Reads_brackets_that_do_not_pair(string text, string expected)
+        {
+            Assert.Equal(expected, Show(text, OutlineTerminals, Bracketed, brackets: Pairs));
+        }
+
+        /// <summary>With NEWLINE and no INDENT or DEDENT, a line break inside brackets makes no NEWLINE.</summary>
+        [Fact]
+        public void Makes_no_newline_inside_brackets()
+        {
+            Assert.Equal(
+                "Punctuation '(' 0 | Name 'a' 1 | Name 'b' 3 | Punctuation ')' 4 | Newline '\\n' 5 | Name 'c' 6 | EndOfFile '' 7",
+                Show("(a\nb)\nc", "\"Name\", \"NEWLINE\"", "List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' Item* ')'\nName ::= [a-z]+\n", brackets: "\"()\""));
+        }
+
+        /// <summary>The parser reads a bracketed list that spans lines, then a block under its line.</summary>
+        [Fact]
+        public void Parses_brackets_that_span_lines()
+        {
+            var (compilation, diagnostics) = Generate(OutlineTerminals, Bracketed, "", OutlineParser, Pairs);
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.Equal("", Invoke(compilation, "Demo.DemoParser", "Check", "a (b\n      c\n)\n  d [e\nf]\ng"));
+        }
+
+        [Theory]
+        [InlineData("\"(\"", "PG017: Brackets has '(': a pair is two characters, an opening bracket and a different closing one")]
+        [InlineData("\"((\"", "PG017: Brackets has '((': a pair is two characters, an opening bracket and a different closing one")]
+        [InlineData("\"()\", \"{}\"", "PG017: Brackets has '{}': the grammar doesn't quote '{' or '}' as punctuation")]
+        public void Reports_a_bad_bracket(string brackets, string expected)
+        {
+            var (_, diagnostics) = Generate(OutlineTerminals, Bracketed, "", brackets: brackets);
+            Assert.Equal(new[] { expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>Brackets belong to the Lex the generator writes: with another, they do nothing, and the generator warns.</summary>
+        [Theory]
+        [InlineData(OutlineTerminals, "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];", "DemoLexer writes it")]
+        [InlineData("\"Name\", \"NEWLINE\", \"INDENT\", \"DEDENT\", \"Word\"", "", "the grammar has no production for the terminal Word")]
+        public void Warns_of_brackets_it_does_not_use(string terminals, string lex, string reason)
+        {
+            var (_, diagnostics) = Generate(terminals, Bracketed, lex, brackets: Pairs);
+            Assert.Equal(new[] { $"PG018: Brackets does nothing, since the generator doesn't write Lex: {reason}" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
         /// <summary>The problems after the tokens, for a test that reads them apart.</summary>
         private static string Reorder(string shown)
         {
@@ -242,12 +325,12 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>What the generated lexer reads in <paramref name="text"/>: its tokens, then its problems.</summary>
-        private static string Show(string text, string terminals = Terminals, string grammar = Grammar, string lex = "") =>
-            Reorder(Run(terminals, grammar, lex, text));
+        private static string Show(string text, string terminals = Terminals, string grammar = Grammar, string lex = "", string brackets = "") =>
+            Reorder(Run(terminals, grammar, lex, text, brackets));
 
-        private static string Run(string terminals, string grammar, string lex, string text)
+        private static string Run(string terminals, string grammar, string lex, string text, string brackets)
         {
-            var (compilation, diagnostics) = Generate(terminals, grammar, lex);
+            var (compilation, diagnostics) = Generate(terminals, grammar, lex, brackets: brackets);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             return Invoke(compilation, "Demo.DemoLexer", "Show", text);
         }
@@ -272,12 +355,12 @@ namespace MiniDsl.Tests
             }
         }
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string terminals, string grammar, string lex, string parser = "")
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string terminals, string grammar, string lex, string parser = "", string brackets = "")
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
                 "Lexer",
-                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("LEX", lex).Replace("PARSER", parser), parse) },
+                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("LEX", lex).Replace("PARSER", parser).Replace("BRACKETS", brackets.Length == 0 ? "" : $", Brackets = new[] {{ {brackets} }}"), parse) },
                 TestReferences.Platform,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/demo.ebnf", grammar)), parse)

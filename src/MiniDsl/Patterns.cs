@@ -19,10 +19,11 @@ namespace MiniDsl
     /// <param name="Unwritten">Why the generator can't write Lex; null when it does.</param>
     /// <param name="Newline">Whether the lexer makes NEWLINE tokens.</param>
     /// <param name="Layout">Whether the lexer makes INDENT and DEDENT tokens from the lines' indentation, as well as NEWLINE.</param>
-    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout)
+    /// <param name="Brackets">The pairs of brackets inside which a line break is only space, each an opening and a closing character.</param>
+    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets)
     {
         /// <summary>The plan for a class that writes Lex itself.</summary>
-        public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false, false);
+        public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false, false, ImmutableArray<string>.Empty);
     }
 
     /// <summary>
@@ -41,7 +42,7 @@ namespace MiniDsl
         /// The plan for a lexer with <paramref name="terminals"/>, in the attribute's order, whose
         /// class doesn't write Lex itself.
         /// </summary>
-        public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds)
+        public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds, ImmutableArray<string> brackets)
         {
             var layout = terminals.Any(t => t is "INDENT" or "DEDENT");
             var unlisted = new[] { "INDENT", "DEDENT", "NEWLINE" }.Where(t => !terminals.Contains(t)).ToList();
@@ -67,9 +68,9 @@ namespace MiniDsl
                 patterns.Add(new TerminalPattern(kinds[terminal], pattern));
             }
 
-            return new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout);
+            return new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout, brackets);
 
-            static LexPlan Unwritten(string reason) => new LexPlan(ImmutableArray<TerminalPattern>.Empty, reason, false, false);
+            static LexPlan Unwritten(string reason) => new LexPlan(ImmutableArray<TerminalPattern>.Empty, reason, false, false, ImmutableArray<string>.Empty);
         }
 
         /// <summary>The pattern of <paramref name="node"/>; null, with the reason, when it has none.</summary>

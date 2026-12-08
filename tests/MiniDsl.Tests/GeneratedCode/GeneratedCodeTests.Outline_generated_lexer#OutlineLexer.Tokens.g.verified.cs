@@ -86,7 +86,7 @@ namespace Demo
         public static global::System.Collections.Generic.IReadOnlyList<string> Keywords { get; } = new string[] {  };
 
         /// <summary>The punctuation the grammar quotes, longest first, so that a lexer that tries them in order reads the longest.</summary>
-        public static global::System.Collections.Generic.IReadOnlyList<string> Punctuation { get; } = new string[] {  };
+        public static global::System.Collections.Generic.IReadOnlyList<string> Punctuation { get; } = new string[] { "(", ")" };
 
         private static readonly global::System.Collections.Generic.HashSet<string> KeywordSet = new global::System.Collections.Generic.HashSet<string>(Keywords, global::System.StringComparer.Ordinal);
 
@@ -130,6 +130,7 @@ namespace Demo
         /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
         /// and line breaks between tokens are skipped. A run of characters nothing reads is
         /// reported in <paramref name="problems"/> and given as an Error token.
+        /// Inside brackets, (), a line break is only space, and makes no NEWLINE, INDENT or DEDENT.
         /// </summary>
         /// <remarks>
         /// A token starts a line when a line break comes between it and the token before. A
@@ -147,6 +148,9 @@ namespace Demo
             // The indentation of each open block, the innermost last. The file's is 0.
             var indents = new global::System.Collections.Generic.Stack<int>();
             indents.Push(0);
+
+            // How many brackets are open: inside them a line break is only space.
+            var depth = 0;
 
             // The first line break since the last token, or -1.
             var lineBreak = -1;
@@ -176,7 +180,7 @@ namespace Demo
                         problems.Error(new global::MiniDsl.Span(lineStart, column), "The first line must not be indented");
                     }
                 }
-                else if (lineBreak >= 0)
+                else if (lineBreak >= 0 && depth == 0)
                 {
                     var tabbed = text.IndexOf('\t', lineStart, column) >= 0;
                     if (tabbed)
@@ -228,6 +232,18 @@ namespace Demo
                     problems.Error(new global::MiniDsl.Span(start, unread.Length), "Can't read '" + unread + "'");
                     tokens.Add(new Token(TokenKind.Error, unread, new global::MiniDsl.Span(start, unread.Length)));
                     continue;
+                }
+
+                if (kind == TokenKind.Punctuation && length == 1)
+                {
+                    if (text[at] is '(')
+                    {
+                        depth++;
+                    }
+                    else if (text[at] is ')' && depth > 0)
+                    {
+                        depth--;
+                    }
                 }
 
                 tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
@@ -286,7 +302,7 @@ namespace Demo
         /// The text of the grammar, outline.ebnf. A parser in another assembly reads it from
         /// here, since that assembly's AdditionalFiles don't have it.
         /// </summary>
-        public const string Grammar = "File  ::= Item ( NEWLINE Item )*\nItem  ::= Name Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName  ::= [a-z]+\n";
+        public const string Grammar = "File  ::= Item ( NEWLINE Item )*\nItem  ::= Name ( '(' Name* ')' )? Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName  ::= [a-z]+\n";
 
         /// <summary>The MiniDsl that generated the lexer. A parser in another assembly needs the same one.</summary>
         public const string GeneratorVersion = "VERSION";

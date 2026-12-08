@@ -75,6 +75,12 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor RootNotAUnit = new DiagnosticDescriptor(
             "PG016", "Root isn't a binding unit", "BindingUnits leaves out {0}, the production a compile binds first; name it too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor BadBracket = new DiagnosticDescriptor(
+            "PG017", "Bad bracket", "Brackets has '{0}': {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor UnusedBrackets = new DiagnosticDescriptor(
+            "PG018", "Brackets unused", "Brackets does nothing, since the generator doesn't write Lex: {0}", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor GrammarNotFound = new DiagnosticDescriptor(
             "PG001", "Grammar not found", "No AdditionalFiles item is named '{0}'", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -296,9 +302,27 @@ namespace MiniDsl
             {
                 // The generator writes Lex when the grammar says how to read every terminal, and the
                 // class doesn't write it.
+                var brackets = target.Brackets.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToImmutableArray();
+                var punctuation = Emitter.Quoted(file, syntactic).Where(l => !Emitter.IsKeyword(l)).ToImmutableHashSet(StringComparer.Ordinal);
+                var bad = brackets.Select(b => (Bracket: b, Problem: BracketProblem(b, punctuation))).Where(b => b.Problem != null).ToList();
+                foreach (var (bracket, problem) in bad)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(BadBracket, location, bracket, problem));
+                }
+
+                if (bad.Count > 0)
+                {
+                    return;
+                }
+
                 var lex = target.WritesLex
                     ? LexPlan.Written
-                    : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds);
+                    : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds, brackets);
+                if (brackets.Length > 0 && (target.WritesLex || lex.Unwritten != null))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(UnusedBrackets, location, target.WritesLex ? $"{target.ClassName} writes it" : lex.Unwritten));
+                }
+
                 var tokens = new Emitter(target, file, syntactic, kinds, null, null, grammarText: grammar.Text, lex: lex).Emit();
                 context.AddSource($"{target.ClassName}.Tokens.g.cs", SourceText.From(tokens, Encoding.UTF8));
                 return;
@@ -419,6 +443,20 @@ namespace MiniDsl
             Found,
         }
 
+        /// <summary>Why <paramref name="bracket"/> can't be a pair of brackets; null when it can.</summary>
+        private static string? BracketProblem(string bracket, ImmutableHashSet<string> punctuation)
+        {
+            if (bracket.Length != 2 || bracket[0] == bracket[1])
+            {
+                return "a pair is two characters, an opening bracket and a different closing one";
+            }
+
+            var unquoted = bracket.Select(c => c.ToString()).Where(c => !punctuation.Contains(c)).ToList();
+            return unquoted.Count == 0
+                ? null
+                : $"the grammar doesn't quote {string.Join(" or ", unquoted.Select(c => "'" + c + "'"))} as punctuation";
+        }
+
         /// <summary>
         /// What the generator needs from a [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler]
         /// class. A parser's grammar and terminals are its lexer's, and a compiler's are its
@@ -449,7 +487,8 @@ namespace MiniDsl
             bool Foreign = false,
             string? ForeignVersion = null,
             string? GrammarText = null,
-            bool WritesLex = false)
+            bool WritesLex = false,
+            string Brackets = "")
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -538,6 +577,7 @@ namespace MiniDsl
                 var grammar = argument0 as string ?? "";
                 var previous = (argument0 as ITypeSymbol)?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 var terminals = "";
+                var brackets = "";
                 var lookahead = 4;
                 string? binds = null;
                 string? bindContext = null;
@@ -566,6 +606,10 @@ namespace MiniDsl
                     else if (argument.Key == "Terminals" && !argument.Value.IsNull)
                     {
                         terminals = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
+                    }
+                    else if (argument.Key == "Brackets" && !argument.Value.IsNull)
+                    {
+                        brackets = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
                     else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
@@ -599,7 +643,8 @@ namespace MiniDsl
                     symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
                     stage >= 1 ? previous : null,
                     // The symbol holds what source declares, and not what generators add.
-                    WritesLex: stage == 0 && symbol.GetMembers("Lex").Any());
+                    WritesLex: stage == 0 && symbol.GetMembers("Lex").Any(),
+                    Brackets: brackets);
             }
         }
     }

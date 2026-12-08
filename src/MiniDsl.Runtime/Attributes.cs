@@ -27,6 +27,14 @@ namespace MiniDsl
         /// recovers from a syntax error by skipping to the end of the line.
         /// </summary>
         public string[] Terminals { get; set; } = new string[0];
+
+        /// <summary>
+        /// Pairs of brackets, each an opening and a closing character, such as <c>"()"</c>,
+        /// inside which a line break is only space: the Lex the generator writes makes no
+        /// NEWLINE, INDENT or DEDENT there, so a bracketed expression can span lines. The
+        /// grammar quotes each bracket as punctuation.
+        /// </summary>
+        public string[] Brackets { get; set; } = new string[0];
     }
 
     /// <summary>

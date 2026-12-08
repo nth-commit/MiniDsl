@@ -93,7 +93,10 @@ namespace MiniDsl.Tests
         public Task Calc_generated_lexer() =>
             VerifyGenerated(new[] { CalcWrittenLexerClass }, "calc.ebnf", Calc + "\nName   ::= [A-Za-z] [A-Za-z0-9]*\nNumber ::= [0-9]+ ( '.' [0-9]+ )?\n", compiles: true);
 
-        /// <summary>A lexer with layout: the Lex the generator writes makes INDENT and DEDENT from the lines' indentation.</summary>
+        /// <summary>
+        /// A lexer with layout and brackets: the Lex the generator writes makes INDENT and DEDENT
+        /// from the lines' indentation, and none inside brackets.
+        /// </summary>
         [Fact]
         public Task Outline_generated_lexer() =>
             VerifyGenerated(
@@ -102,7 +105,7 @@ namespace MiniDsl.Tests
                     """
                     namespace Demo
                     {
-                        [MiniDsl.GeneratedLexer("outline.ebnf", Terminals = new[] { "Name", "NEWLINE", "INDENT", "DEDENT" })]
+                        [MiniDsl.GeneratedLexer("outline.ebnf", Terminals = new[] { "Name", "NEWLINE", "INDENT", "DEDENT" }, Brackets = new[] { "()" })]
                         internal static partial class OutlineLexer
                         {
                         }
@@ -110,7 +113,7 @@ namespace MiniDsl.Tests
                     """,
                 },
                 "outline.ebnf",
-                "File  ::= Item ( NEWLINE Item )*\nItem  ::= Name Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName  ::= [a-z]+\n",
+                "File  ::= Item ( NEWLINE Item )*\nItem  ::= Name ( '(' Name* ')' )? Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName  ::= [a-z]+\n",
                 compiles: true);
 
         /// <summary>

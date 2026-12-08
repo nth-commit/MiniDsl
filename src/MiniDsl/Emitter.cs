@@ -200,8 +200,11 @@ namespace MiniDsl
             && literal.All(c => char.IsLetterOrDigit(c) || c == '_');
 
         /// <summary>The literals the syntactic productions quote, in ordinal order.</summary>
-        private IEnumerable<string> Literals() => _productions
-            .SelectMany(p => LiteralsOf(_file.Productions[p]))
+        private IEnumerable<string> Literals() => Quoted(_file, _productions);
+
+        /// <summary>The literals <paramref name="productions"/> quote, in ordinal order.</summary>
+        internal static IEnumerable<string> Quoted(GrammarFile file, IEnumerable<string> productions) => productions
+            .SelectMany(p => LiteralsOf(file.Productions[p]))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(l => l, StringComparer.Ordinal);
 
@@ -397,8 +400,10 @@ namespace MiniDsl
             var patterns = string.Join(",\n", _lex.Terminals.Select(t =>
                 $"    new {regex}({Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(@"\G(?:" + t.Pattern + ")", quote: true)}, global::System.Text.RegularExpressions.RegexOptions.CultureInvariant)"));
             var kinds = string.Join(", ", _lex.Terminals.Select(t => "TokenKind." + t.Kind));
+            var brackets = _lex.Brackets.Length > 0;
+            var outside = brackets ? " && depth == 0" : "";
             var newline = _lex.Layout
-                ? """
+                ? $$"""
 
                         var lineStart = at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
                         var column = at - lineStart;
@@ -409,7 +414,7 @@ namespace MiniDsl
                                 problems.Error(new global::MiniDsl.Span(lineStart, column), "The first line must not be indented");
                             }
                         }
-                        else if (lineBreak >= 0)
+                        else if (lineBreak >= 0{{outside}})
                         {
                             var tabbed = text.IndexOf('\t', lineStart, column) >= 0;
                             if (tabbed)
@@ -448,16 +453,16 @@ namespace MiniDsl
 
                 """
                 : _lex.Newline
-                ? """
+                ? $$"""
 
-                        if (lineBreak >= 0 && tokens.Count > 0)
+                        if (lineBreak >= 0 && tokens.Count > 0{{outside}})
                         {
                             tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
                         }
 
                 """
                 : "";
-            var indents = _lex.Layout
+            var indents = (_lex.Layout
                 ? """
 
 
@@ -465,6 +470,35 @@ namespace MiniDsl
                     var indents = new global::System.Collections.Generic.Stack<int>();
                     indents.Push(0);
                 """
+                : "") + (brackets
+                ? """
+
+
+                    // How many brackets are open: inside them a line break is only space.
+                    var depth = 0;
+                """
+                : "");
+            var openers = string.Join(" or ", _lex.Brackets.Select(b => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(b[0], quote: true)));
+            var closers = string.Join(" or ", _lex.Brackets.Select(b => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(b[1], quote: true)));
+            var bracketCount = brackets
+                ? $$"""
+                        if (kind == TokenKind.Punctuation && length == 1)
+                        {
+                            if (text[at] is {{openers}})
+                            {
+                                depth++;
+                            }
+                            else if (text[at] is {{closers}} && depth > 0)
+                            {
+                                depth--;
+                            }
+                        }
+
+
+                """
+                : "";
+            var spanning = !brackets ? "" : _lex.Layout || _lex.Newline
+                ? $"\n/// Inside brackets, {string.Join(" ", _lex.Brackets)}, a line break is only space, and makes no {(_lex.Layout ? "NEWLINE, INDENT or DEDENT" : "NEWLINE")}."
                 : "";
             var closes = _lex.Layout
                 ? """
@@ -505,7 +539,7 @@ namespace MiniDsl
                 /// the longest a keyword, punctuation or terminal reads. A keyword or punctuation wins a
                 /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
                 /// and line breaks between tokens are skipped. A run of characters nothing reads is
-                /// reported in <paramref name="problems"/> and given as an Error token.
+                /// reported in <paramref name="problems"/> and given as an Error token.{{spanning}}
                 /// </summary>{{remarks}}
                 {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems)
                 {
@@ -548,7 +582,7 @@ namespace MiniDsl
                             continue;
                         }
 
-                        tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
+                {{bracketCount}}        tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
                         at += length;
                     }
                 {{closes}}
