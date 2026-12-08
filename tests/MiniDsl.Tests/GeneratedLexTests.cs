@@ -35,7 +35,7 @@ namespace MiniDsl.Tests
 
             namespace Demo
             {
-                [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS }BRACKETS)]
+                [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS }BRACKETSOPTIONS)]
                 public static partial class DemoLexer
                 {
                     public static string Show(string text)
@@ -431,6 +431,56 @@ namespace MiniDsl.Tests
             Assert.Equal(new[] { "PG018: Brackets does nothing, since the generator doesn't write Lex: DemoLexer writes it" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
+        /// <summary>A template: text with names in braces, where whitespace is part of the text.</summary>
+        private const string Template = """
+            Template ::= ( Text | Hole )*
+            Hole     ::= '{' Text '}'
+
+            Text     ::= [^{}$#xA]+ | #xA
+            """;
+
+        private const string KeepWhitespace = ", SkipWhitespace = false";
+
+        /// <summary>Without skipping, whitespace is a token's: at the start and end of the text, alone, and beside punctuation.</summary>
+        [Theory]
+        [InlineData(" a { b }\t", "Text ' a ' 0 | Punctuation '{' 3 | Text ' b ' 4 | Punctuation '}' 7 | Text '\t' 8 | EndOfFile '' 9")]
+        [InlineData(" \r\n\n ", "Text ' \r' 0 | Text '\\n' 2 | Text '\\n' 3 | Text ' ' 4 | EndOfFile '' 5")]
+        [InlineData("", "EndOfFile '' 0")]
+        public void Keeps_whitespace_when_it_does_not_skip_it(string text, string expected)
+        {
+            Assert.Equal(expected, Show(text, "\"Text\"", Template, options: KeepWhitespace));
+        }
+
+        /// <summary>Whitespace no token reads is an error when it isn't skipped. A line still gets one.</summary>
+        [Fact]
+        public void Reports_whitespace_nothing_reads_when_it_does_not_skip_it()
+        {
+            Assert.Equal(
+                "Name 'a' 0 | Error ' $ ' 1 | Name 'b' 4 | Error ' ' 5 | Name 'c' 6 | EndOfFile '' 7 | 1: Can't read ' $ '",
+                Show("a $ b c", "\"Name\"", "List ::= Name*\nName ::= [a-z]+\n", options: KeepWhitespace));
+        }
+
+        /// <summary>NEWLINE, INDENT, DEDENT and Brackets are about the whitespace Lex skips, so they can't go with keeping it.</summary>
+        [Theory]
+        [InlineData("\"Name\", \"NEWLINE\"", "", "NEWLINE needs")]
+        [InlineData(OutlineTerminals, "", "NEWLINE, INDENT, DEDENT need")]
+        [InlineData("\"Name\"", Pairs, "Brackets needs")]
+        public void Reports_layout_when_it_does_not_skip_whitespace(string terminals, string brackets, string needs)
+        {
+            var (_, diagnostics) = Generate(terminals, brackets.Length > 0 ? "List ::= Name ( '(' Name ')' | '[' Name ']' )*\nName ::= [a-z]+\n" : terminals == OutlineTerminals ? Outline : "List ::= Name ( NEWLINE Name )*\nName ::= [a-z]+\n", "", brackets: brackets, options: KeepWhitespace);
+            Assert.Equal(
+                new[] { $"PG019: DemoLexer doesn't write Lex, and the generator can't: SkipWhitespace is false, and {needs} the whitespace it skips" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        [Fact]
+        public void Warns_of_SkipWhitespace_it_does_not_use()
+        {
+            var lex = "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];";
+            var (_, diagnostics) = Generate("\"Text\"", Template, lex, options: KeepWhitespace);
+            Assert.Equal(new[] { "PG018: SkipWhitespace does nothing, since the generator doesn't write Lex: DemoLexer writes it" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
         /// <summary>The problems after the tokens, for a test that reads them apart.</summary>
         private static string Reorder(string shown)
         {
@@ -439,12 +489,12 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>What the generated lexer reads in <paramref name="text"/>: its tokens, then its problems.</summary>
-        private static string Show(string text, string terminals = Terminals, string grammar = Grammar, string lex = "", string brackets = "") =>
-            Reorder(Run(terminals, grammar, lex, text, brackets));
+        private static string Show(string text, string terminals = Terminals, string grammar = Grammar, string lex = "", string brackets = "", string options = "") =>
+            Reorder(Run(terminals, grammar, lex, text, brackets, options));
 
-        private static string Run(string terminals, string grammar, string lex, string text, string brackets)
+        private static string Run(string terminals, string grammar, string lex, string text, string brackets, string options)
         {
-            var (compilation, diagnostics) = Generate(terminals, grammar, lex, brackets: brackets);
+            var (compilation, diagnostics) = Generate(terminals, grammar, lex, brackets: brackets, options: options);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             return Invoke(compilation, "Demo.DemoLexer", "Show", text);
         }
@@ -469,12 +519,12 @@ namespace MiniDsl.Tests
             }
         }
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string terminals, string grammar, string lex, string parser = "", string brackets = "")
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string terminals, string grammar, string lex, string parser = "", string brackets = "", string options = "")
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
                 "Lexer",
-                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("LEX", lex).Replace("PARSER", parser).Replace("BRACKETS", brackets.Length == 0 ? "" : $", Brackets = new[] {{ {brackets} }}"), parse) },
+                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("LEX", lex).Replace("PARSER", parser).Replace("BRACKETS", brackets.Length == 0 ? "" : $", Brackets = new[] {{ {brackets} }}").Replace("OPTIONS", options), parse) },
                 TestReferences.Platform,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/demo.ebnf", grammar)), parse)

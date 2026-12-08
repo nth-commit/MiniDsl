@@ -97,6 +97,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - The generator writes `Lex` from the terminals' productions. If the class writes `Lex`, the generator uses that one. If the generator can't write it, it reports why (PG019).
 - With `NEWLINE` among the terminals, `Lex` makes a NEWLINE between lines. With `INDENT`, `DEDENT` and `NEWLINE`, it makes blocks from indentation.
 - `Brackets = new[] { "()", "[]" }` makes line breaks inside brackets plain space.
+- `Lex` skips spaces, tabs and line breaks between tokens. With `SkipWhitespace = false` it skips nothing, for a language where whitespace is part of the text, such as a template. That doesn't work with `NEWLINE`, `INDENT`, `DEDENT` or `Brackets`.
 - `Lex` reports one error per line. The class can implement `WordUnreadable` to reword the error for text it can't read, or to move its span.
 - The lexer holds the types every stage shares: `Span`, `Problem`, `Problems` and `Stage`. `Span` and `Token` are partial, so a language can add conversions to them.
 
@@ -147,7 +148,7 @@ Both are on NuGet.
 | PG015 | The lexer comes from another version of MiniDsl. |
 | PG016 | `BindingUnits` leaves out the start production. |
 | PG017 | A bracket pair is invalid, or isn't punctuation in the grammar. |
-| PG018 | Warning: `Brackets` has no effect, because the class writes `Lex`. |
+| PG018 | Warning: `Brackets` or `SkipWhitespace` has no effect, because the class writes `Lex`. |
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
 

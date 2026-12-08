@@ -119,6 +119,26 @@ namespace MiniDsl.Tests
                 "File  ::= Item ( NEWLINE Item )*\nItem  ::= Name ( '(' Name* ')' )? Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName  ::= [a-z]+\n",
                 compiles: true);
 
+        /// <summary>A lexer that keeps whitespace: the Lex the generator writes skips nothing.</summary>
+        [Fact]
+        public Task Template_generated_lexer() =>
+            VerifyGenerated(
+                new[]
+                {
+                    """
+                    namespace Demo
+                    {
+                        [MiniDsl.GeneratedLexer("template.ebnf", Terminals = new[] { "Text" }, SkipWhitespace = false)]
+                        internal static partial class TemplateLexer
+                        {
+                        }
+                    }
+                    """,
+                },
+                "template.ebnf",
+                "Template ::= ( Text | Hole )*\nHole     ::= '{' Text '}'\nText     ::= [^{}]+\n",
+                compiles: true);
+
         /// <summary>
         /// A small grammar, with a choice of productions, recovery by lines, a union for Line,
         /// and the types the compiler needs for unions.

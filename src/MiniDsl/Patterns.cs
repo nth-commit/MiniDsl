@@ -20,7 +20,8 @@ namespace MiniDsl
     /// <param name="Newline">Whether the lexer makes NEWLINE tokens.</param>
     /// <param name="Layout">Whether the lexer makes INDENT and DEDENT tokens from the lines' indentation, as well as NEWLINE.</param>
     /// <param name="Brackets">The pairs of brackets inside which a line break is only space, each an opening and a closing character.</param>
-    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets)
+    /// <param name="SkipWhitespace">Whether the lexer skips spaces, tabs and line breaks between tokens.</param>
+    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets, bool SkipWhitespace = true)
     {
         /// <summary>The plan for a class that writes Lex itself.</summary>
         public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false, false, ImmutableArray<string>.Empty);
@@ -44,7 +45,7 @@ namespace MiniDsl
         /// The plan for a lexer with <paramref name="terminals"/>, in the attribute's order, whose
         /// class doesn't write Lex itself.
         /// </summary>
-        public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds, ImmutableArray<string> brackets)
+        public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds, ImmutableArray<string> brackets, bool skipWhitespace)
         {
             // Every reason, so a grammar can be fixed in one go.
             var reasons = new List<string>();
@@ -53,6 +54,12 @@ namespace MiniDsl
             if (layout && unlisted.Count > 0)
             {
                 reasons.Add($"it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list {string.Join(" or ", unlisted)}");
+            }
+
+            var whitespace = terminals.Where(t => t is "NEWLINE" or "INDENT" or "DEDENT").Concat(brackets.Length > 0 ? new[] { "Brackets" } : Array.Empty<string>()).ToList();
+            if (!skipWhitespace && whitespace.Count > 0)
+            {
+                reasons.Add($"SkipWhitespace is false, and {string.Join(", ", whitespace)} {(whitespace.Count == 1 ? "needs" : "need")} the whitespace it skips");
             }
 
             var patterns = ImmutableArray.CreateBuilder<TerminalPattern>();
@@ -76,7 +83,7 @@ namespace MiniDsl
 
             return reasons.Count > 0
                 ? new LexPlan(ImmutableArray<TerminalPattern>.Empty, string.Join("; ", reasons), false, false, ImmutableArray<string>.Empty)
-                : new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout, brackets);
+                : new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout, brackets, skipWhitespace);
         }
 
         /// <summary>The pattern of <paramref name="node"/>; null, with the reasons in <paramref name="reasons"/>, when it has none.</summary>

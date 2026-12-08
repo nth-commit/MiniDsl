@@ -78,8 +78,8 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor BadBracket = new DiagnosticDescriptor(
             "PG017", "Bad bracket", "Brackets has '{0}': {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-        private static readonly DiagnosticDescriptor UnusedBrackets = new DiagnosticDescriptor(
-            "PG018", "Brackets unused", "Brackets does nothing, since the generator doesn't write Lex: {0}", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+        private static readonly DiagnosticDescriptor UnusedLexOption = new DiagnosticDescriptor(
+            "PG018", "Lexer option unused", "{1} does nothing, since the generator doesn't write Lex: {0}", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor LexUnwritten = new DiagnosticDescriptor(
             "PG019", "Lex unwritten", "{0} doesn't write Lex, and the generator can't: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -337,10 +337,15 @@ namespace MiniDsl
 
                 var lex = target.WritesLex
                     ? LexPlan.Written
-                    : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds, brackets);
+                    : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds, brackets, target.SkipWhitespace);
                 if (brackets.Length > 0 && target.WritesLex)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(UnusedBrackets, location, $"{target.ClassName} writes it"));
+                    context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, $"{target.ClassName} writes it", "Brackets"));
+                }
+
+                if (!target.SkipWhitespace && target.WritesLex)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, $"{target.ClassName} writes it", "SkipWhitespace"));
                 }
 
                 // The class must write Lex, and C# says only that it hasn't (CS8795); this says why the generator can't.
@@ -544,7 +549,8 @@ namespace MiniDsl
             string? ForeignVersion = null,
             string? GrammarText = null,
             bool WritesLex = false,
-            string Brackets = "")
+            string Brackets = "",
+            bool SkipWhitespace = true)
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -634,6 +640,7 @@ namespace MiniDsl
                 var previous = (argument0 as ITypeSymbol)?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 var terminals = "";
                 var brackets = "";
+                var skipWhitespace = true;
                 var lookahead = 4;
                 string? binds = null;
                 string? bindContext = null;
@@ -666,6 +673,10 @@ namespace MiniDsl
                     else if (argument.Key == "Brackets" && !argument.Value.IsNull)
                     {
                         brackets = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
+                    }
+                    else if (argument.Key == "SkipWhitespace" && argument.Value.Value is bool skip)
+                    {
+                        skipWhitespace = skip;
                     }
                     else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
@@ -700,7 +711,8 @@ namespace MiniDsl
                     stage >= 1 ? previous : null,
                     // The symbol holds what source declares, and not what generators add.
                     WritesLex: stage == 0 && symbol.GetMembers("Lex").Any(),
-                    Brackets: brackets);
+                    Brackets: brackets,
+                    SkipWhitespace: skipWhitespace);
             }
         }
     }

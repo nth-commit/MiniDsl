@@ -38,6 +38,14 @@ namespace MiniDsl
         /// grammar quotes each bracket as punctuation.
         /// </summary>
         public string[] Brackets { get; set; } = new string[0];
+
+        /// <summary>
+        /// Whether the Lex the generator writes skips spaces, tabs and line breaks between
+        /// tokens. With false, every character is read by a token, for a language where
+        /// whitespace is part of the text, such as a template. Lex makes NEWLINE, INDENT
+        /// and DEDENT from the whitespace it skips, so they and <see cref="Brackets"/> need true.
+        /// </summary>
+        public bool SkipWhitespace { get; set; } = true;
     }
 
     /// <summary>

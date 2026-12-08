@@ -397,8 +397,8 @@ namespace MiniDsl
         /// <summary>
         /// Lex, from the terminals' patterns: at each place the longest token, where a keyword or
         /// punctuation wins a tie with a terminal, and a terminal one with a terminal after it.
-        /// Spaces, tabs and line breaks between tokens are skipped, and NEWLINE comes between
-        /// two lines that hold tokens. With layout, a line indented deeper than the one before
+        /// Spaces, tabs and line breaks between tokens are skipped, unless SkipWhitespace is
+        /// false, and NEWLINE comes between two lines that hold tokens. With layout, a line indented deeper than the one before
         /// it gets INDENT in place of NEWLINE, and one less indented a DEDENT for each block it
         /// closes, before its NEWLINE.
         /// </summary>
@@ -539,6 +539,42 @@ namespace MiniDsl
                 /// </remarks>
                 """
                 : "";
+            var skips = _lex.SkipWhitespace;
+            var skipped = skips
+                ? "Spaces, tabs\n/// and line breaks between tokens are skipped. A run"
+                : "No\n/// whitespace is skipped. A run";
+            var lineBreak = skips
+                ? """
+
+
+                    // The first line break since the last token, or -1.
+                    var lineBreak = -1;
+                """
+                : "";
+            var skip = skips
+                ? """
+                        while (at < text.Length && IsSpace(text[at]))
+                        {
+                            if (text[at] == '\n' && lineBreak < 0)
+                            {
+                                lineBreak = at;
+                            }
+
+                            at++;
+                        }
+
+
+                """
+                : "";
+            var lineRead = skips ? "\n        lineBreak = -1;" : "";
+            var unspaced = skips ? "!IsSpace(text[at]) && " : "";
+            var isSpace = skips
+                ? """
+                private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+
+
+                """
+                : "";
             Lines($$"""
                 /// <summary>The pattern of each terminal, from its production in the grammar.</summary>
                 private static readonly {{regex}}[] TerminalPatterns =
@@ -552,8 +588,7 @@ namespace MiniDsl
                 /// <summary>
                 /// The tokens of <paramref name="text"/>, ending with an EndOfFile token: at each place,
                 /// the longest a keyword, punctuation or terminal reads. A keyword or punctuation wins a
-                /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
-                /// and line breaks between tokens are skipped. A run of characters nothing reads is
+                /// tie with a terminal, and a terminal one with a terminal listed after it. {{skipped}} of characters nothing reads is
                 /// given as an Error token, and reported in <paramref name="problems"/>, in the words of
                 /// <see cref="WordUnreadable"/>. A line gets one lexical error, its first.{{spanning}}
                 /// </summary>{{remarks}}
@@ -563,29 +598,15 @@ namespace MiniDsl
                     var at = 0;{{indents}}
 
                     // Where the line with the last lexical error starts, or -1: a line gets one.
-                    var errorLine = -1;
-
-                    // The first line break since the last token, or -1.
-                    var lineBreak = -1;
+                    var errorLine = -1;{{lineBreak}}
                     while (true)
                     {
-                        while (at < text.Length && IsSpace(text[at]))
-                        {
-                            if (text[at] == '\n' && lineBreak < 0)
-                            {
-                                lineBreak = at;
-                            }
-
-                            at++;
-                        }
-
-                        if (at >= text.Length)
+                {{skip}}        if (at >= text.Length)
                         {
                             break;
                         }
 
-                        var length = LongestToken(text, at, out var kind);{{newline}}
-                        lineBreak = -1;
+                        var length = LongestToken(text, at, out var kind);{{newline}}{{lineRead}}
                         if (length == 0)
                         {
                             var start = at;
@@ -593,7 +614,7 @@ namespace MiniDsl
                             {
                                 at++;
                             }
-                            while (at < text.Length && !IsSpace(text[at]) && LongestToken(text, at, out _) == 0);
+                            while (at < text.Length && {{unspaced}}LongestToken(text, at, out _) == 0);
 
                             var unread = new {{Shared}}.Span(start, at - start);
                             if (LineStart(text, start) != errorLine)
@@ -617,9 +638,7 @@ namespace MiniDsl
                     return tokens;
                 }
 
-                private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
-
-                /// <summary>Where the line that holds <paramref name="at"/> starts.</summary>
+                {{isSpace}}/// <summary>Where the line that holds <paramref name="at"/> starts.</summary>
                 private static int LineStart(string text, int at) => at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
 
                 /// <summary>
