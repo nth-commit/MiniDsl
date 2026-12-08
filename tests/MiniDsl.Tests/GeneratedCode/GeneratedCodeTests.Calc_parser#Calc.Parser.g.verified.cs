@@ -30,52 +30,12 @@ namespace Demo
             Number,
         }
 
-        /// <summary>A span of the input: where something starts, and how long it is.</summary>
-        public readonly partial struct Span : global::System.IEquatable<Span>
-        {
-            public Span(int start, int length)
-            {
-                Start = start;
-                Length = length;
-            }
-
-            /// <summary>Where the span starts in the input.</summary>
-            public int Start { get; }
-
-            /// <summary>How long the span is.</summary>
-            public int Length { get; }
-
-            /// <summary>Where the span ends in the input: the first position after it.</summary>
-            public int End => Start + Length;
-
-            /// <summary>The span from <paramref name="start"/> up to <paramref name="end"/>.</summary>
-            public static Span FromBounds(int start, int end) => new Span(start, end - start);
-
-            public bool Equals(Span other) => Start == other.Start && Length == other.Length;
-
-            public override bool Equals(object? obj) => obj is Span other && Equals(other);
-
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    return Start * 31 + Length;
-                }
-            }
-
-            public static bool operator ==(Span left, Span right) => left.Equals(right);
-
-            public static bool operator !=(Span left, Span right) => !left.Equals(right);
-
-            public override string ToString() => $"[{Start}..{End})";
-        }
-
         /// <summary>A token of the input: what it is, its text, and where it is.</summary>
         public readonly partial struct Token : global::System.IEquatable<Token>
         {
             private readonly string? _text;
 
-            public Token(TokenKind kind, string text, Span span)
+            public Token(TokenKind kind, string text, global::MiniDsl.Span span)
             {
                 Kind = kind;
                 _text = text;
@@ -88,7 +48,7 @@ namespace Demo
             public string Text => _text ?? "";
 
             /// <summary>Where the token is in the input.</summary>
-            public Span Span { get; }
+            public global::MiniDsl.Span Span { get; }
 
             /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
             public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
@@ -249,7 +209,7 @@ namespace Demo
         public abstract class Element
         {
             /// <summary>Where the element is in the input.</summary>
-            public abstract Span Span { get; }
+            public abstract global::MiniDsl.Span Span { get; }
         }
 
         /// <summary>A token, and the terminal it was read as; null in an error node.</summary>
@@ -265,7 +225,7 @@ namespace Demo
 
             public string? Terminal { get; }
 
-            public override Span Span => Token.Span;
+            public override global::MiniDsl.Span Span => Token.Span;
 
             public override string ToString() => Describe(Token);
         }
@@ -273,9 +233,9 @@ namespace Demo
         /// <summary>A production, with the tokens and productions it read, in order.</summary>
         public sealed class Node : Element
         {
-            private readonly Span _span;
+            private readonly global::MiniDsl.Span _span;
 
-            public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, Span span)
+            public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, global::MiniDsl.Span span)
             {
                 Kind = kind;
                 Children = children;
@@ -286,7 +246,7 @@ namespace Demo
 
             public global::System.Collections.Generic.IReadOnlyList<Element> Children { get; }
 
-            public override Span Span => _span;
+            public override global::MiniDsl.Span Span => _span;
 
             /// <summary>The first child token read as <paramref name="terminal"/>.</summary>
             public Leaf? Find(string terminal)
@@ -429,7 +389,7 @@ namespace Demo
         /// <summary>A syntax error: "Expected ..., found ...", at a span of the text.</summary>
         public sealed class Diagnostic
         {
-            public Diagnostic(Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
+            public Diagnostic(global::MiniDsl.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
             {
                 Span = span;
                 Message = message;
@@ -442,7 +402,7 @@ namespace Demo
             }
 
             /// <summary>Where the error is in the input.</summary>
-            public Span Span { get; }
+            public global::MiniDsl.Span Span { get; }
 
             public string Message { get; }
 
@@ -475,7 +435,7 @@ namespace Demo
                 new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner) { Path = Path };
 
             /// <summary>The error with another message, at <paramref name="span"/>.</summary>
-            public Diagnostic With(Span span, string message) =>
+            public Diagnostic With(global::MiniDsl.Span span, string message) =>
                 new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner) { Path = Path };
 
             public override string ToString() => $"{Span}: {Message}";
@@ -604,7 +564,7 @@ namespace Demo
             public string Text => Leaf.Token.Text;
 
             /// <summary>Where the token is in the input.</summary>
-            public Span Span => Leaf.Token.Span;
+            public global::MiniDsl.Span Span => Leaf.Token.Span;
 
             public override string ToString() => Text;
         }
@@ -628,7 +588,7 @@ namespace Demo
             public string Text => Leaf.Token.Text;
 
             /// <summary>Where the token is in the input.</summary>
-            public Span Span => Leaf.Token.Span;
+            public global::MiniDsl.Span Span => Leaf.Token.Span;
 
             public override string ToString() => Text;
         }
@@ -1069,7 +1029,7 @@ namespace Demo
                     }
                 }
 
-                return new Node(kind, children, start is { } s ? Span.FromBounds(s, end) : new Span(EndOfPrevious(from), 0));
+                return new Node(kind, children, start is { } s ? global::MiniDsl.Span.FromBounds(s, end) : new global::MiniDsl.Span(EndOfPrevious(from), 0));
             }
 
             /// <summary>
@@ -1313,12 +1273,12 @@ namespace Demo
                 }
 
                 var token = _tokens[failure.Index];
-                Span span;
+                global::MiniDsl.Span span;
                 string found;
                 if (Matches(token, "INDENT") && failure.Expected != EndOfLine)
                 {
                     // The line ended before what was expected; the indented line after it isn't the mistake.
-                    (span, found) = (new Span(EndOfPrevious(failure.Index), 0), EndOfLine);
+                    (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), EndOfLine);
                 }
                 else if (Matches(token, "INDENT"))
                 {
@@ -1328,7 +1288,7 @@ namespace Demo
                 }
                 else if (IsLayout(token))
                 {
-                    (span, found) = (new Span(EndOfPrevious(failure.Index), 0), Describe(token));
+                    (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), Describe(token));
                 }
                 else
                 {
@@ -1364,7 +1324,7 @@ namespace Demo
                 if (into.Count == mark + 1 && into[mark] is Node line)
                 {
                     var children = new global::System.Collections.Generic.List<Element>(line.Children) { node };
-                    into[mark] = new Node(line.Kind, children, Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
+                    into[mark] = new Node(line.Kind, children, global::MiniDsl.Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
                 }
                 else
                 {

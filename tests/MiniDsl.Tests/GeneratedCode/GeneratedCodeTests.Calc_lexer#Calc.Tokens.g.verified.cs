@@ -30,52 +30,12 @@ namespace Demo
             Number,
         }
 
-        /// <summary>A span of the input: where something starts, and how long it is.</summary>
-        public readonly partial struct Span : global::System.IEquatable<Span>
-        {
-            public Span(int start, int length)
-            {
-                Start = start;
-                Length = length;
-            }
-
-            /// <summary>Where the span starts in the input.</summary>
-            public int Start { get; }
-
-            /// <summary>How long the span is.</summary>
-            public int Length { get; }
-
-            /// <summary>Where the span ends in the input: the first position after it.</summary>
-            public int End => Start + Length;
-
-            /// <summary>The span from <paramref name="start"/> up to <paramref name="end"/>.</summary>
-            public static Span FromBounds(int start, int end) => new Span(start, end - start);
-
-            public bool Equals(Span other) => Start == other.Start && Length == other.Length;
-
-            public override bool Equals(object? obj) => obj is Span other && Equals(other);
-
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    return Start * 31 + Length;
-                }
-            }
-
-            public static bool operator ==(Span left, Span right) => left.Equals(right);
-
-            public static bool operator !=(Span left, Span right) => !left.Equals(right);
-
-            public override string ToString() => $"[{Start}..{End})";
-        }
-
         /// <summary>A token of the input: what it is, its text, and where it is.</summary>
         public readonly partial struct Token : global::System.IEquatable<Token>
         {
             private readonly string? _text;
 
-            public Token(TokenKind kind, string text, Span span)
+            public Token(TokenKind kind, string text, global::MiniDsl.Span span)
             {
                 Kind = kind;
                 _text = text;
@@ -88,7 +48,7 @@ namespace Demo
             public string Text => _text ?? "";
 
             /// <summary>Where the token is in the input.</summary>
-            public Span Span { get; }
+            public global::MiniDsl.Span Span { get; }
 
             /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
             public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;

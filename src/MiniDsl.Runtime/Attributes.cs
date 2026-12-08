@@ -1,0 +1,93 @@
+using System;
+
+namespace MiniDsl
+{
+    /// <summary>
+    /// Generates the token types into this partial class for the grammar in the
+    /// AdditionalFiles item named <see cref="Grammar"/>: TokenKind and Token, and
+    /// the keywords and punctuation the grammar quotes. The lexer and the parser are yours.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+    public class GeneratedLexerAttribute : Attribute
+    {
+        public GeneratedLexerAttribute(string grammar)
+        {
+            Grammar = grammar;
+        }
+
+        public string Grammar { get; }
+
+        /// <summary>
+        /// The productions the tokens implement. Each gets a TokenKind member, and the
+        /// parser reads a token of that kind for it. NEWLINE, INDENT and
+        /// DEDENT are layout tokens (TokenKind Newline, Indent and Dedent): the parser
+        /// recovers from a syntax error by skipping to the end of the line.
+        /// </summary>
+        public string[] Terminals { get; set; } = new string[0];
+    }
+
+    /// <summary>
+    /// Generates what [GeneratedLexer] does, and a parser for the grammar with a typed
+    /// syntax tree.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+    public class GeneratedParserAttribute : GeneratedLexerAttribute
+    {
+        public GeneratedParserAttribute(string grammar)
+            : base(grammar)
+        {
+        }
+
+        /// <summary>
+        /// The most tokens the parser looks ahead to choose between options. Each choice
+        /// looks only as far as its options start alike, so most look at one token. A
+        /// choice that this many tokens don't decide fails the build (PG003).
+        /// </summary>
+        public int Lookahead { get; set; } = 4;
+    }
+
+    /// <summary>
+    /// Generates what [GeneratedParser] does, and <c>Compile</c>, which runs the whole
+    /// process on a text: your <c>Lex</c>, the parser, then your <c>IBinder</c>. It
+    /// keeps one error per line: a line the lexer couldn't read gets no syntax errors,
+    /// and a line with a syntax error gets no semantic errors.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+    public sealed class GeneratedCompilerAttribute : GeneratedParserAttribute
+    {
+        public GeneratedCompilerAttribute(string grammar)
+            : base(grammar)
+        {
+        }
+
+        /// <summary>
+        /// What a node binds to, usually a union with a case for each kind of node that
+        /// binds on its own. With it, the class implements <c>Process</c>, a switch over
+        /// the views that binding calls once for each node, and <c>Compile&lt;T&gt;</c>
+        /// binds with it.
+        /// </summary>
+        public Type? Binds { get; set; }
+
+        /// <summary>
+        /// What every node's processor can read, built once from the tree before anything
+        /// binds, such as the names the text declares. With it, the class implements
+        /// <c>Prepare</c>, and <c>Binding.Context</c> gives what it built. It needs
+        /// <see cref="Binds"/>.
+        /// </summary>
+        public Type? Context { get; set; }
+
+        /// <summary>
+        /// What the caller gives <c>Compile&lt;T&gt;</c> from outside the text, such as
+        /// options, for <c>Prepare</c> to build <see cref="Context"/> with. It needs
+        /// <see cref="Context"/>.
+        /// </summary>
+        public Type? Input { get; set; }
+
+        /// <summary>
+        /// The productions whose nodes bind on their own, which <c>Process</c> gives a
+        /// value: a sweep reads only these, and looks only inside the nodes that can hold
+        /// one. Without it, a sweep reads every node. It needs <see cref="Binds"/>.
+        /// </summary>
+        public string[]? Sections { get; set; }
+    }
+}

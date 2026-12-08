@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The types generated code shares across a language's stages: spans, problems, Bound and
+    sections, and the attributes that mark the classes to generate. It depends on nothing
+    but the base class library, and targets netstandard2.0, so any project can reference it.
+    The MiniDsl package carries it in lib/netstandard2.0, beside the generator.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>MiniDsl</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Equals, operators and constructors whose meaning is plain go without comments. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

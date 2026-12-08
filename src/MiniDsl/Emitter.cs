@@ -244,52 +244,12 @@ namespace MiniDsl
             Lines($$"""
                 }
 
-                /// <summary>A span of the input: where something starts, and how long it is.</summary>
-                public readonly partial struct Span : global::System.IEquatable<Span>
-                {
-                    public Span(int start, int length)
-                    {
-                        Start = start;
-                        Length = length;
-                    }
-
-                    /// <summary>Where the span starts in the input.</summary>
-                    public int Start { get; }
-
-                    /// <summary>How long the span is.</summary>
-                    public int Length { get; }
-
-                    /// <summary>Where the span ends in the input: the first position after it.</summary>
-                    public int End => Start + Length;
-
-                    /// <summary>The span from <paramref name="start"/> up to <paramref name="end"/>.</summary>
-                    public static Span FromBounds(int start, int end) => new Span(start, end - start);
-
-                    public bool Equals(Span other) => Start == other.Start && Length == other.Length;
-
-                    public override bool Equals(object? obj) => obj is Span other && Equals(other);
-
-                    public override int GetHashCode()
-                    {
-                        unchecked
-                        {
-                            return Start * 31 + Length;
-                        }
-                    }
-
-                    public static bool operator ==(Span left, Span right) => left.Equals(right);
-
-                    public static bool operator !=(Span left, Span right) => !left.Equals(right);
-
-                    public override string ToString() => $"[{Start}..{End})";
-                }
-
                 /// <summary>A token of the input: what it is, its text, and where it is.</summary>
                 public readonly partial struct Token : global::System.IEquatable<Token>
                 {
                     private readonly string? _text;
 
-                    public Token(TokenKind kind, string text, Span span)
+                    public Token(TokenKind kind, string text, global::MiniDsl.Span span)
                     {
                         Kind = kind;
                         _text = text;
@@ -302,7 +262,7 @@ namespace MiniDsl
                     public string Text => _text ?? "";
 
                     /// <summary>Where the token is in the input.</summary>
-                    public Span Span { get; }
+                    public global::MiniDsl.Span Span { get; }
 
                     /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
                     public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
@@ -427,7 +387,7 @@ namespace MiniDsl
                 public abstract class Element
                 {
                     /// <summary>Where the element is in the input.</summary>
-                    public abstract Span Span { get; }
+                    public abstract global::MiniDsl.Span Span { get; }
                 }
 
                 /// <summary>A token, and the terminal it was read as; null in an error node.</summary>
@@ -443,7 +403,7 @@ namespace MiniDsl
 
                     public string? Terminal { get; }
 
-                    public override Span Span => Token.Span;
+                    public override global::MiniDsl.Span Span => Token.Span;
 
                     public override string ToString() => Describe(Token);
                 }
@@ -451,9 +411,9 @@ namespace MiniDsl
                 /// <summary>A production, with the tokens and productions it read, in order.</summary>
                 public sealed class Node : Element
                 {
-                    private readonly Span _span;
+                    private readonly global::MiniDsl.Span _span;
 
-                    public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, Span span)
+                    public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, global::MiniDsl.Span span)
                     {
                         Kind = kind;
                         Children = children;
@@ -464,7 +424,7 @@ namespace MiniDsl
 
                     public global::System.Collections.Generic.IReadOnlyList<Element> Children { get; }
 
-                    public override Span Span => _span;
+                    public override global::MiniDsl.Span Span => _span;
 
                     /// <summary>The first child token read as <paramref name="terminal"/>.</summary>
                     public Leaf? Find(string terminal)
@@ -607,7 +567,7 @@ namespace MiniDsl
                 /// <summary>A syntax error: "Expected ..., found ...", at a span of the text.</summary>
                 public sealed class Diagnostic
                 {
-                    public Diagnostic(Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
+                    public Diagnostic(global::MiniDsl.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
                     {
                         Span = span;
                         Message = message;
@@ -620,7 +580,7 @@ namespace MiniDsl
                     }
 
                     /// <summary>Where the error is in the input.</summary>
-                    public Span Span { get; }
+                    public global::MiniDsl.Span Span { get; }
 
                     public string Message { get; }
 
@@ -653,7 +613,7 @@ namespace MiniDsl
                         new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner) { Path = Path };
 
                     /// <summary>The error with another message, at <paramref name="span"/>.</summary>
-                    public Diagnostic With(Span span, string message) =>
+                    public Diagnostic With(global::MiniDsl.Span span, string message) =>
                         new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner) { Path = Path };
 
                     public override string ToString() => $"{Span}: {Message}";
@@ -875,7 +835,7 @@ namespace MiniDsl
                     public string Text => Leaf.Token.Text;
 
                     /// <summary>Where the token is in the input.</summary>
-                    public Span Span => Leaf.Token.Span;
+                    public global::MiniDsl.Span Span => Leaf.Token.Span;
 
                     public override string ToString() => Text;
                 }
@@ -1247,395 +1207,6 @@ namespace MiniDsl
             Line();
         }
 
-        // ------------------------------------------------------------ binding
-
-        /// <summary>
-        /// What [GeneratedCompiler] adds for binding: Bound, whose errors are Problems, and the
-        /// sections that bind on demand.
-        /// </summary>
-        private void BindingTypes()
-        {
-            Lines("""
-                /// <summary>
-                /// The binding of a part of a node: whether there is a value, whether something is
-                /// wrong, and the problems binding the part found.
-                /// <list type="bullet">
-                /// <item>Ok: a value, and no errors.</item>
-                /// <item>Recovered: a value, a stand-in for what didn't bind, and errors. It is on the Ok path: <see cref="TryGet"/>, <see cref="Select{TResult}"/> and <see cref="SelectMany{TNext, TResult}"/> go on with it.</item>
-                /// <item>Failed: no value, and errors.</item>
-                /// <item>Absent: no value, and no errors; the text leaves the part out.</item>
-                /// </list>
-                /// Errors are values: <see cref="Problems"/> holds them, and composing carries them
-                /// along, so a value built from a failed or recovered part has its errors too. A part
-                /// can be wrong with no problems of its own, when the error is someone else's: the
-                /// parser's, for a part it stopped in, or another node's, read with
-                /// <c>Binding.Read</c>. Bind independent parts first, then compose them in a query, so
-                /// each part's errors are kept. A boundary decides what errors mean: it reads the
-                /// result with <see cref="TryGetWithoutErrors"/> to drop a part that has any, or with
-                /// <see cref="TryGet"/> to keep a recovered value.
-                /// </summary>
-                public readonly struct Bound<T>
-                    where T : notnull
-                {
-                    private readonly T _value;
-
-                    private readonly global::System.Collections.Generic.IReadOnlyList<Problem>? _problems;
-
-                    private Bound(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<Problem>? problems)
-                    {
-                        HasValue = hasValue;
-                        HasErrors = hasErrors;
-                        _value = value;
-                        _problems = problems is { Count: > 0 } ? problems : null;
-                    }
-
-                    /// <summary>The part is left out.</summary>
-                    public static Bound<T> Absent => default;
-
-                    /// <summary>The part didn't bind, and the error is someone else's: the parser's, or another node's.</summary>
-                    public static Bound<T> Failed => new Bound<T>(false, true, default!, null);
-
-                    /// <summary>Whether there is a value: Ok or recovered.</summary>
-                    public bool HasValue { get; }
-
-                    /// <summary>Whether something is wrong: failed or recovered.</summary>
-                    public bool HasErrors { get; }
-
-                    /// <summary>Whether the text leaves the part out.</summary>
-                    public bool IsAbsent => !HasValue && !HasErrors;
-
-                    /// <summary>The errors and warnings binding the part found, in the order found; not those of other nodes it read.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Problem> Problems => _problems ?? global::System.Array.Empty<Problem>();
-
-                    /// <summary>The value, a stand-in when the part recovered; only when <see cref="HasValue"/>.</summary>
-                    public T Value => HasValue ? _value : throw new global::System.InvalidOperationException(IsAbsent ? "The part is absent" : "The part failed");
-
-                    /// <summary>A value that bound without errors.</summary>
-                    public static Bound<T> Of(T value) => new Bound<T>(true, false, value, null);
-
-                    /// <summary>A stand-in for a part that didn't bind, when the error is someone else's. Add one of its own with <see cref="WithError"/>.</summary>
-                    public static Bound<T> Recovered(T value) => new Bound<T>(true, true, value, null);
-
-                    /// <summary>A part that didn't bind, with the error that says why.</summary>
-                    public static Bound<T> Error(Span span, string message, string? code = null) =>
-                        Failed.WithError(span, message, code);
-
-                    /// <summary>The same, with an error: a value stays, as recovered.</summary>
-                    public Bound<T> WithError(Span span, string message, string? code = null) =>
-                        With(new Problem(Stage.Semantic, span, message, true, code));
-
-                    /// <summary>The same, with a warning: what is wrong doesn't change.</summary>
-                    public Bound<T> WithWarning(Span span, string message, string? code = null) =>
-                        With(new Problem(Stage.Semantic, span, message, false, code));
-
-                    /// <summary>The same, with <paramref name="problem"/>; an error makes it wrong, and a value stays, as recovered.</summary>
-                    public Bound<T> With(Problem problem) =>
-                        new Bound<T>(HasValue, HasErrors || problem.IsError, _value, Concat(_problems, new[] { problem }));
-
-                    /// <summary>The same, with <paramref name="problems"/> after its own, in order.</summary>
-                    public Bound<T> With(global::System.Collections.Generic.IEnumerable<Problem> problems)
-                    {
-                        var added = new global::System.Collections.Generic.List<Problem>(problems);
-                        return new Bound<T>(HasValue, HasErrors || added.Exists(problem => problem.IsError), _value, Concat(_problems, added));
-                    }
-
-                    /// <summary>
-                    /// The same, with <paramref name="problems"/> before its own: for checks that ran
-                    /// before it bound, so the problems stay in the order they were found.
-                    /// </summary>
-                    public Bound<T> After(global::System.Collections.Generic.IEnumerable<Problem> problems)
-                    {
-                        var added = new global::System.Collections.Generic.List<Problem>(problems);
-                        return new Bound<T>(HasValue, HasErrors || added.Exists(problem => problem.IsError), _value, Concat(added, _problems));
-                    }
-
-                    /// <summary>
-                    /// The same, with <paramref name="problems"/> after its own, when they hold no
-                    /// error; with an error, it has no value: for checks of the value that fail it.
-                    /// </summary>
-                    public Bound<T> Unless(global::System.Collections.Generic.IEnumerable<Problem> problems)
-                    {
-                        var added = new global::System.Collections.Generic.List<Problem>(problems);
-                        var fails = added.Exists(problem => problem.IsError);
-                        return new Bound<T>(HasValue && !fails, HasErrors || fails, fails ? default! : _value, Concat(_problems, added));
-                    }
-
-                    /// <summary>The value, when there is one: Ok or recovered.</summary>
-                    public bool TryGet(out T value)
-                    {
-                        value = _value;
-                        return HasValue;
-                    }
-
-                    /// <summary>
-                    /// The value, when it bound without errors. A boundary that keeps only such values,
-                    /// such as a declaration that is dropped when any of its parts has an error, reads
-                    /// its result with this; one that keeps recovered values reads it with <see cref="TryGet"/>.
-                    /// </summary>
-                    public bool TryGetWithoutErrors(out T value)
-                    {
-                        value = _value;
-                        return HasValue && !HasErrors;
-                    }
-
-                    /// <summary>The value mapped by <paramref name="map"/>; the same problems, and no value when there is none.</summary>
-                    public Bound<TResult> Select<TResult>(global::System.Func<T, TResult> map)
-                        where TResult : notnull =>
-                        new Bound<TResult>(HasValue, HasErrors, HasValue ? map(_value) : default!, _problems);
-
-                    /// <summary>
-                    /// Binds what depends on the value with <paramref name="bind"/>. The result has the
-                    /// problems of both, and a value when both have one. Without a value, <paramref name="bind"/>
-                    /// doesn't run: bind independent parts before composing them.
-                    /// </summary>
-                    public Bound<TNext> SelectMany<TNext>(global::System.Func<T, Bound<TNext>> bind)
-                        where TNext : notnull =>
-                        SelectMany(bind, (_, next) => next);
-
-                    /// <inheritdoc cref="SelectMany{TNext}"/>
-                    public Bound<TResult> SelectMany<TNext, TResult>(global::System.Func<T, Bound<TNext>> bind, global::System.Func<T, TNext, TResult> result)
-                        where TNext : notnull
-                        where TResult : notnull
-                    {
-                        if (!HasValue)
-                        {
-                            return new Bound<TResult>(false, HasErrors, default!, _problems);
-                        }
-
-                        var next = bind(_value);
-                        return new Bound<TResult>(
-                            next.HasValue,
-                            HasErrors || next.HasErrors,
-                            next.HasValue ? result(_value, next._value) : default!,
-                            Concat(_problems, next._problems));
-                    }
-
-                    /// <summary>
-                    /// This and <paramref name="other"/>, both bound already, joined by <paramref name="join"/>:
-                    /// a value when both have one, and the problems of each, this one's first. Unlike
-                    /// <see cref="SelectMany{TNext}"/>, the other's problems are kept when this has no value.
-                    /// </summary>
-                    public Bound<TResult> Zip<TOther, TResult>(Bound<TOther> other, global::System.Func<T, TOther, TResult> join)
-                        where TOther : notnull
-                        where TResult : notnull =>
-                        new Bound<TResult>(
-                            HasValue && other.HasValue,
-                            HasErrors || other.HasErrors,
-                            HasValue && other.HasValue ? join(_value, other._value) : default!,
-                            Concat(_problems, other._problems));
-
-                    /// <summary>The same value and state, without its problems: what a node that reads this one gets, since the problems are this one's to report.</summary>
-                    internal Bound<T> WithoutProblems() => new Bound<T>(HasValue, HasErrors, _value, null);
-
-                    internal static global::System.Collections.Generic.IReadOnlyList<Problem>? Concat(global::System.Collections.Generic.IReadOnlyList<Problem>? first, global::System.Collections.Generic.IReadOnlyList<Problem>? second)
-                    {
-                        if (first is not { Count: > 0 })
-                        {
-                            return second;
-                        }
-
-                        if (second is not { Count: > 0 })
-                        {
-                            return first;
-                        }
-
-                        var both = new global::System.Collections.Generic.List<Problem>(first);
-                        both.AddRange(second);
-                        return both;
-                    }
-
-                    internal static Bound<T> Make(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<Problem>? problems) =>
-                        new Bound<T>(hasValue, hasErrors, value, problems);
-
-                    public override string ToString() =>
-                        HasValue ? (HasErrors ? $"Recovered({_value})" : $"Ok({_value})") : HasErrors ? "Failed" : "Absent";
-                }
-
-                /// <summary>Makes a <see cref="Bound{T}"/> from a bind.</summary>
-                public static class Bound
-                {
-                    /// <summary>A part that is there: Ok, or failed when its bind gave null.</summary>
-                    public static Bound<T> From<T>(T? value)
-                        where T : class =>
-                        value is null ? Bound<T>.Failed : Bound<T>.Of(value);
-
-                    /// <inheritdoc cref="From{T}(T)"/>
-                    public static Bound<T> From<T>(T? value)
-                        where T : struct =>
-                        value is { } bound ? Bound<T>.Of(bound) : Bound<T>.Failed;
-
-                    /// <summary>Binds a part when the text has it; absent when <paramref name="syntax"/> is null.</summary>
-                    public static Bound<T> Optional<TSyntax, T>(TSyntax? syntax, global::System.Func<TSyntax, T?> bind)
-                        where TSyntax : class
-                        where T : class =>
-                        syntax is null ? Bound<T>.Absent : From(bind(syntax));
-
-                    /// <inheritdoc cref="Optional{TSyntax, T}(TSyntax, global::System.Func{TSyntax, T})"/>
-                    public static Bound<T> Optional<TSyntax, T>(TSyntax? syntax, global::System.Func<TSyntax, T?> bind)
-                        where TSyntax : class
-                        where T : struct =>
-                        syntax is null ? Bound<T>.Absent : From(bind(syntax));
-
-                    /// <summary>
-                    /// Binds every item, so each finds its problems, and gives their values in order. It
-                    /// has the problems of every item, and a value when every item has one.
-                    /// </summary>
-                    public static Bound<global::System.Collections.Generic.IReadOnlyList<T>> All<TItem, T>(global::System.Collections.Generic.IEnumerable<TItem> items, global::System.Func<TItem, Bound<T>> bind)
-                        where T : notnull
-                    {
-                        var values = new global::System.Collections.Generic.List<T>();
-                        var hasValue = true;
-                        var hasErrors = false;
-                        global::System.Collections.Generic.IReadOnlyList<Problem>? problems = null;
-                        foreach (var item in items)
-                        {
-                            var part = bind(item);
-                            hasErrors |= part.HasErrors;
-                            problems = Bound<T>.Concat(problems, part.Problems);
-                            if (part.TryGet(out var value))
-                            {
-                                values.Add(value);
-                            }
-                            else
-                            {
-                                hasValue = false;
-                            }
-                        }
-
-                        return Bound<global::System.Collections.Generic.IReadOnlyList<T>>.Make(hasValue, hasErrors, hasValue ? values : default!, problems);
-                    }
-                }
-
-                /// <summary>
-                /// A section of the tree that binds on demand. Its processor runs the first time
-                /// <see cref="Value"/> is read, and only once; every later read gives the same
-                /// result. A node that other nodes refer to, such as a declaration, is a section; the
-                /// nodes inside it bind directly, in its processor. Make one with <see cref="Sections.Add{TResult}"/>.
-                /// </summary>
-                public sealed class Section<TResult>
-                    where TResult : notnull
-                {
-                    private readonly Sections _sections;
-
-                    private global::System.Func<Bound<TResult>>? _process;
-
-                    private Bound<TResult> _value;
-
-                    internal Section(Sections sections, Node node, global::System.Func<Bound<TResult>> process)
-                    {
-                        _sections = sections;
-                        _process = process;
-                        Node = node;
-                    }
-
-                    /// <summary>The node the section binds.</summary>
-                    public Node Node { get; }
-
-                    /// <summary>
-                    /// Whether its processor is running, so reading <see cref="Value"/> now would be a
-                    /// cycle. A processor that reads another section checks this first, and reports the
-                    /// cycle with <see cref="Sections.Evaluating"/>.
-                    /// </summary>
-                    public bool IsEvaluating { get; private set; }
-
-                    /// <summary>Whether its processor has run.</summary>
-                    public bool IsEvaluated => _process == null && !IsEvaluating;
-
-                    /// <summary>The section's binding: its processor runs on the first read.</summary>
-                    public Bound<TResult> Value
-                    {
-                        get
-                        {
-                            Evaluate();
-                            return _value;
-                        }
-                    }
-
-                    internal void Evaluate()
-                    {
-                        if (IsEvaluating)
-                        {
-                            throw new global::System.InvalidOperationException("The section is being evaluated, so reading its value is a cycle; check IsEvaluating first");
-                        }
-
-                        if (_process is not { } process)
-                        {
-                            return;
-                        }
-
-                        _process = null;
-                        IsEvaluating = true;
-                        _sections.Enter(Node);
-                        try
-                        {
-                            _value = process();
-                        }
-                        finally
-                        {
-                            IsEvaluating = false;
-                            _sections.Leave();
-                        }
-                    }
-                }
-
-                /// <summary>
-                /// The sections of one binding. Each binds when it is first read, and
-                /// <see cref="EvaluateAll"/> binds the ones nothing read, so every section reports its
-                /// errors, once. It is the one part of binding that changes as binding goes on.
-                /// </summary>
-                public sealed class Sections
-                {
-                    private readonly global::System.Collections.Generic.List<global::System.Action> _added = new global::System.Collections.Generic.List<global::System.Action>();
-
-                    private readonly global::System.Collections.Generic.List<Node> _evaluating = new global::System.Collections.Generic.List<Node>();
-
-                    private readonly global::System.Collections.Generic.List<Node> _evaluated = new global::System.Collections.Generic.List<Node>();
-
-                    /// <summary>The nodes of the sections being evaluated, outermost first: the path of a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Node> Evaluating => _evaluating;
-
-                    /// <summary>
-                    /// The nodes of the sections evaluated so far, in the order they finished: each after
-                    /// the sections it read, outside a cycle. Code that needs each declaration after the
-                    /// ones it uses can take this order.
-                    /// </summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Node> Evaluated => _evaluated;
-
-                    /// <summary>A section of <paramref name="node"/> that binds with <paramref name="process"/> when it is first read.</summary>
-                    public Section<TResult> Add<TResult>(Node node, global::System.Func<Bound<TResult>> process)
-                        where TResult : notnull
-                    {
-                        var section = new Section<TResult>(this, node, process);
-                        _added.Add(section.Evaluate);
-                        return section;
-                    }
-
-                    /// <summary>Binds every section nothing has read yet, in the order they were added, and any they add.</summary>
-                    public void EvaluateAll()
-                    {
-                        if (_evaluating.Count > 0)
-                        {
-                            throw new global::System.InvalidOperationException("EvaluateAll runs once the processors are added, not inside one");
-                        }
-
-                        for (var i = 0; i < _added.Count; i++)
-                        {
-                            _added[i]();
-                        }
-                    }
-
-                    internal void Enter(Node node) => _evaluating.Add(node);
-
-                    internal void Leave()
-                    {
-                        _evaluated.Add(_evaluating[_evaluating.Count - 1]);
-                        _evaluating.RemoveAt(_evaluating.Count - 1);
-                    }
-                }
-
-                """);
-        }
-
         // ------------------------------------------------------------ processing
 
         /// <summary>
@@ -1680,7 +1251,7 @@ namespace MiniDsl
                 /// its parent binds, such as an expression inside a statement, gives Absent, and its
                 /// parent binds it directly, with its problems.
                 /// </summary>
-                private static partial Bound<{{binds}}> Process(Syntax node, Binding binding);
+                private static partial global::MiniDsl.Bound<{{binds}}> Process(Syntax node, Binding binding);
 
                 {{prepare}}/// <summary>
                 /// One binding of a tree with <see cref="Process"/>. A node binds the first time
@@ -1690,10 +1261,10 @@ namespace MiniDsl
                 /// </summary>
                 public sealed class Binding
                 {
-                    private readonly Sections _sections = new Sections();
+                    private readonly global::MiniDsl.Sections<Node> _sections = new global::MiniDsl.Sections<Node>();
 
-                    private readonly global::System.Collections.Generic.Dictionary<Node, Section<{{binds}}>> _byNode =
-                        new global::System.Collections.Generic.Dictionary<Node, Section<{{binds}}>>();
+                    private readonly global::System.Collections.Generic.Dictionary<Node, global::MiniDsl.Section<Node, {{binds}}>> _byNode =
+                        new global::System.Collections.Generic.Dictionary<Node, global::MiniDsl.Section<Node, {{binds}}>>();
 
                     /// <summary>The nodes in the order they were first read, which is the order their problems are reported in: a node's before those of the nodes it reads.</summary>
                     private readonly global::System.Collections.Generic.List<Node> _read = new global::System.Collections.Generic.List<Node>();
@@ -1715,7 +1286,7 @@ namespace MiniDsl
                     /// problems of every node that bound in <paramref name="problems"/>, and the places
                     /// the text named a node in <paramref name="references"/>.
                     /// </summary>
-                    internal static Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, Problems problems, global::System.Collections.Generic.List<Reference> references)
+                    internal static global::MiniDsl.Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, global::MiniDsl.Problems problems, global::System.Collections.Generic.List<Reference> references)
                         where T : notnull
                     {
                         var binding = new Binding({{prepared}});
@@ -1776,7 +1347,7 @@ namespace MiniDsl
                     /// the node binds to, or a union that holds it. Reading a node that is binding
                     /// throws: where the language allows a cycle, check <see cref="IsEvaluating"/> first.
                     /// </summary>
-                    public Bound<T> Read<T>(Node node)
+                    public global::MiniDsl.Bound<T> Read<T>(Node node)
                         where T : notnull
                     {
                         if (!_byNode.TryGetValue(node, out var section))
@@ -1795,7 +1366,7 @@ namespace MiniDsl
                     /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
                     /// so an editor can go from the name to the node, and find the names of a node.
                     /// </summary>
-                    public Bound<T> Read<T>(Node node, Span reference)
+                    public global::MiniDsl.Bound<T> Read<T>(Node node, global::MiniDsl.Span reference)
                         where T : notnull
                     {
                         _references.Add(new Reference(reference, node));
@@ -1849,81 +1420,8 @@ namespace MiniDsl
         /// <summary>What [GeneratedCompiler] adds: the stages' types, the Lex hook, and Compile.</summary>
         private void Compiler()
         {
-            BindingTypes();
             var root = _start + "Syntax";
             Lines($$"""
-                /// <summary>
-                /// The stage of <see cref="Compile{TResult}"/> that reported a problem. A line with an
-                /// error from one stage gets no problems from the stages after it, so one mistake
-                /// reports one error.
-                /// </summary>
-                public enum Stage
-                {
-                    /// <summary>Reported by <see cref="Lex"/>.</summary>
-                    Lexical,
-
-                    /// <summary>Reported by the parser, or by a binder that checks what the grammar leaves to it.</summary>
-                    Syntax,
-
-                    /// <summary>Reported by the binder.</summary>
-                    Semantic,
-                }
-
-                /// <summary>An error or warning in the text, from one stage of <see cref="Compile{TResult}"/>.</summary>
-                public sealed class Problem
-                {
-                    public Problem(Stage stage, Span span, string message, bool isError = true, string? code = null)
-                    {
-                        Stage = stage;
-                        Span = span;
-                        Message = message;
-                        IsError = isError;
-                        Code = code;
-                    }
-
-                    public Stage Stage { get; }
-
-                    /// <summary>Where the problem is in the text.</summary>
-                    public Span Span { get; }
-
-                    public string Message { get; }
-
-                    /// <summary>Whether it is an error; false for a warning.</summary>
-                    public bool IsError { get; }
-
-                    /// <summary>The reporter's own code for the problem, for a tool that sorts problems by kind; null for none.</summary>
-                    public string? Code { get; }
-
-                    public override string ToString() => $"{Span}: {Message}";
-                }
-
-                /// <summary>
-                /// Where <see cref="Lex"/> and a binder report problems, at the stage that is running.
-                /// A new one is at the semantic stage, to run a binder on its own.
-                /// </summary>
-                public sealed class Problems
-                {
-                    private readonly global::System.Collections.Generic.List<Problem> _reported = new global::System.Collections.Generic.List<Problem>();
-
-                    /// <summary>The stage that is running.</summary>
-                    public Stage Stage { get; internal set; } = Stage.Semantic;
-
-                    /// <summary>The problems reported so far, in the order they were reported.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Problem> Reported => _reported;
-
-                    public void Error(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, true, code));
-
-                    public void Warning(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, false, code));
-
-                    /// <summary>
-                    /// An error in the form of the text that the grammar doesn't catch, such as a line out
-                    /// of order. It is a syntax error, so the line gets no semantic errors.
-                    /// </summary>
-                    public void SyntaxError(Span span, string message, string? code = null) => Report(new Problem(Stage.Syntax, span, message, true, code));
-
-                    public void Report(Problem problem) => _reported.Add(problem);
-                }
-
                 /// <summary>
                 /// The last stage of <see cref="Compile{TResult}"/>: turns the tree into
                 /// <typeparamref name="TResult"/>. It runs on every tree, broken or not, so every error
@@ -1932,20 +1430,20 @@ namespace MiniDsl
                 public interface IBinder<TResult>
                 {
                     /// <summary>The result, or null when the binder reported an error.</summary>
-                    TResult? Bind({{root}} root, Problems problems);
+                    TResult? Bind({{root}} root, global::MiniDsl.Problems problems);
                 }
 
                 /// <summary>A place in the text that names a node: a name, and the node that declares it.</summary>
                 public sealed class Reference
                 {
-                    public Reference(Span span, Node target)
+                    public Reference(global::MiniDsl.Span span, Node target)
                     {
                         Span = span;
                         Target = target;
                     }
 
                     /// <summary>Where the text names the node.</summary>
-                    public Span Span { get; }
+                    public global::MiniDsl.Span Span { get; }
 
                     /// <summary>The node it names.</summary>
                     public Node Target { get; }
@@ -1956,7 +1454,7 @@ namespace MiniDsl
                 /// <summary>What <see cref="Compile{TResult}"/> gives: the tree, the binder's result, and the problems.</summary>
                 public sealed class Compilation<TResult>
                 {
-                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                     {
                         Syntax = syntax;
                         Value = value;
@@ -1974,7 +1472,7 @@ namespace MiniDsl
                     public TResult? Value { get; }
 
                     /// <summary>One error per line at most, in the order of their position.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Problem> Problems { get; }
+                    public global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> Problems { get; }
 
                     public bool HasErrors => global::System.Linq.Enumerable.Any(Problems, p => p.IsError);
                 }
@@ -1984,7 +1482,7 @@ namespace MiniDsl
                 /// <paramref name="text"/>, ending with an EndOfFile token. A part it can't read is
                 /// reported in <paramref name="problems"/> and given as an Error token.
                 /// </summary>
-                private static partial global::System.Collections.Generic.IReadOnlyList<{{Token}}> Lex(string text, Problems problems);
+                private static partial global::System.Collections.Generic.IReadOnlyList<{{Token}}> Lex(string text, global::MiniDsl.Problems problems);
 
                 /// <summary>Lexes and parses <paramref name="text"/>, then binds the tree with <paramref name="binder"/>.</summary>
                 public static Compilation<TResult> Compile<TResult>(string text, IBinder<TResult> binder) => Compile(text, binder.Bind);
@@ -2000,7 +1498,7 @@ namespace MiniDsl
                 /// </summary>
                 public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
                 {
-                    var tokens = Lex(text, new Problems { Stage = Stage.Lexical });
+                    var tokens = Lex(text, new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical });
                     var index = 0;
                     while (index < tokens.Count - 1
                         && (tokens[index].Span.Start < offset || Matches(tokens[index], "{{Newline}}") || Matches(tokens[index], "{{Indent}}") || Matches(tokens[index], "{{Dedent}}")))
@@ -2011,17 +1509,17 @@ namespace MiniDsl
                     return ExpectedAt(tokens, index);
                 }
 
-                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, global::MiniDsl.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
-                    var problems = new Problems { Stage = Stage.Lexical };
+                    var problems = new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical };
                     var parse = Parse(Lex(text, problems));
                     foreach (var error in parse.Diagnostics)
                     {
-                        problems.Report(new Problem(Stage.Syntax, error.Span, error.Message));
+                        problems.Report(new global::MiniDsl.Problem(global::MiniDsl.Stage.Syntax, error.Span, error.Message));
                     }
 
                     var syntax = new {{root}}(parse.Root);
-                    problems.Stage = Stage.Semantic;
+                    problems.Stage = global::MiniDsl.Stage.Semantic;
                     var value = bind(syntax, problems);
                     var kept = OnePerLine(text, problems.Reported);
                     return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
@@ -2031,11 +1529,11 @@ namespace MiniDsl
                 /// The problems that are first on their line: a line with an error from one stage gets
                 /// none from the stages after it. Sorted by position, in the order reported where two start together.
                 /// </summary>
-                private static global::System.Collections.Generic.IReadOnlyList<Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<Problem> problems)
+                private static global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems)
                 {
                     var keep = new bool[problems.Count];
                     var broken = new global::System.Collections.Generic.HashSet<int>();
-                    foreach (var stage in new[] { Stage.Lexical, Stage.Syntax, Stage.Semantic })
+                    foreach (var stage in new[] { global::MiniDsl.Stage.Lexical, global::MiniDsl.Stage.Syntax, global::MiniDsl.Stage.Semantic })
                     {
                         var lines = new global::System.Collections.Generic.List<int>();
                         for (var i = 0; i < problems.Count; i++)
@@ -2346,7 +1844,7 @@ namespace MiniDsl
                             }
                         }
 
-                        return new Node(kind, children, start is { } s ? Span.FromBounds(s, end) : new Span(EndOfPrevious(from), 0));
+                        return new Node(kind, children, start is { } s ? global::MiniDsl.Span.FromBounds(s, end) : new global::MiniDsl.Span(EndOfPrevious(from), 0));
                     }
 
                     /// <summary>
@@ -2590,12 +2088,12 @@ namespace MiniDsl
                         }
 
                         var token = _tokens[failure.Index];
-                        Span span;
+                        global::MiniDsl.Span span;
                         string found;
                         if (Matches(token, "{{Indent}}") && failure.Expected != EndOfLine)
                         {
                             // The line ended before what was expected; the indented line after it isn't the mistake.
-                            (span, found) = (new Span(EndOfPrevious(failure.Index), 0), EndOfLine);
+                            (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), EndOfLine);
                         }
                         else if (Matches(token, "{{Indent}}"))
                         {
@@ -2605,7 +2103,7 @@ namespace MiniDsl
                         }
                         else if (IsLayout(token))
                         {
-                            (span, found) = (new Span(EndOfPrevious(failure.Index), 0), Describe(token));
+                            (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), Describe(token));
                         }
                         else
                         {
@@ -2641,7 +2139,7 @@ namespace MiniDsl
                         if (into.Count == mark + 1 && into[mark] is Node line)
                         {
                             var children = new global::System.Collections.Generic.List<Element>(line.Children) { node };
-                            into[mark] = new Node(line.Kind, children, Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
+                            into[mark] = new Node(line.Kind, children, global::MiniDsl.Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
                         }
                         else
                         {

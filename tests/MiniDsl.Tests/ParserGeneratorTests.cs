@@ -39,6 +39,48 @@ namespace MiniDsl.Tests
             Assert.NotNull(compilation.GetTypeByMetadataName("Demo.DemoGrammar+ItemSyntax"));
         }
 
+        /// <summary>
+        /// Generated code names the runtime's types in full, so a language's own types of the same
+        /// names, in the namespace of its grammar class, don't take their place.
+        /// </summary>
+        [Fact]
+        public void Names_the_runtime_types_in_full()
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Name\n",
+                attribute: "GeneratedCompiler",
+                hooks: false,
+                options: ", Binds = typeof(string), Context = typeof(string), Input = typeof(int), Sections = new[] { \"List\" }",
+                extra: """
+                    using System.Collections.Generic;
+
+                    namespace Demo
+                    {
+                        public sealed class Span { }
+                        public sealed class Stage { }
+                        public sealed class Problem { }
+                        public sealed class Problems { }
+                        public static class Bound { }
+                        public sealed class Bound<T> { }
+                        public sealed class Sections<TNode> { }
+                        public sealed class Section<TNode, TResult> { }
+
+                        public static partial class DemoGrammar
+                        {
+                            private static partial string? ExpectedLabel(Expectation at) => null;
+                            private static partial string? FoundLabel(Token token) => null;
+                            private static partial IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                                new[] { new Token(TokenKind.EndOfFile, "", new global::MiniDsl.Span(text.Length, 0)) };
+                            private static partial string Prepare(ListSyntax root, int input) => input.ToString();
+                            private static partial global::MiniDsl.Bound<string> Process(Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
+                        }
+                    }
+                    """);
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+        }
+
         /// <summary>A production named as a C# keyword is a name in the generated code all the same: <c>@class</c>.</summary>
         [Fact]
         public void Escapes_names_that_are_CSharp_keywords()
@@ -262,11 +304,11 @@ namespace MiniDsl.Tests
             Assert.Empty(diagnostics);
             Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
             Assert.Equal(
-                new[] { "DemoGrammar.Tokens.g.cs", "GeneratedAttributes.g.cs" },
+                new[] { "DemoGrammar.Tokens.g.cs" },
                 compilation.SyntaxTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).Where(f => f.EndsWith(".g.cs", System.StringComparison.Ordinal)).OrderBy(f => f, System.StringComparer.Ordinal));
             var grammar = compilation.GetTypeByMetadataName("Demo.DemoGrammar")!;
             Assert.Equal(
-                new[] { "IsKeyword", "Keywords", "Punctuation", "Span", "Token", "TokenKind" },
+                new[] { "IsKeyword", "Keywords", "Punctuation", "Token", "TokenKind" },
                 grammar.GetMembers().Where(m => m.DeclaredAccessibility == Accessibility.Public && !m.IsImplicitlyDeclared && m is not IMethodSymbol { MethodKind: MethodKind.PropertyGet }).Select(m => m.Name).Distinct().OrderBy(n => n, System.StringComparer.Ordinal));
             Assert.Contains("Keywords { get; } = new string[] { \"a\", \"b\" };", Generated(compilation));
         }
@@ -443,33 +485,6 @@ namespace MiniDsl.Tests
             Assert.Equal(
                 new[] { "Kind", "Text", "Span" },
                 token.GetMembers().OfType<IPropertySymbol>().Select(p => p.Name));
-        }
-
-        [Fact]
-        public void Writes_a_span_that_a_partial_part_can_convert()
-        {
-            var (compilation, diagnostics) = Run("List ::= Name\n", extra: """
-                namespace Demo
-                {
-                    public static partial class DemoGrammar
-                    {
-                        public readonly partial struct Span
-                        {
-                            public static implicit operator (int, int)(Span span) => (span.Start, span.Length);
-                        }
-
-                        public static (int, int) Of(Token token) => token.Span;
-                    }
-                }
-                """);
-
-            Assert.Empty(diagnostics);
-            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
-            var span = compilation.GetTypeByMetadataName("Demo.DemoGrammar+Span")!;
-            Assert.True(span.IsReadOnly && span.IsValueType);
-            Assert.Equal(
-                new[] { "Start", "Length", "End" },
-                span.GetMembers().OfType<IPropertySymbol>().Select(p => p.Name));
         }
 
         private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Run(

@@ -120,20 +120,20 @@ namespace MiniDsl.Tests
                         ? value
                         : string.Join("\n", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}"));
 
-                    public string? Bind(Calc.ProgramSyntax program, Calc.Problems problems) =>
+                    public string? Bind(Calc.ProgramSyntax program, Problems problems) =>
                         Calc.All(program.Statements, s => Bind(s, problems)) is { } statements ? string.Join("; ", statements) : null;
 
-                    private string? Bind(Calc.StatementSyntax statement, Calc.Problems problems) => statement.Choice switch
+                    private string? Bind(Calc.StatementSyntax statement, Problems problems) => statement.Choice switch
                     {
                         Calc.LetStatementSyntax let => Bind(let.Sum, problems) is { } sum && let.Name is { } name ? name.Text + " = " + sum : null,
                         Calc.PrintStatementSyntax print => Bind(print.Sum, problems)?.ToString(),
                         null => null,
                     };
 
-                    private int? Bind(Calc.SumSyntax? sum, Calc.Problems problems) =>
+                    private int? Bind(Calc.SumSyntax? sum, Problems problems) =>
                         sum != null && Calc.All(sum.Terms, t => Bind(t, problems)) is { } terms ? terms.Sum() : null;
 
-                    private int? Bind(Calc.TermSyntax term, Calc.Problems problems)
+                    private int? Bind(Calc.TermSyntax term, Problems problems)
                     {
                         switch (term.Choice)
                         {
@@ -218,6 +218,7 @@ namespace MiniDsl.Tests
         {
             var assembly = Build(Compiler, """
                 using System.Linq;
+                using MiniDsl;
 
                 namespace Demo
                 {
@@ -225,16 +226,16 @@ namespace MiniDsl.Tests
                     {
                         public static string Run()
                         {
-                            var at = new Calc.Span(4, 1);
-                            var ok = Calc.Bound<string>.Of("a");
-                            var recovered = Calc.Bound<string>.Recovered("?");
-                            var failed = Calc.Bound<string>.Failed;
-                            var absent = Calc.Bound<string>.Absent;
+                            var at = new Span(4, 1);
+                            var ok = Bound<string>.Of("a");
+                            var recovered = Bound<string>.Recovered("?");
+                            var failed = Bound<string>.Failed;
+                            var absent = Bound<string>.Absent;
                             var calls = 0;
-                            Calc.Bound<string> Next(string s)
+                            Bound<string> Next(string s)
                             {
                                 calls++;
-                                return Calc.Bound<string>.Of(s + "!");
+                                return Bound<string>.Of(s + "!");
                             }
 
                             return string.Join("\n", new[]
@@ -248,26 +249,26 @@ namespace MiniDsl.Tests
                                 Show(from a in recovered from b in failed select a + b),
                                 Show(failed.SelectMany(Next)),
                                 Show(absent.SelectMany(Next)),
-                                Show(Calc.Bound.Optional<string, string>(null, s => s)),
-                                Show(Calc.Bound.Optional("x", s => (string?)null)),
-                                Show(Calc.Bound.From((int?)3)),
-                                Show(Calc.Bound<string>.Error(at, "bad")),
+                                Show(Bound.Optional<string, string>(null, s => s)),
+                                Show(Bound.Optional("x", s => (string?)null)),
+                                Show(Bound.From((int?)3)),
+                                Show(Bound<string>.Error(at, "bad")),
                                 Show(ok.WithError(at, "odd")),
                                 Show(ok.WithWarning(at, "hm")),
-                                Show(from a in recovered.WithError(at, "first") from b in Calc.Bound<string>.Of("b").WithError(at, "second") select a + b),
-                                Show(Calc.Bound<string>.Error(at, "stops").SelectMany(Next)),
-                                Show(Calc.Bound.All(new[] { "x", "y" }, s => Calc.Bound<string>.Error(at, s))),
+                                Show(from a in recovered.WithError(at, "first") from b in Bound<string>.Of("b").WithError(at, "second") select a + b),
+                                Show(Bound<string>.Error(at, "stops").SelectMany(Next)),
+                                Show(Bound.All(new[] { "x", "y" }, s => Bound<string>.Error(at, s))),
                                 Show(ok.Zip(recovered, (a, b) => a + b)),
-                                Show(Calc.Bound<string>.Error(at, "p").Zip(Calc.Bound<string>.Error(at, "q"), (a, b) => a + b)),
-                                Show(ok.With(Calc.Bound<string>.Error(at, "r").WithWarning(at, "s").Problems)),
-                                Show(ok.WithWarning(at, "late").After(Calc.Bound<string>.Error(at, "early").Problems)),
+                                Show(Bound<string>.Error(at, "p").Zip(Bound<string>.Error(at, "q"), (a, b) => a + b)),
+                                Show(ok.With(Bound<string>.Error(at, "r").WithWarning(at, "s").Problems)),
+                                Show(ok.WithWarning(at, "late").After(Bound<string>.Error(at, "early").Problems)),
                                 Show(ok.Unless(ok.WithWarning(at, "fine").Problems)),
-                                Show(ok.WithWarning(at, "first").Unless(Calc.Bound<string>.Error(at, "no").Problems)),
+                                Show(ok.WithWarning(at, "first").Unless(Bound<string>.Error(at, "no").Problems)),
                                 "calls " + calls,
                             });
                         }
 
-                        private static string Show<T>(Calc.Bound<T> part)
+                        private static string Show<T>(Bound<T> part)
                             where T : notnull =>
                             part + (part.TryGetWithoutErrors(out _) ? " kept" : part.TryGet(out _) ? " recovered" : " none")
                             + (part.Problems.Count > 0 ? " [" + string.Join(", ", part.Problems.Select(p => (p.IsError ? "" : "warning ") + p.Message)) + "]" : "");
@@ -319,6 +320,7 @@ namespace MiniDsl.Tests
             var assembly = Build(Compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
+                using MiniDsl;
 
                 namespace Demo
                 {
@@ -327,10 +329,10 @@ namespace MiniDsl.Tests
                         public static List<string> Run()
                         {
                             var nodes = Calc.Compile("print 1\nprint 2\nprint 3").Syntax.Statements.Select(s => s.Node).ToList();
-                            var sections = new Calc.Sections();
+                            var sections = new Sections<Calc.Node>();
                             var log = new List<string>();
-                            Calc.Section<int>? a = null;
-                            Calc.Section<int>? b = null;
+                            Section<Calc.Node, int>? a = null;
+                            Section<Calc.Node, int>? b = null;
                             a = sections.Add(nodes[0], () =>
                             {
                                 log.Add("a binds");
@@ -342,7 +344,7 @@ namespace MiniDsl.Tests
                                 if (a!.IsEvaluating)
                                 {
                                     log.Add("cycle " + string.Join(" -> ", sections.Evaluating.Select(n => nodes.IndexOf(n))));
-                                    return Calc.Bound<int>.Recovered(0);
+                                    return Bound<int>.Recovered(0);
                                 }
 
                                 return a.Value;
@@ -350,7 +352,7 @@ namespace MiniDsl.Tests
                             var c = sections.Add(nodes[2], () =>
                             {
                                 log.Add("c binds");
-                                return Calc.Bound<int>.Of(3);
+                                return Bound<int>.Of(3);
                             });
 
                             log.Add("added");
@@ -361,8 +363,8 @@ namespace MiniDsl.Tests
                             log.Add("c is " + c.Value);
                             log.Add("finished " + string.Join(", ", sections.Evaluated.Select(n => nodes.IndexOf(n))));
 
-                            var own = new Calc.Sections();
-                            Calc.Section<int>? self = null;
+                            var own = new Sections<Calc.Node>();
+                            Section<Calc.Node, int>? self = null;
                             self = own.Add(nodes[0], () => self!.Value);
                             try
                             {
@@ -414,6 +416,7 @@ namespace MiniDsl.Tests
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
+                using MiniDsl;
 
                 namespace Demo
                 {
@@ -552,6 +555,7 @@ namespace MiniDsl.Tests
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
+                using MiniDsl;
 
                 namespace Demo
                 {
