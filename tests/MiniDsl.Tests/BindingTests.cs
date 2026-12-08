@@ -711,6 +711,37 @@ namespace MiniDsl.Tests
             Assert.Equal("syntax, lexical", run.Invoke(null, new object[] { "print\nprint ?" }));
         }
 
+        /// <summary>
+        /// The types the attribute gives keep their nullability, so the hooks can be written with
+        /// the same types and no warnings.
+        /// </summary>
+        [Fact]
+        public void Keeps_the_nullability_of_the_attributes_types()
+        {
+            var (diagnostics, compilation) = Diagnose(
+                Compiler.Replace(
+                    "[GeneratedCompiler(typeof(Calc))]",
+                    "[GeneratedCompiler(typeof(Calc), Binds = typeof(List<string?>), Context = typeof(System.Func<string, string?>), Input = typeof(Dictionary<string, string?>), Error = typeof(KeyValuePair<string, string?>))]"),
+                """
+                using System;
+                using System.Collections.Generic;
+
+                namespace Demo
+                {
+                    public static partial class CalcCompiler
+                    {
+                        private static partial Func<string, string?> Prepare(Calc.ProgramSyntax root, Dictionary<string, string?> input) => name => input.TryGetValue(name, out var value) ? value : null;
+                        private static partial Bound<List<string?>> Process(BindingUnit unit, Binding binding) => Bound<List<string?>>.Of(new List<string?> { binding.Context("x") });
+                        private static partial KeyValuePair<string, string?> LexicalError(CalcLexer.Problem problem) => new KeyValuePair<string, string?>("lexical", null);
+                        private static partial KeyValuePair<string, string?> SyntaxError(Calc.Diagnostic error) => new KeyValuePair<string, string?>("syntax", null);
+                    }
+                }
+                """);
+
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning).Select(d => d.ToString()));
+        }
+
         private static readonly string TypedCompiler = Compiler.Replace("[GeneratedCompiler(typeof(Calc))]", "[GeneratedCompiler(typeof(Calc), Binds = typeof(string), Error = typeof(CalcError))]");
 
         /// <summary>The evaluator, with an error type of its own.</summary>

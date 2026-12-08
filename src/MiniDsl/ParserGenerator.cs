@@ -629,6 +629,10 @@ namespace MiniDsl
                 };
             }
 
+            /// <summary>How generated code names a type the attribute gives: in full, with its nullability, such as <c>Func&lt;string, string?&gt;</c>.</summary>
+            private static readonly SymbolDisplayFormat GivenType =
+                SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
             /// <param name="stage">The attribute's index in <see cref="AttributeNames"/>.</param>
             public static Target From(GeneratorAttributeSyntaxContext context, int stage)
             {
@@ -652,19 +656,19 @@ namespace MiniDsl
                 {
                     if (argument.Key == "Binds" && argument.Value.Value is ITypeSymbol bound)
                     {
-                        binds = bound.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                        binds = bound.ToDisplayString(GivenType);
                     }
                     else if (argument.Key == "Context" && argument.Value.Value is ITypeSymbol prepared)
                     {
-                        bindContext = prepared.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                        bindContext = prepared.ToDisplayString(GivenType);
                     }
                     else if (argument.Key == "Input" && argument.Value.Value is ITypeSymbol given)
                     {
-                        input = given.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                        input = given.ToDisplayString(GivenType);
                     }
                     else if (argument.Key == "Error" && argument.Value.Value is ITypeSymbol wrong)
                     {
-                        error = wrong.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                        error = wrong.ToDisplayString(GivenType);
                     }
 
 
