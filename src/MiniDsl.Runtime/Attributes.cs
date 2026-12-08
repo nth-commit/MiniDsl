@@ -3,18 +3,21 @@ using System;
 namespace MiniDsl
 {
     /// <summary>
-    /// Generates the token types into this partial class for the grammar in the
-    /// AdditionalFiles item named <see cref="Grammar"/>: TokenKind and Token, and
-    /// the keywords and punctuation the grammar quotes. The lexer and the parser are yours.
+    /// Generates a lexer's token types into this partial class for the grammar in the
+    /// AdditionalFiles item named <see cref="Grammar"/>: TokenKind and Token, the keywords
+    /// and punctuation the grammar quotes, and Matches, which tests a token against a
+    /// terminal. The class implements <c>Lex</c>, which turns a text into tokens. A
+    /// [GeneratedParser] class takes the lexer, and the grammar with it.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
-    public class GeneratedLexerAttribute : Attribute
+    public sealed class GeneratedLexerAttribute : Attribute
     {
         public GeneratedLexerAttribute(string grammar)
         {
             Grammar = grammar;
         }
 
+        /// <summary>The AdditionalFiles item's file name. Only the lexer names the grammar.</summary>
         public string Grammar { get; }
 
         /// <summary>
@@ -27,16 +30,19 @@ namespace MiniDsl
     }
 
     /// <summary>
-    /// Generates what [GeneratedLexer] does, and a parser for the grammar with a typed
-    /// syntax tree.
+    /// Generates a parser with a typed syntax tree for the grammar of <see cref="Lexer"/>,
+    /// which reads the tokens that lexer makes.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
-    public class GeneratedParserAttribute : GeneratedLexerAttribute
+    public class GeneratedParserAttribute : Attribute
     {
-        public GeneratedParserAttribute(string grammar)
-            : base(grammar)
+        public GeneratedParserAttribute(Type lexer)
         {
+            Lexer = lexer;
         }
+
+        /// <summary>A [GeneratedLexer] class: the grammar is its, and the parser reads its tokens.</summary>
+        public Type Lexer { get; }
 
         /// <summary>
         /// The most tokens the parser looks ahead to choose between options. Each choice
@@ -48,15 +54,15 @@ namespace MiniDsl
 
     /// <summary>
     /// Generates what [GeneratedParser] does, and <c>Compile</c>, which runs the whole
-    /// process on a text: your <c>Lex</c>, the parser, then your <c>IBinder</c>. It
+    /// process on a text: the lexer's <c>Lex</c>, the parser, then your <c>IBinder</c>. It
     /// keeps one error per line: a line the lexer couldn't read gets no syntax errors,
     /// and a line with a syntax error gets no semantic errors.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
     public sealed class GeneratedCompilerAttribute : GeneratedParserAttribute
     {
-        public GeneratedCompilerAttribute(string grammar)
-            : base(grammar)
+        public GeneratedCompilerAttribute(Type lexer)
+            : base(lexer)
         {
         }
 

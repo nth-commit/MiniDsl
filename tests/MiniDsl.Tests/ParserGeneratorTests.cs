@@ -10,23 +10,35 @@ namespace MiniDsl.Tests
     /// <summary>The parser generator on small grammars of its own, over a token type of the test's.</summary>
     public class ParserGeneratorTests
     {
+        /// <summary>A lexer for the grammar, and for every attribute but [GeneratedLexer] a class with it that takes the lexer.</summary>
         private const string Source = """
             using MiniDsl;
 
             namespace Demo
             {
-                [ATTRIBUTE("demo.ebnf", Terminals = new[] { TERMINALS }OPTIONS)]
+                [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
+                public static partial class DemoLexer
+                {
+                    public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                        throw new System.NotImplementedException();
+                }
+
+                PARSER
+            }
+            """;
+
+        private const string Parser = """
+            [ATTRIBUTE(typeof(DemoLexer)OPTIONS)]
                 public static partial class DemoGrammar
                 {
                     HOOKS
                 }
-            }
             """;
 
         /// <summary>The partial methods every grammar class with a parser implements: here, keeping the generator's words.</summary>
         private const string Hooks = """
             private static partial string? ExpectedLabel(Expectation at) => null;
-            private static partial string? FoundLabel(Token token) => null;
+            private static partial string? FoundLabel(DemoLexer.Token token) => null;
             """;
 
         [Fact]
@@ -52,8 +64,6 @@ namespace MiniDsl.Tests
                 hooks: false,
                 options: ", Binds = typeof(string), Context = typeof(string), Input = typeof(int), Sections = new[] { \"List\" }",
                 extra: """
-                    using System.Collections.Generic;
-
                     namespace Demo
                     {
                         public sealed class Span { }
@@ -68,9 +78,7 @@ namespace MiniDsl.Tests
                         public static partial class DemoGrammar
                         {
                             private static partial string? ExpectedLabel(Expectation at) => null;
-                            private static partial string? FoundLabel(Token token) => null;
-                            private static partial IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
-                                new[] { new Token(TokenKind.EndOfFile, "", new global::MiniDsl.Span(text.Length, 0)) };
+                            private static partial string? FoundLabel(DemoLexer.Token token) => null;
                             private static partial string Prepare(ListSyntax root, int input) => input.ToString();
                             private static partial global::MiniDsl.Bound<string> Process(Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
                         }
@@ -304,13 +312,101 @@ namespace MiniDsl.Tests
             Assert.Empty(diagnostics);
             Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
             Assert.Equal(
-                new[] { "DemoGrammar.Tokens.g.cs" },
+                new[] { "DemoLexer.Tokens.g.cs" },
                 compilation.SyntaxTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).Where(f => f.EndsWith(".g.cs", System.StringComparison.Ordinal)).OrderBy(f => f, System.StringComparer.Ordinal));
-            var grammar = compilation.GetTypeByMetadataName("Demo.DemoGrammar")!;
+            var grammar = compilation.GetTypeByMetadataName("Demo.DemoLexer")!;
             Assert.Equal(
-                new[] { "IsKeyword", "Keywords", "Punctuation", "Token", "TokenKind" },
+                new[] { "IsKeyword", "Keywords", "Lex", "Matches", "Punctuation", "Token", "TokenKind" },
                 grammar.GetMembers().Where(m => m.DeclaredAccessibility == Accessibility.Public && !m.IsImplicitlyDeclared && m is not IMethodSymbol { MethodKind: MethodKind.PropertyGet }).Select(m => m.Name).Distinct().OrderBy(n => n, System.StringComparer.Ordinal));
             Assert.Contains("Keywords { get; } = new string[] { \"a\", \"b\" };", Generated(compilation));
+        }
+
+        [Fact]
+        public void Reports_a_parser_whose_lexer_isnt_one()
+        {
+            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
+                namespace Demo
+                {
+                    [MiniDsl.GeneratedParser(typeof(string))]
+                    public static partial class DemoGrammar
+                    {
+                    }
+                }
+                """);
+
+            Assert.Equal(
+                new[] { "PG013: [GeneratedParser] takes string, which isn't a [GeneratedLexer] class" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        [Fact]
+        public void Reports_a_public_parser_over_an_internal_lexer()
+        {
+            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
+                namespace Demo
+                {
+                    [MiniDsl.GeneratedLexer("demo.ebnf", Terminals = new[] { "Name" })]
+                    internal static partial class InnerLexer
+                    {
+                        internal static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                            throw new System.NotImplementedException();
+                    }
+
+                    [MiniDsl.GeneratedParser(typeof(InnerLexer))]
+                    public static partial class DemoGrammar
+                    {
+                    }
+                }
+                """);
+
+            Assert.Equal(
+                new[] { "PG014: DemoGrammar is public, but its lexer Demo.InnerLexer is internal; make the lexer public too" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>
+        /// A parser takes its terminals from its lexer, in another file: a change to the lexer's
+        /// attribute regenerates the parser, though the parser's file is the same.
+        /// </summary>
+        [Fact]
+        public void Regenerates_the_parser_when_its_lexer_changes()
+        {
+            var parse = new CSharpParseOptions(LanguageVersion.Preview);
+            const string lexer = """
+                namespace Demo
+                {
+                    [MiniDsl.GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
+                    public static partial class DemoLexer
+                    {
+                        public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                            throw new System.NotImplementedException();
+                    }
+                }
+                """;
+            var lexerTree = CSharpSyntaxTree.ParseText(lexer.Replace("TERMINALS", "\"Name\""), parse);
+            var parserTree = CSharpSyntaxTree.ParseText(
+                "namespace Demo { [MiniDsl.GeneratedParser(typeof(DemoLexer))] public static partial class DemoGrammar { " + Hooks + " } }",
+                parse);
+            var compilation = CSharpCompilation.Create(
+                "Demo",
+                new[] { lexerTree, parserTree },
+                TestReferences.Platform,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(
+                new[] { new MiniDsl.ParserGenerator().AsSourceGenerator() },
+                ImmutableArray.Create<AdditionalText>(new Text("/repo/demo.ebnf", "List ::= Name\n")),
+                parse);
+
+            driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var before, out _);
+            var changed = compilation.ReplaceSyntaxTree(lexerTree, CSharpSyntaxTree.ParseText(lexer.Replace("TERMINALS", "\"Name\", \"Number\""), parse));
+            driver.RunGeneratorsAndUpdateCompilation(changed, out var after, out var diagnostics);
+
+            Assert.Empty(diagnostics);
+            Assert.DoesNotContain("TokenKind.Number", ParserSource(before));
+            Assert.Contains("TokenKind.Number", ParserSource(after));
+
+            static string ParserSource(Compilation compilation) =>
+                compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("DemoGrammar.Parser.g.cs", System.StringComparison.Ordinal)).ToString();
         }
 
         [Fact]
@@ -327,7 +423,7 @@ namespace MiniDsl.Tests
                 """);
 
             Assert.Equal(
-                new[] { "PG008: A class has both [GeneratedLexer] and [GeneratedParser]; [GeneratedParser] writes what [GeneratedLexer] does too, so keep only it" },
+                new[] { "PG008: A class has both [GeneratedLexer] and [GeneratedParser]; each stage is a class of its own, so keep one" },
                 diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
@@ -439,11 +535,11 @@ namespace MiniDsl.Tests
 
             Assert.Empty(diagnostics);
             Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
-            var kinds = compilation.GetTypeByMetadataName("Demo.DemoGrammar+TokenKind")!.GetMembers().OfType<IFieldSymbol>().Select(f => f.Name);
+            var kinds = compilation.GetTypeByMetadataName("Demo.DemoLexer+TokenKind")!.GetMembers().OfType<IFieldSymbol>().Select(f => f.Name);
             Assert.Equal(new[] { "EndOfFile", "Error", "Keyword", "Punctuation", "Name", "Newline" }, kinds);
             Assert.Contains("Keywords { get; } = new string[] { \"let\", \"print\" };", generated);
             Assert.Contains("Punctuation { get; } = new string[] { \"**\", \"(\", \")\", \"=\" };", generated);
-            Assert.Contains("case \"Name\": return KindOf(token) == TokenKind.Name;", generated);
+            Assert.Contains("case \"Name\": return token.Kind == TokenKind.Name;", generated);
         }
 
         [Theory]
@@ -466,21 +562,21 @@ namespace MiniDsl.Tests
                     {
                         private static partial string? ExpectedLabel(Expectation at) => at switch
                         {
-                            TokenKind.Name => "a name",
+                            DemoLexer.TokenKind.Name => "a name",
                             Position.List_Name => "the list's name",
                             Kind.List => "a list",
                             _ => null,
                         };
 
-                        private static partial string? FoundLabel(Token token) => token.Kind == TokenKind.Name ? "name " + token.Text : null;
+                        private static partial string? FoundLabel(DemoLexer.Token token) => token.Kind == DemoLexer.TokenKind.Name ? "name " + token.Text : null;
                     }
                 }
                 """);
 
             Assert.Empty(diagnostics);
             Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
-            Assert.Contains("public string Describe() => FoundLabel(this) ?? Kind switch", Generated(compilation));
-            var token = compilation.GetTypeByMetadataName("Demo.DemoGrammar+Token")!;
+            Assert.Contains("public static string Describe(global::Demo.DemoLexer.Token token) => FoundLabel(token) ?? token.Kind switch", Generated(compilation));
+            var token = compilation.GetTypeByMetadataName("Demo.DemoLexer+Token")!;
             Assert.True(token.IsReadOnly && token.IsValueType);
             Assert.Equal(
                 new[] { "Kind", "Text", "Span" },
@@ -492,6 +588,7 @@ namespace MiniDsl.Tests
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             var source = Source
+                .Replace("PARSER", attribute == "GeneratedLexer" ? "" : Parser)
                 .Replace("HOOKS", hooks && attribute == "GeneratedParser" ? Hooks : "")
                 .Replace("ATTRIBUTE", attribute)
                 .Replace("TERMINALS", terminals)

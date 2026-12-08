@@ -28,14 +28,20 @@ namespace MiniDsl.Tests
 
             namespace Demo
             {
-                [GeneratedParser("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                [GeneratedParser(typeof(CalcLexer))]
                 public static partial class Calc
                 {
                     private static partial string? ExpectedLabel(Expectation at) => null;
-                    private static partial string? FoundLabel(Token token) => null;
+                    private static partial string? FoundLabel(CalcLexer.Token token) => null;
 
+                    public static Result Read(string text) => Parse(text, new Problems());
+                }
+
+                [GeneratedLexer("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                public static partial class CalcLexer
+                {
                     /// <summary>Words split by spaces, a line per statement.</summary>
-                    public static Result Read(string text)
+                    public static partial IReadOnlyList<Token> Lex(string text, Problems problems)
                     {
                         var tokens = new List<Token>();
                         var at = 0;
@@ -58,7 +64,7 @@ namespace MiniDsl.Tests
                         }
 
                         tokens.Add(new Token(TokenKind.EndOfFile, "", new Span(at, 0)));
-                        return Parse(tokens);
+                        return tokens;
                     }
                 }
             }
@@ -71,14 +77,18 @@ namespace MiniDsl.Tests
 
             namespace Demo
             {
-                [GeneratedCompiler("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                [GeneratedCompiler(typeof(CalcLexer))]
                 public static partial class Calc
                 {
                     private static partial string? ExpectedLabel(Expectation at) => null;
-                    private static partial string? FoundLabel(Token token) => null;
+                    private static partial string? FoundLabel(CalcLexer.Token token) => null;
+                }
 
+                [GeneratedLexer("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
+                public static partial class CalcLexer
+                {
                     /// <summary>Words split by spaces, a line per statement. A word of symbols other than = and + can't be read.</summary>
-                    private static partial IReadOnlyList<Token> Lex(string text, Problems problems)
+                    public static partial IReadOnlyList<Token> Lex(string text, Problems problems)
                     {
                         var tokens = new List<Token>();
                         var at = 0;
@@ -411,8 +421,8 @@ namespace MiniDsl.Tests
         public void Compile_calls_Process_once_for_each_node()
         {
             var compiler = Compiler.Replace(
-                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" })]",
-                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" }, Binds = typeof(Outer), Context = typeof(Statements))]");
+                "[GeneratedCompiler(typeof(CalcLexer))]",
+                "[GeneratedCompiler(typeof(CalcLexer), Binds = typeof(Outer), Context = typeof(Statements))]");
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
@@ -550,8 +560,8 @@ namespace MiniDsl.Tests
         public void A_sweep_reads_only_the_sections()
         {
             var compiler = Compiler.Replace(
-                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" })]",
-                "[GeneratedCompiler(\"calc.ebnf\", Terminals = new[] { \"Name\", \"Number\", \"NEWLINE\" }, Binds = typeof(string), Sections = new[] { \"Statement\" })]");
+                "[GeneratedCompiler(typeof(CalcLexer))]",
+                "[GeneratedCompiler(typeof(CalcLexer), Binds = typeof(string), Sections = new[] { \"Statement\" })]");
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;

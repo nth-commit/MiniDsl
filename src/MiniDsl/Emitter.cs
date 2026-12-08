@@ -88,7 +88,14 @@ namespace MiniDsl
         /// <summary>Where the sweep goes, from Sections; null when the sweep reads every node.</summary>
         private readonly SweepKinds? _sweep;
 
+        /// <summary>The lexer's Token: in full in a parser, which is another class.</summary>
         private string Token => _target.TokenType;
+
+        /// <summary>The lexer class, in full: a parser calls its Lex and Matches.</summary>
+        private string Lexer => Token.Substring(0, Token.Length - ".Token".Length);
+
+        /// <summary>The lexer's TokenKind, in full in a parser.</summary>
+        private string TokenKind => _target.IsParser ? Lexer + ".TokenKind" : "TokenKind";
 
         /// <summary>
         /// The productions that stand on lines of their own in each production, which the
@@ -125,8 +132,12 @@ namespace MiniDsl
 
             Line($"{_target.Modifiers} {_target.ClassName}");
             Open();
-            Tokens();
-            if (_target.IsParser)
+            if (!_target.IsParser)
+            {
+                Tokens();
+                LexerMembers();
+            }
+            else
             {
                 TokenTests();
                 Tree();
@@ -137,11 +148,6 @@ namespace MiniDsl
                 }
 
                 Runtime();
-            }
-            else if (_out.Length > 1 && _out[_out.Length - 1] == '\n' && _out[_out.Length - 2] == '\n')
-            {
-                // The token types end with a blank line, which the class's closing brace doesn't need.
-                _out.Length--;
             }
 
             Close();
@@ -200,16 +206,6 @@ namespace MiniDsl
             var keywords = literals.Where(IsKeyword).ToList();
             var punctuation = literals.Where(l => !IsKeyword(l)).OrderByDescending(l => l.Length).ThenBy(l => l, StringComparer.Ordinal).ToList();
             var named = _kinds.Values.Distinct(StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal).ToList();
-            var layout = new[] { ("Newline", "the end of the line"), ("Indent", "an indented line"), ("Dedent", "the end of the line") };
-
-            // The layout kinds' descriptions, each followed by the switch's indentation for the next arm.
-            var describeLayout = string.Concat(layout
-                .Where(l => named.Contains(l.Item1))
-                .Select(l => $"TokenKind.{l.Item1} => \"{l.Item2}\",\n" + new string(' ', 8)));
-
-            // A parser's grammar class can word the token itself (FoundLabel).
-            var describeHook = _target.IsParser ? " The grammar's\n    /// <c>FoundLabel</c> can word it; this is the wording when that gives null." : "";
-            var describeBody = _target.IsParser ? " => FoundLabel(this) ?? Kind switch" : " => Kind switch";
 
             Lines($$"""
                 /// <summary>What a token is. A lexer for the grammar gives each token one of these.</summary>
@@ -273,16 +269,6 @@ namespace MiniDsl
                     /// <summary>Whether the token is the punctuation <paramref name="text"/>.</summary>
                     public bool IsPunctuation(string text) => Is(TokenKind.Punctuation, text);
 
-                    /// <summary>
-                    /// The token as a syntax error names it: "Expected ..., found <i>this</i>".{{describeHook}}
-                    /// </summary>
-                    public string Describe(){{describeBody}}
-                    {
-                        TokenKind.EndOfFile => "the end of the input",
-                        {{describeLayout}}TokenKind.Error or TokenKind.Keyword or TokenKind.Punctuation => $"'{Text}'",
-                        _ => $"{Kind} '{Text}'",
-                    };
-
                     public bool Equals(Token other) =>
                         Kind == other.Kind && Span == other.Span && string.Equals(Text, other.Text);
 
@@ -317,22 +303,15 @@ namespace MiniDsl
                 """);
         }
 
-        /// <summary>How the parser reads a token: its kind, its text, and whether it is a terminal.</summary>
-        private void TokenTests()
+        /// <summary>
+        /// What a lexer adds to its token types: Matches, which tests a token against a terminal,
+        /// and the Lex hook its class implements.
+        /// </summary>
+        private void LexerMembers()
         {
-            Lines($$"""
-                private static TokenKind KindOf(Token token) => token.Kind;
-
-                private static string TextOf(Token token) => token.Text;
-
-                private static string Describe(Token token) => token.Describe();
-
-                private static bool IsEnd({{Token}} token) => KindOf(token) == TokenKind.EndOfFile;
-
-                private static bool IsError({{Token}} token) => KindOf(token) == TokenKind.Error;
-
+            Lines("""
                 /// <summary>Whether <paramref name="token"/> is <paramref name="terminal"/>: a quoted literal such as 'x', or a named terminal.</summary>
-                private static bool Matches({{Token}} token, string terminal)
+                public static bool Matches(Token token, string terminal)
                 {
                     switch (terminal)
                     {
@@ -340,7 +319,7 @@ namespace MiniDsl
             _indent += 2;
             foreach (var pair in _kinds.OrderBy(k => k.Key, StringComparer.Ordinal))
             {
-                Line($"case {Quote(pair.Key)}: return KindOf(token) == TokenKind.{pair.Value};");
+                Line($"case {Quote(pair.Key)}: return token.Kind == TokenKind.{pair.Value};");
             }
 
             Lines("""
@@ -350,8 +329,8 @@ namespace MiniDsl
                         return false;
                     }
 
-                    var text = TextOf(token);
-                    return (KindOf(token) == TokenKind.Keyword || KindOf(token) == TokenKind.Punctuation)
+                    var text = token.Text;
+                    return (token.Kind == TokenKind.Keyword || token.Kind == TokenKind.Punctuation)
                         && terminal.Length == text.Length + 2
                         && string.CompareOrdinal(terminal, 1, text, 0, text.Length) == 0;
                 """);
@@ -360,6 +339,51 @@ namespace MiniDsl
             _indent--;
             Line("}");
             Line();
+            Lines($$"""
+                /// <summary>
+                /// The tokens of <paramref name="text"/>, ending with an EndOfFile token. A part it
+                /// can't read is reported in <paramref name="problems"/> and given as an Error token.
+                /// A parser of this lexer's tokens calls it.
+                /// </summary>
+                {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
+                """);
+        }
+
+        /// <summary>How the parser reads a token: its kind, its text, how a syntax error words it, and whether it is a terminal.</summary>
+        private void TokenTests()
+        {
+            var layout = new[] { ("Newline", "the end of the line"), ("Indent", "an indented line"), ("Dedent", "the end of the line") };
+            var named = _kinds.Values.ToImmutableHashSet(StringComparer.Ordinal);
+
+            // The layout kinds' descriptions, each followed by the switch's indentation for the next arm.
+            var describeLayout = string.Concat(layout
+                .Where(l => named.Contains(l.Item1))
+                .Select(l => $"{TokenKind}.{l.Item1} => \"{l.Item2}\",\n" + new string(' ', 4)));
+
+            Lines($$"""
+                private static {{TokenKind}} KindOf({{Token}} token) => token.Kind;
+
+                private static string TextOf({{Token}} token) => token.Text;
+
+                /// <summary>
+                /// The token as a syntax error names it: "Expected ..., found <i>this</i>".
+                /// <see cref="FoundLabel"/> can word it; this is the wording when that gives null.
+                /// </summary>
+                public static string Describe({{Token}} token) => FoundLabel(token) ?? token.Kind switch
+                {
+                    {{TokenKind}}.EndOfFile => "the end of the input",
+                    {{describeLayout}}{{TokenKind}}.Error or {{TokenKind}}.Keyword or {{TokenKind}}.Punctuation => $"'{token.Text}'",
+                    _ => $"{token.Kind} '{token.Text}'",
+                };
+
+                private static bool IsEnd({{Token}} token) => KindOf(token) == {{TokenKind}}.EndOfFile;
+
+                private static bool IsError({{Token}} token) => KindOf(token) == {{TokenKind}}.Error;
+
+                /// <summary>Whether <paramref name="token"/> is <paramref name="terminal"/>, as the lexer tests it.</summary>
+                private static bool Matches({{Token}} token, string terminal) => {{Lexer}}.Matches(token, terminal);
+
+                """);
         }
 
         // ------------------------------------------------------------ tree
@@ -640,6 +664,31 @@ namespace MiniDsl
                 public static Result Parse(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens) => new Parser(tokens).Run();
 
                 /// <summary>
+                /// Lexes <paramref name="text"/> with {{Lexer.Substring(Lexer.LastIndexOf('.') + 1)}}, which reports what it can't
+                /// read in <paramref name="problems"/>, then parses the tokens.
+                /// </summary>
+                public static Result Parse(string text, global::MiniDsl.Problems problems) => Parse({{Lexer}}.Lex(text, problems));
+
+                /// <summary>
+                /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
+                /// that starts at <paramref name="offset"/> or after it, layout aside: see
+                /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{{{Token}}}, int)"/>.
+                /// An editor gives it the text up to the cursor and the word being typed there.
+                /// </summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
+                {
+                    var tokens = {{Lexer}}.Lex(text, new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical });
+                    var index = 0;
+                    while (index < tokens.Count - 1
+                        && (tokens[index].Span.Start < offset || Matches(tokens[index], "{{Newline}}") || Matches(tokens[index], "{{Indent}}") || Matches(tokens[index], "{{Dedent}}")))
+                    {
+                        index++;
+                    }
+
+                    return ExpectedAt(tokens, index);
+                }
+
+                /// <summary>
                 /// The terminals the grammar lets stand at token <paramref name="index"/>, as the
                 /// grammar writes them: <c>'let'</c> for a literal, <c>Name</c> for a named terminal,
                 /// <c>{{GrammarAnalysis.EndOfFile}}</c> for the end of the input. They are the ones the parser
@@ -654,7 +703,7 @@ namespace MiniDsl
                     var read = new global::System.Collections.Generic.List<{{Token}}>(tokens);
                     if (index >= 0 && index < read.Count - 1)
                     {
-                        read[index] = new {{Token}}(TokenKind.Error, read[index].Text, read[index].Span);
+                        read[index] = new {{Token}}({{TokenKind}}.Error, read[index].Text, read[index].Span);
                     }
 
                     var parser = new Parser(read, index);
@@ -750,12 +799,12 @@ namespace MiniDsl
 
             Close();
             Line();
-            Lines("""
+            Lines($$"""
                 /// <summary>
                 /// What a syntax error expected: a place in the grammar, a production, or a kind of
                 /// token. <see cref="ExpectedLabel"/> words it.
                 /// </summary>
-                public union Expectation(Position, Kind, TokenKind);
+                public union Expectation(Position, Kind, {{TokenKind}});
 
                 /// <summary>
                 /// The words a syntax error uses for what it expected at <paramref name="at"/>, or null
@@ -768,7 +817,7 @@ namespace MiniDsl
                 /// The words a syntax error uses for the token it found, or null to keep the generator's
                 /// wording.
                 /// </summary>
-                private static partial string? FoundLabel(Token token);
+                private static partial string? FoundLabel({{Token}} token);
 
                 """);
         }
@@ -1477,42 +1526,16 @@ namespace MiniDsl
                     public bool HasErrors => global::System.Linq.Enumerable.Any(Problems, p => p.IsError);
                 }
 
-                /// <summary>
-                /// The first stage of <see cref="Compile{TResult}"/>: the tokens of
-                /// <paramref name="text"/>, ending with an EndOfFile token. A part it can't read is
-                /// reported in <paramref name="problems"/> and given as an Error token.
-                /// </summary>
-                private static partial global::System.Collections.Generic.IReadOnlyList<{{Token}}> Lex(string text, global::MiniDsl.Problems problems);
-
                 /// <summary>Lexes and parses <paramref name="text"/>, then binds the tree with <paramref name="binder"/>.</summary>
                 public static Compilation<TResult> Compile<TResult>(string text, IBinder<TResult> binder) => Compile(text, binder.Bind);
 
                 /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result: for a language whose binder isn't written yet.</summary>
                 public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text, (root, _) => root);
 
-                /// <summary>
-                /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
-                /// that starts at <paramref name="offset"/> or after it, layout aside: see
-                /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{Token}, int)"/>.
-                /// An editor gives it the text up to the cursor and the word being typed there.
-                /// </summary>
-                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
-                {
-                    var tokens = Lex(text, new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical });
-                    var index = 0;
-                    while (index < tokens.Count - 1
-                        && (tokens[index].Span.Start < offset || Matches(tokens[index], "{{Newline}}") || Matches(tokens[index], "{{Indent}}") || Matches(tokens[index], "{{Dedent}}")))
-                    {
-                        index++;
-                    }
-
-                    return ExpectedAt(tokens, index);
-                }
-
                 private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, global::MiniDsl.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
                     var problems = new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical };
-                    var parse = Parse(Lex(text, problems));
+                    var parse = Parse({{Lexer}}.Lex(text, problems));
                     foreach (var error in parse.Diagnostics)
                     {
                         problems.Report(new global::MiniDsl.Problem(global::MiniDsl.Stage.Syntax, error.Span, error.Message));
@@ -2238,10 +2261,10 @@ namespace MiniDsl
                     Indent => "an indented line",
                     _ => pair.Key,
                 };
-                Line($"case {Quote(pair.Key)}: return ExpectedLabel(TokenKind.{pair.Value}) ?? {Quote(fallback)};");
+                Line($"case {Quote(pair.Key)}: return ExpectedLabel({TokenKind}.{pair.Value}) ?? {Quote(fallback)};");
             }
 
-            Line($"case {Quote(GrammarAnalysis.EndOfFile)}: return ExpectedLabel(TokenKind.EndOfFile) ?? \"the end of the file\";");
+            Line($"case {Quote(GrammarAnalysis.EndOfFile)}: return ExpectedLabel({TokenKind}.EndOfFile) ?? \"the end of the file\";");
             Line("default: return terminal;");
             Close();
             Close();

@@ -3,7 +3,7 @@
 #pragma warning disable
 namespace Demo
 {
-    static partial class Calc
+    static partial class CalcLexer
     {
         /// <summary>What a token is. A lexer for the grammar gives each token one of these.</summary>
         public enum TokenKind
@@ -59,17 +59,6 @@ namespace Demo
             /// <summary>Whether the token is the punctuation <paramref name="text"/>.</summary>
             public bool IsPunctuation(string text) => Is(TokenKind.Punctuation, text);
 
-            /// <summary>
-            /// The token as a syntax error names it: "Expected ..., found <i>this</i>".
-            /// </summary>
-            public string Describe() => Kind switch
-            {
-                TokenKind.EndOfFile => "the end of the input",
-                TokenKind.Newline => "the end of the line",
-                TokenKind.Error or TokenKind.Keyword or TokenKind.Punctuation => $"'{Text}'",
-                _ => $"{Kind} '{Text}'",
-            };
-
             public bool Equals(Token other) =>
                 Kind == other.Kind && Span == other.Span && string.Equals(Text, other.Text);
 
@@ -100,5 +89,33 @@ namespace Demo
 
         /// <summary>Whether <paramref name="word"/> is one of <see cref="Keywords"/>.</summary>
         public static bool IsKeyword(string word) => KeywordSet.Contains(word);
+
+        /// <summary>Whether <paramref name="token"/> is <paramref name="terminal"/>: a quoted literal such as 'x', or a named terminal.</summary>
+        public static bool Matches(Token token, string terminal)
+        {
+            switch (terminal)
+            {
+                case "NEWLINE": return token.Kind == TokenKind.Newline;
+                case "Name": return token.Kind == TokenKind.Name;
+                case "Number": return token.Kind == TokenKind.Number;
+                default:
+                    if (terminal.Length < 2 || terminal[0] != '\'')
+                    {
+                        return false;
+                    }
+
+                    var text = token.Text;
+                    return (token.Kind == TokenKind.Keyword || token.Kind == TokenKind.Punctuation)
+                        && terminal.Length == text.Length + 2
+                        && string.CompareOrdinal(terminal, 1, text, 0, text.Length) == 0;
+            }
+        }
+
+        /// <summary>
+        /// The tokens of <paramref name="text"/>, ending with an EndOfFile token. A part it
+        /// can't read is reported in <paramref name="problems"/> and given as an Error token.
+        /// A parser of this lexer's tokens calls it.
+        /// </summary>
+        internal static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
     }
 }

@@ -11,9 +11,10 @@ using Microsoft.CodeAnalysis.Text;
 namespace MiniDsl
 {
     /// <summary>
-    /// Generates a parser for each class marked <c>[GeneratedParser("x.ebnf")]</c>, from the
-    /// grammar in the AdditionalFiles item named x.ebnf, with the Token type its lexer
-    /// produces (see <see cref="Emitter"/>).
+    /// Generates the token types for each class marked <c>[GeneratedLexer("x.ebnf")]</c>, from
+    /// the grammar in the AdditionalFiles item named x.ebnf, and a parser for each class marked
+    /// <c>[GeneratedParser(typeof(XLexer))]</c>, from that lexer's grammar, reading that lexer's
+    /// tokens (see <see cref="Emitter"/>).
     /// </summary>
     [Generator(LanguageNames.CSharp)]
     public sealed class ParserGenerator : IIncrementalGenerator
@@ -24,7 +25,7 @@ namespace MiniDsl
 
         private const string CompilerAttributeName = "MiniDsl.GeneratedCompilerAttribute";
 
-        /// <summary>The attributes in the order each adds to the one before.</summary>
+        /// <summary>The attributes in the order of the stages: lexer, parser, compiler.</summary>
         private static readonly string[] AttributeNames = { LexerAttributeName, ParserAttributeName, CompilerAttributeName };
 
         private const string UnionSource = """
@@ -70,13 +71,19 @@ namespace MiniDsl
             "PG005", "Lookahead must be at least 1", "Lookahead is {0}; a parser looks at least one token ahead", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor NotTopLevel = new DiagnosticDescriptor(
-            "PG004", "Parser class must be top-level", "A [GeneratedParser] class must be a top-level partial class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG004", "Generated class must be top-level", "A [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler] class must be a top-level partial class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor BadTerminal = new DiagnosticDescriptor(
             "PG007", "Bad terminal", "Terminal '{0}': {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor BothAttributes = new DiagnosticDescriptor(
-            "PG008", "More than one generator attribute", "A class has both {0} and {1}; {1} writes what {0} does too, so keep only it", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG008", "More than one generator attribute", "A class has both {0} and {1}; each stage is a class of its own, so keep one", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor NotALexer = new DiagnosticDescriptor(
+            "PG013", "Not a lexer", "{0} takes {1}, which isn't a [GeneratedLexer] class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor LexerLessAccessible = new DiagnosticDescriptor(
+            "PG014", "Lexer less accessible than its parser", "{0} is public, but its lexer {1} is internal; make the lexer public too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor TypeClash = new DiagnosticDescriptor(
             "PG006", "Generated types clash", "{0}: more than one generated type would be named {1}; rename a production, or name an option with /*= Name */", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -101,9 +108,16 @@ namespace MiniDsl
                 .Select((t, ct) => new GrammarText(t.Path, t.GetText(ct)?.ToString() ?? ""))
                 .Collect();
 
+            // A parser takes its grammar and terminals from its lexer. Linking here, from the lexers'
+            // own targets, regenerates the parser when the lexer's attribute changes, though the
+            // parser's file doesn't.
+            var lexerTargets = lexers.Collect();
+            var linkedParsers = parsers.Combine(lexerTargets).Select((pair, _) => pair.Left.Link(pair.Right));
+            var linkedCompilers = compilers.Combine(lexerTargets).Select((pair, _) => pair.Left.Link(pair.Right));
+
             context.RegisterSourceOutput(lexers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
-            context.RegisterSourceOutput(parsers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
-            context.RegisterSourceOutput(compilers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
+            context.RegisterSourceOutput(linkedParsers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
+            context.RegisterSourceOutput(linkedCompilers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
 
             // The typed tree uses union types. The compiler finds them by IUnion and UnionAttribute,
             // which a target before .NET 11 lacks.
@@ -139,6 +153,26 @@ namespace MiniDsl
                 return;
             }
 
+            if (target.IsParser)
+            {
+                switch (target.LexerState)
+                {
+                    case LexerState.Missing:
+                        context.ReportDiagnostic(Diagnostic.Create(NotALexer, location, Display(AttributeNames[target.Stage]), target.Lexer?.Replace("global::", "") ?? "nothing"));
+                        return;
+
+                    // The lexer reports what is wrong with it, and the grammar's errors.
+                    case LexerState.Broken:
+                        return;
+                }
+
+                if (target.Accessibility == "public" && target.LexerAccessibility != "public")
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(LexerLessAccessible, location, target.ClassName, target.Lexer!.Replace("global::", "")));
+                    return;
+                }
+            }
+
             if (target.Context != null && target.Binds == null)
             {
                 context.ReportDiagnostic(Diagnostic.Create(ContextWithoutBinds, location));
@@ -163,8 +197,10 @@ namespace MiniDsl
                 return;
             }
 
+            // The terminals and the grammar are the lexer's, so the lexer alone reports their errors.
+            var reports = !target.IsParser;
             var kinds = Kinds(target.Terminals, out var errors);
-            foreach (var (terminal, message) in errors)
+            foreach (var (terminal, message) in errors.Where(_ => reports))
             {
                 context.ReportDiagnostic(Diagnostic.Create(BadTerminal, location, terminal, message));
             }
@@ -182,7 +218,11 @@ namespace MiniDsl
             });
             if (grammar is null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(GrammarNotFound, location, target.Grammar));
+                if (reports)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(GrammarNotFound, location, target.Grammar));
+                }
+
                 return;
             }
 
@@ -190,11 +230,12 @@ namespace MiniDsl
             GrammarAnalysis analysis;
             ImmutableArray<string> syntactic;
             var terminals = kinds.Keys.ToImmutableHashSet();
+            string start;
             try
             {
                 file = Ebnf.ReadFile(grammar.Text);
                 // A whole input is the production the grammar defines first.
-                var start = file.First ?? throw new GrammarException("it defines no productions");
+                start = file.First ?? throw new GrammarException("it defines no productions");
                 var reachable = Ebnf.Reachable(file.Productions, start, terminals);
                 var undefined = reachable.Where(n => !file.Productions.ContainsKey(n)).OrderBy(n => n, StringComparer.Ordinal).ToList();
 
@@ -204,13 +245,26 @@ namespace MiniDsl
                 }
 
                 syntactic = reachable.OrderBy(n => n, StringComparer.Ordinal).ToImmutableArray();
-                if (!target.IsParser)
+            }
+            catch (GrammarException e)
+            {
+                if (reports)
                 {
-                    var tokens = new Emitter(target, file, syntactic, kinds, null, null).Emit();
-                    context.AddSource($"{target.ClassName}.Tokens.g.cs", SourceText.From(tokens, Encoding.UTF8));
-                    return;
+                    context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
+                return;
+            }
+
+            if (!target.IsParser)
+            {
+                var tokens = new Emitter(target, file, syntactic, kinds, null, null).Emit();
+                context.AddSource($"{target.ClassName}.Tokens.g.cs", SourceText.From(tokens, Encoding.UTF8));
+                return;
+            }
+
+            try
+            {
                 analysis = GrammarAnalysis.Analyze(file.Productions, start, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead);
             }
             catch (GrammarException e)
@@ -296,7 +350,23 @@ namespace MiniDsl
             public Location ToLocation() => Location.Create(Path, Span, Lines);
         }
 
-        /// <summary>What the generator needs from a [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler] class.</summary>
+        /// <summary>How a parser's lexer was found.</summary>
+        internal enum LexerState
+        {
+            /// <summary>The type the parser takes isn't a [GeneratedLexer] class.</summary>
+            Missing,
+
+            /// <summary>The lexer is there, but it generates nothing, and reports why itself.</summary>
+            Broken,
+
+            /// <summary>The lexer is there, and its grammar and terminals are the parser's.</summary>
+            Found,
+        }
+
+        /// <summary>
+        /// What the generator needs from a [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler]
+        /// class. A parser's grammar and terminals are its lexer's, which <see cref="Link"/> fills in.
+        /// </summary>
         internal sealed record Target(
             string? Namespace,
             string ClassName,
@@ -312,7 +382,12 @@ namespace MiniDsl
             string? Context,
             string? Input,
             string? Sections,
-            LocationInfo Location)
+            LocationInfo Location,
+            string FullName,
+            string Accessibility,
+            string? Lexer,
+            LexerState LexerState = LexerState.Missing,
+            string LexerAccessibility = "")
         {
             /// <summary>Whether the class has a parser: [GeneratedParser] or [GeneratedCompiler].</summary>
             public bool IsParser => Stage >= 1;
@@ -320,12 +395,37 @@ namespace MiniDsl
             /// <summary>Whether the class has <c>Compile</c>: [GeneratedCompiler].</summary>
             public bool IsCompiler => Stage >= 2;
 
+            /// <summary>
+            /// The parser with its lexer's grammar and terminals, from <paramref name="lexers"/>: the
+            /// lexer is the one whose full name is <see cref="Lexer"/>.
+            /// </summary>
+            public Target Link(ImmutableArray<Target> lexers)
+            {
+                var lexer = lexers.FirstOrDefault(l => l.FullName == Lexer);
+                if (lexer is null)
+                {
+                    return this with { LexerState = LexerState.Missing };
+                }
+
+                return this with
+                {
+                    LexerState = lexer.Other != null || lexer.IsNested ? LexerState.Broken : LexerState.Found,
+                    Grammar = lexer.Grammar,
+                    Terminals = lexer.Terminals,
+                    TokenType = lexer.FullName + ".Token",
+                    LexerAccessibility = lexer.Accessibility,
+                };
+            }
+
             /// <param name="stage">The attribute's index in <see cref="AttributeNames"/>.</param>
             public static Target From(GeneratorAttributeSyntaxContext context, int stage)
             {
                 var symbol = (INamedTypeSymbol)context.TargetSymbol;
                 var attribute = context.Attributes[0];
-                var grammar = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "";
+                // A lexer names its grammar; a parser names its lexer, and takes the grammar from it.
+                var argument0 = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value : null;
+                var grammar = argument0 as string ?? "";
+                var lexer = (argument0 as ITypeSymbol)?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 var terminals = "";
                 var lookahead = 4;
                 string? binds = null;
@@ -383,7 +483,10 @@ namespace MiniDsl
                     bindContext,
                     input,
                     sections,
-                    new LocationInfo(lines.Path, location.SourceSpan, lines.Span));
+                    new LocationInfo(lines.Path, location.SourceSpan, lines.Span),
+                    symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
+                    stage >= 1 ? lexer : null);
             }
         }
     }

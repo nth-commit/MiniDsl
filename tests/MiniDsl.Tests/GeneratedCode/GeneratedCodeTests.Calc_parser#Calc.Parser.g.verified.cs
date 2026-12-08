@@ -5,133 +5,28 @@ namespace Demo
 {
     static partial class Calc
     {
-        /// <summary>What a token is. A lexer for the grammar gives each token one of these.</summary>
-        public enum TokenKind
+        private static global::Demo.CalcLexer.TokenKind KindOf(global::Demo.CalcLexer.Token token) => token.Kind;
+
+        private static string TextOf(global::Demo.CalcLexer.Token token) => token.Text;
+
+        /// <summary>
+        /// The token as a syntax error names it: "Expected ..., found <i>this</i>".
+        /// <see cref="FoundLabel"/> can word it; this is the wording when that gives null.
+        /// </summary>
+        public static string Describe(global::Demo.CalcLexer.Token token) => FoundLabel(token) ?? token.Kind switch
         {
-            /// <summary>The end of the input. The token list ends with one.</summary>
-            EndOfFile,
+            global::Demo.CalcLexer.TokenKind.EndOfFile => "the end of the input",
+            global::Demo.CalcLexer.TokenKind.Newline => "the end of the line",
+            global::Demo.CalcLexer.TokenKind.Error or global::Demo.CalcLexer.TokenKind.Keyword or global::Demo.CalcLexer.TokenKind.Punctuation => $"'{token.Text}'",
+            _ => $"{token.Kind} '{token.Text}'",
+        };
 
-            /// <summary>Text the lexer couldn't read and has reported. A line with one gets no syntax error.</summary>
-            Error,
+        private static bool IsEnd(global::Demo.CalcLexer.Token token) => KindOf(token) == global::Demo.CalcLexer.TokenKind.EndOfFile;
 
-            /// <summary>A word the grammar quotes, such as 'let': one of <see cref="Keywords"/>.</summary>
-            Keyword,
+        private static bool IsError(global::Demo.CalcLexer.Token token) => KindOf(token) == global::Demo.CalcLexer.TokenKind.Error;
 
-            /// <summary>Punctuation the grammar quotes, such as '(': one of <see cref="Punctuation"/>.</summary>
-            Punctuation,
-
-            /// <summary>A token the grammar reads as Name.</summary>
-            Name,
-
-            /// <summary>A token the grammar reads as NEWLINE.</summary>
-            Newline,
-
-            /// <summary>A token the grammar reads as Number.</summary>
-            Number,
-        }
-
-        /// <summary>A token of the input: what it is, its text, and where it is.</summary>
-        public readonly partial struct Token : global::System.IEquatable<Token>
-        {
-            private readonly string? _text;
-
-            public Token(TokenKind kind, string text, global::MiniDsl.Span span)
-            {
-                Kind = kind;
-                _text = text;
-                Span = span;
-            }
-
-            public TokenKind Kind { get; }
-
-            /// <summary>The token's text. A keyword or punctuation token matches a quoted literal with this text. Empty in a default Token.</summary>
-            public string Text => _text ?? "";
-
-            /// <summary>Where the token is in the input.</summary>
-            public global::MiniDsl.Span Span { get; }
-
-            /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
-            public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
-
-            /// <summary>Whether the token is the keyword <paramref name="text"/>.</summary>
-            public bool IsKeyword(string text) => Is(TokenKind.Keyword, text);
-
-            /// <summary>Whether the token is the punctuation <paramref name="text"/>.</summary>
-            public bool IsPunctuation(string text) => Is(TokenKind.Punctuation, text);
-
-            /// <summary>
-            /// The token as a syntax error names it: "Expected ..., found <i>this</i>". The grammar's
-            /// <c>FoundLabel</c> can word it; this is the wording when that gives null.
-            /// </summary>
-            public string Describe() => FoundLabel(this) ?? Kind switch
-            {
-                TokenKind.EndOfFile => "the end of the input",
-                TokenKind.Newline => "the end of the line",
-                TokenKind.Error or TokenKind.Keyword or TokenKind.Punctuation => $"'{Text}'",
-                _ => $"{Kind} '{Text}'",
-            };
-
-            public bool Equals(Token other) =>
-                Kind == other.Kind && Span == other.Span && string.Equals(Text, other.Text);
-
-            public override bool Equals(object? obj) => obj is Token other && Equals(other);
-
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    return (((int)Kind * 31) + Span.GetHashCode()) * 31 + Text.GetHashCode();
-                }
-            }
-
-            public static bool operator ==(Token left, Token right) => left.Equals(right);
-
-            public static bool operator !=(Token left, Token right) => !left.Equals(right);
-
-            public override string ToString() => $"{Kind} '{Text}' {Span}";
-        }
-
-        /// <summary>The words the grammar quotes, in ordinal order. A lexer reads these as keywords.</summary>
-        public static global::System.Collections.Generic.IReadOnlyList<string> Keywords { get; } = new string[] { "let", "print" };
-
-        /// <summary>The punctuation the grammar quotes, longest first, so that a lexer that tries them in order reads the longest.</summary>
-        public static global::System.Collections.Generic.IReadOnlyList<string> Punctuation { get; } = new string[] { "=" };
-
-        private static readonly global::System.Collections.Generic.HashSet<string> KeywordSet = new global::System.Collections.Generic.HashSet<string>(Keywords, global::System.StringComparer.Ordinal);
-
-        /// <summary>Whether <paramref name="word"/> is one of <see cref="Keywords"/>.</summary>
-        public static bool IsKeyword(string word) => KeywordSet.Contains(word);
-
-        private static TokenKind KindOf(Token token) => token.Kind;
-
-        private static string TextOf(Token token) => token.Text;
-
-        private static string Describe(Token token) => token.Describe();
-
-        private static bool IsEnd(Token token) => KindOf(token) == TokenKind.EndOfFile;
-
-        private static bool IsError(Token token) => KindOf(token) == TokenKind.Error;
-
-        /// <summary>Whether <paramref name="token"/> is <paramref name="terminal"/>: a quoted literal such as 'x', or a named terminal.</summary>
-        private static bool Matches(Token token, string terminal)
-        {
-            switch (terminal)
-            {
-                case "NEWLINE": return KindOf(token) == TokenKind.Newline;
-                case "Name": return KindOf(token) == TokenKind.Name;
-                case "Number": return KindOf(token) == TokenKind.Number;
-                default:
-                    if (terminal.Length < 2 || terminal[0] != '\'')
-                    {
-                        return false;
-                    }
-
-                    var text = TextOf(token);
-                    return (KindOf(token) == TokenKind.Keyword || KindOf(token) == TokenKind.Punctuation)
-                        && terminal.Length == text.Length + 2
-                        && string.CompareOrdinal(terminal, 1, text, 0, text.Length) == 0;
-            }
-        }
+        /// <summary>Whether <paramref name="token"/> is <paramref name="terminal"/>, as the lexer tests it.</summary>
+        private static bool Matches(global::Demo.CalcLexer.Token token, string terminal) => global::Demo.CalcLexer.Matches(token, terminal);
 
         /// <summary>What a node is: a production of the grammar, or a line that failed to parse.</summary>
         public enum Kind
@@ -190,7 +85,7 @@ namespace Demo
         /// What a syntax error expected: a place in the grammar, a production, or a kind of
         /// token. <see cref="ExpectedLabel"/> words it.
         /// </summary>
-        public union Expectation(Position, Kind, TokenKind);
+        public union Expectation(Position, Kind, global::Demo.CalcLexer.TokenKind);
 
         /// <summary>
         /// The words a syntax error uses for what it expected at <paramref name="at"/>, or null
@@ -203,7 +98,7 @@ namespace Demo
         /// The words a syntax error uses for the token it found, or null to keep the generator's
         /// wording.
         /// </summary>
-        private static partial string? FoundLabel(Token token);
+        private static partial string? FoundLabel(global::Demo.CalcLexer.Token token);
 
         /// <summary>A node or a token of the tree. The span leaves out layout tokens.</summary>
         public abstract class Element
@@ -215,13 +110,13 @@ namespace Demo
         /// <summary>A token, and the terminal it was read as; null in an error node.</summary>
         public sealed class Leaf : Element
         {
-            public Leaf(Token token, string? terminal)
+            public Leaf(global::Demo.CalcLexer.Token token, string? terminal)
             {
                 Token = token;
                 Terminal = terminal;
             }
 
-            public Token Token { get; }
+            public global::Demo.CalcLexer.Token Token { get; }
 
             public string? Terminal { get; }
 
@@ -459,7 +354,32 @@ namespace Demo
         /// Parses a whole input as File. A line that fails becomes an Error node, and
         /// parsing goes on after it.
         /// </summary>
-        public static Result Parse(global::System.Collections.Generic.IReadOnlyList<Token> tokens) => new Parser(tokens).Run();
+        public static Result Parse(global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Token> tokens) => new Parser(tokens).Run();
+
+        /// <summary>
+        /// Lexes <paramref name="text"/> with CalcLexer, which reports what it can't
+        /// read in <paramref name="problems"/>, then parses the tokens.
+        /// </summary>
+        public static Result Parse(string text, global::MiniDsl.Problems problems) => Parse(global::Demo.CalcLexer.Lex(text, problems));
+
+        /// <summary>
+        /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
+        /// that starts at <paramref name="offset"/> or after it, layout aside: see
+        /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{global::Demo.CalcLexer.Token}, int)"/>.
+        /// An editor gives it the text up to the cursor and the word being typed there.
+        /// </summary>
+        public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
+        {
+            var tokens = global::Demo.CalcLexer.Lex(text, new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical });
+            var index = 0;
+            while (index < tokens.Count - 1
+                && (tokens[index].Span.Start < offset || Matches(tokens[index], "NEWLINE") || Matches(tokens[index], "INDENT") || Matches(tokens[index], "DEDENT")))
+            {
+                index++;
+            }
+
+            return ExpectedAt(tokens, index);
+        }
 
         /// <summary>
         /// The terminals the grammar lets stand at token <paramref name="index"/>, as the
@@ -469,14 +389,14 @@ namespace Demo
         /// with that token read as one the lexer couldn't read, up to the first line that
         /// fails there: they hold for the tokens before it. An editor completes with them.
         /// </summary>
-        public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<Token> tokens, int index)
+        public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Token> tokens, int index)
         {
             // The token there reads as one the lexer couldn't read, which matches nothing, so
             // every choice tests each of its options there.
-            var read = new global::System.Collections.Generic.List<Token>(tokens);
+            var read = new global::System.Collections.Generic.List<global::Demo.CalcLexer.Token>(tokens);
             if (index >= 0 && index < read.Count - 1)
             {
-                read[index] = new Token(TokenKind.Error, read[index].Text, read[index].Span);
+                read[index] = new global::Demo.CalcLexer.Token(global::Demo.CalcLexer.TokenKind.Error, read[index].Text, read[index].Span);
             }
 
             var parser = new Parser(read, index);
@@ -558,7 +478,7 @@ namespace Demo
             public Leaf Leaf { get; }
 
             /// <summary>The token.</summary>
-            public Token Token => Leaf.Token;
+            public global::Demo.CalcLexer.Token Token => Leaf.Token;
 
             /// <summary>The token's text.</summary>
             public string Text => Leaf.Token.Text;
@@ -582,7 +502,7 @@ namespace Demo
             public Leaf Leaf { get; }
 
             /// <summary>The token.</summary>
-            public Token Token => Leaf.Token;
+            public global::Demo.CalcLexer.Token Token => Leaf.Token;
 
             /// <summary>The token's text.</summary>
             public string Text => Leaf.Token.Text;
@@ -805,7 +725,7 @@ namespace Demo
         private sealed class Parser
         {
             private const string EndOfLine = "the end of the line";
-            private readonly global::System.Collections.Generic.IReadOnlyList<Token> _tokens;
+            private readonly global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Token> _tokens;
             private readonly global::System.Collections.Generic.List<Diagnostic> _diagnostics = new global::System.Collections.Generic.List<Diagnostic>();
             private int _pos;
             private int _depth;
@@ -830,7 +750,7 @@ namespace Demo
                 }
             }
 
-            public Parser(global::System.Collections.Generic.IReadOnlyList<Token> tokens, int watch = -1)
+            public Parser(global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Token> tokens, int watch = -1)
             {
                 _tokens = tokens;
                 _watch = watch;
@@ -938,7 +858,7 @@ namespace Demo
                 return false;
             }
 
-            private Token Peek(int k) => _tokens[global::System.Math.Min(_pos + k, _tokens.Count - 1)];
+            private global::Demo.CalcLexer.Token Peek(int k) => _tokens[global::System.Math.Min(_pos + k, _tokens.Count - 1)];
 
             private bool At(int k, string terminal)
             {
@@ -950,10 +870,10 @@ namespace Demo
                 return terminal == "end of file" ? IsEnd(Peek(k)) : Matches(Peek(k), terminal);
             }
 
-            private static bool IsLayout(Token token) =>
+            private static bool IsLayout(global::Demo.CalcLexer.Token token) =>
                 IsEnd(token) || Matches(token, "NEWLINE") || Matches(token, "INDENT") || Matches(token, "DEDENT");
 
-            private Token Advance()
+            private global::Demo.CalcLexer.Token Advance()
             {
                 var token = _tokens[_pos];
                 if (IsEnd(token))
@@ -1395,10 +1315,10 @@ namespace Demo
             {
                 switch (terminal)
                 {
-                    case "NEWLINE": return ExpectedLabel(TokenKind.Newline) ?? "the end of the line";
-                    case "Name": return ExpectedLabel(TokenKind.Name) ?? "Name";
-                    case "Number": return ExpectedLabel(TokenKind.Number) ?? "Number";
-                    case "end of file": return ExpectedLabel(TokenKind.EndOfFile) ?? "the end of the file";
+                    case "NEWLINE": return ExpectedLabel(global::Demo.CalcLexer.TokenKind.Newline) ?? "the end of the line";
+                    case "Name": return ExpectedLabel(global::Demo.CalcLexer.TokenKind.Name) ?? "Name";
+                    case "Number": return ExpectedLabel(global::Demo.CalcLexer.TokenKind.Number) ?? "Number";
+                    case "end of file": return ExpectedLabel(global::Demo.CalcLexer.TokenKind.EndOfFile) ?? "the end of the file";
                     default: return terminal;
                 }
             }
