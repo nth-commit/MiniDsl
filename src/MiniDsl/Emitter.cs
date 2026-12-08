@@ -89,7 +89,7 @@ namespace MiniDsl
             _positions = analysis != null ? Positions.Build(file, productions, _terminals.Contains) : null!;
         }
 
-        /// <summary>Where the sweep goes, from Sections; null when the sweep reads every node.</summary>
+        /// <summary>Where the sweep goes, from BindingUnits; null when every node is a unit, and the sweep reads every node.</summary>
         private readonly SweepKinds? _sweep;
 
         /// <summary>The grammar's text, which a lexer keeps for a parser in another assembly.</summary>
@@ -1540,17 +1540,19 @@ namespace MiniDsl
                 """;
             var inputDoc = input == null ? "" : "/// <param name=\"input\">What <see cref=\"Prepare\"/> builds the context with, from outside the text.</param>\n";
             var prepared = context == null ? "" : $"Prepare(root{inputArgument})";
-            var isSection = _sweep == null ? "true" : KindTest(kind, _sweep.Sections, misplaced: false);
-            var holdsSections = _sweep == null ? "true" : KindTest(kind, _sweep.Holders, _sweep.MisplacedHolds);
+            var unitCases = string.Join("\n", Units.Select(u => $"            case {kind}.{Id(u)}: return new BindingUnit(new {Parser}.{u}Syntax(node));"));
+            var isUnit = _sweep == null ? "true" : KindTest(kind, _sweep.Units, misplaced: false);
+            var holdsUnits = _sweep == null ? "true" : KindTest(kind, _sweep.Holders, _sweep.MisplacedHolds);
+            var nested = _sweep == null
+                ? " Without BindingUnits every node is a unit, so a node its parent binds, such as an expression inside a statement, gives Absent, and its parent binds it directly, with its problems."
+                : " The nodes inside a unit bind in its Process, directly, with their problems.";
             Lines($$"""
                 /// <summary>
-                /// The binding of <paramref name="node"/>, as a switch over the views, with the
-                /// problems it finds. Binding calls it once for each node it binds: the first time
-                /// something reads the node with <see cref="Binding.Read{T}"/>, or in the sweep. A node
-                /// its parent binds, such as an expression inside a statement, gives Absent, and its
-                /// parent binds it directly, with its problems.
+                /// The binding of <paramref name="unit"/>, as a switch over its cases, with the
+                /// problems it finds. Binding calls it once for each unit it binds: the first time
+                /// something reads the unit with <see cref="Binding.Read{T}(BindingUnit)"/>, or in the sweep.{{nested}}
                 /// </summary>
-                private static partial global::MiniDsl.Bound<{{binds}}> Process({{Parser}}.Syntax node, Binding binding);
+                private static partial global::MiniDsl.Bound<{{binds}}> Process(BindingUnit unit, Binding binding);
 
                 {{prepare}}/// <summary>
                 /// One binding of a tree with <see cref="Process"/>. A node binds the first time
@@ -1560,7 +1562,7 @@ namespace MiniDsl
                 /// </summary>
                 public sealed class Binding
                 {
-                    private readonly global::MiniDsl.Sections<{{node}}> _sections = new global::MiniDsl.Sections<{{node}}>();
+                    private readonly global::MiniDsl.Sections<{{node}}> _units = new global::MiniDsl.Sections<{{node}}>();
 
                     private readonly global::System.Collections.Generic.Dictionary<{{node}}, global::MiniDsl.Section<{{node}}, {{binds}}>> _byNode =
                         new global::System.Collections.Generic.Dictionary<{{node}}, global::MiniDsl.Section<{{node}}, {{binds}}>>();
@@ -1572,11 +1574,11 @@ namespace MiniDsl
 
                     {{constructor}}
                 {{contextMember}}
-                    /// <summary>The nodes being bound, outermost first: the path of a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluating => _sections.Evaluating;
+                    /// <summary>The nodes of the units being bound, outermost first: the path of a cycle.</summary>
+                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluating => _units.Evaluating;
 
-                    /// <summary>The nodes bound so far, in the order they finished: each after the nodes it read, outside a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluated => _sections.Evaluated;
+                    /// <summary>The nodes of the units bound so far, in the order they finished: each after the units it read, outside a cycle.</summary>
+                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluated => _units.Evaluated;
 
                     /// <summary>
                     /// Binds the tree under <paramref name="root"/>: the root, and what it reads; with
@@ -1589,7 +1591,7 @@ namespace MiniDsl
                         where T : notnull
                     {
                         var binding = new Binding({{prepared}});
-                        var bound = binding.Read<T>(root.Node);
+                        var bound = binding.Read<T>(root);
                         if (sweep)
                         {
                             binding.Sweep(root.Node);
@@ -1608,17 +1610,17 @@ namespace MiniDsl
                     }
 
                     /// <summary>
-                    /// Reads <paramref name="node"/> if it binds on its own, then looks inside it if it
-                    /// can hold a node that does, so the nodes bind in tree order.
+                    /// Reads <paramref name="node"/> if it is a unit, then looks inside it if it can
+                    /// hold one, so the units bind in tree order.
                     /// </summary>
                     private void Sweep({{node}} node)
                     {
-                        if (IsSection(node.Kind))
+                        if (IsUnit(node.Kind))
                         {
-                            Read<{{binds}}>(node);
+                            Read<{{binds}}>(Unit(node));
                         }
 
-                        if (HoldsSections(node.Kind))
+                        if (HoldsUnits(node.Kind))
                         {
                             for (var i = 0; i < node.Children.Count; i++)
                             {
@@ -1630,28 +1632,29 @@ namespace MiniDsl
                         }
                     }
 
-                    /// <summary>Whether a node of <paramref name="kind"/> binds on its own, so the sweep reads it.</summary>
-                    private static bool IsSection({{kind}} kind) => {{isSection}};
+                    /// <summary>Whether a node of <paramref name="kind"/> is a unit, so the sweep reads it.</summary>
+                    private static bool IsUnit({{kind}} kind) => {{isUnit}};
 
-                    /// <summary>Whether a node of <paramref name="kind"/> can hold one that binds on its own, so the sweep looks inside it.</summary>
-                    private static bool HoldsSections({{kind}} kind) => {{holdsSections}};
+                    /// <summary>Whether a node of <paramref name="kind"/> can hold a unit, so the sweep looks inside it.</summary>
+                    private static bool HoldsUnits({{kind}} kind) => {{holdsUnits}};
 
-                    /// <summary>Whether <paramref name="node"/> is binding, so reading it now would be a cycle; <see cref="Evaluating"/> gives the path.</summary>
-                    public bool IsEvaluating({{node}} node) => _byNode.TryGetValue(node, out var section) && section.IsEvaluating;
+                    /// <summary>Whether <paramref name="unit"/> is binding, so reading it now would be a cycle; <see cref="Evaluating"/> gives the path.</summary>
+                    public bool IsEvaluating(BindingUnit unit) => _byNode.TryGetValue(unit.Node, out var section) && section.IsEvaluating;
 
                     /// <summary>
-                    /// The binding of <paramref name="node"/>: <see cref="Process"/> binds it now, or it
-                    /// gives the result again. It has the node's value and whether it is wrong, but not
-                    /// its problems, which are the node's to report. <typeparamref name="T"/> is the case
-                    /// the node binds to, or a union that holds it. Reading a node that is binding
+                    /// The binding of <paramref name="unit"/>: <see cref="Process"/> binds it now, or it
+                    /// gives the result again. It has the unit's value and whether it is wrong, but not
+                    /// its problems, which are the unit's to report. <typeparamref name="T"/> is the case
+                    /// the unit binds to, or a union that holds it. Reading a unit that is binding
                     /// throws: where the language allows a cycle, check <see cref="IsEvaluating"/> first.
                     /// </summary>
-                    public global::MiniDsl.Bound<T> Read<T>({{node}} node)
+                    public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit)
                         where T : notnull
                     {
+                        var node = unit.Node;
                         if (!_byNode.TryGetValue(node, out var section))
                         {
-                            section = _sections.Add(node, () => Process({{Parser}}.Syntax.From(node), this));
+                            section = _units.Add(node, () => Process(unit, this));
                             _byNode.Add(node, section);
                             _read.Add(node);
                         }
@@ -1660,16 +1663,26 @@ namespace MiniDsl
                     }
 
                     /// <summary>
-                    /// Reads <paramref name="node"/> as <see cref="Read{T}({{node}})"/> does, for a name in the
+                    /// Reads <paramref name="unit"/> as <see cref="Read{T}(BindingUnit)"/> does, for a name in the
                     /// text at <paramref name="reference"/> that refers to it, such as a variable's use
                     /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
-                    /// so an editor can go from the name to the node, and find the names of a node.
+                    /// so an editor can go from the name to the unit, and find the names of a unit.
                     /// </summary>
-                    public global::MiniDsl.Bound<T> Read<T>({{node}} node, global::MiniDsl.Span reference)
+                    public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit, global::MiniDsl.Span reference)
                         where T : notnull
                     {
-                        _references.Add(new Reference(reference, node));
-                        return Read<T>(node);
+                        _references.Add(new Reference(reference, unit));
+                        return Read<T>(unit);
+                    }
+
+                    /// <summary>The unit of <paramref name="node"/>, a node of a unit's kind, for the sweep.</summary>
+                    private static BindingUnit Unit({{node}} node)
+                    {
+                        switch (node.Kind)
+                        {
+                {{unitCases}}
+                            default: throw new global::System.ArgumentOutOfRangeException(nameof(node), node.Kind, null);
+                        }
                     }
 
                     /// <summary>The value as <typeparamref name="T"/>, looking inside unions.</summary>
@@ -1724,22 +1737,22 @@ namespace MiniDsl
         {
             var root = $"{Parser}.{_start}Syntax";
             Lines($$"""
-                /// <summary>A place in the text that names a node: a name, and the node that declares it.</summary>
+                /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
                 public sealed class Reference
                 {
-                    public Reference(global::MiniDsl.Span span, {{Parser}}.Node target)
+                    public Reference(global::MiniDsl.Span span, BindingUnit target)
                     {
                         Span = span;
                         Target = target;
                     }
 
-                    /// <summary>Where the text names the node.</summary>
+                    /// <summary>Where the text names the unit.</summary>
                     public global::MiniDsl.Span Span { get; }
 
-                    /// <summary>The node it names.</summary>
-                    public {{Parser}}.Node Target { get; }
+                    /// <summary>The unit it names.</summary>
+                    public BindingUnit Target { get; }
 
-                    public override string ToString() => $"{Span} -> {Target}";
+                    public override string ToString() => $"{Span} -> {Target.Node}";
                 }
 
                 /// <summary>What <see cref="Compile(string)"/> gives: the tree, what it bound to, and the problems.</summary>
@@ -1832,10 +1845,59 @@ namespace MiniDsl
                 }
 
                 """);
+            BindingUnitUnion();
             if (_target.Binds is { } binds)
             {
                 Processing(binds);
             }
+        }
+
+        /// <summary>
+        /// The productions whose nodes bind on their own, in the order of the Syntax union: those
+        /// BindingUnits names, or without it every production, and Error and Misplaced.
+        /// </summary>
+        private IReadOnlyList<string> Units =>
+            _sweep == null
+                ? new[] { "Error", "Misplaced" }.Concat(_productions).ToList()
+                : _productions.Where(p => _sweep.Units.Contains(p)).ToList();
+
+        /// <summary>
+        /// The BindingUnit union: a case for the view of each unit. A view converts to it, and a
+        /// Syntax doesn't, so naming fewer units makes each read of a node that is no longer one
+        /// a compile error.
+        /// </summary>
+        private void BindingUnitUnion()
+        {
+            var units = Units;
+            var which = _sweep == null
+                ? "Without BindingUnits on [GeneratedCompiler], every node is one, as in <see cref=\"" + Parser + ".Syntax\"/>."
+                : "The productions [GeneratedCompiler]'s BindingUnits names: " + string.Join(", ", units) + ".";
+            var uses = _target.Binds == null
+                ? "A <see cref=\"Reference\"/> names one."
+                : "<see cref=\"Process\"/> binds one, and <see cref=\"Binding.Read{T}(BindingUnit)\"/> reads one.";
+            Lines($$"""
+                /// <summary>
+                /// A node that binds on its own. {{uses}} {{which}}
+                /// Its view converts to it.
+                /// </summary>
+                public union BindingUnit({{string.Join(", ", units.Select(u => $"{Parser}.{u}Syntax"))}})
+                {
+                    /// <summary>The unit's node.</summary>
+                    public {{Parser}}.Node Node => Value switch
+                    {
+                """);
+            _indent += 2;
+            foreach (var unit in units)
+            {
+                Line($"{Parser}.{unit}Syntax unit => unit.Node,");
+            }
+
+            Line("_ => throw new global::System.InvalidOperationException(\"A default BindingUnit has no node\"),");
+            _indent--;
+            Line("};");
+            _indent--;
+            Line("}");
+            Line();
         }
 
         // ------------------------------------------------------------ parser

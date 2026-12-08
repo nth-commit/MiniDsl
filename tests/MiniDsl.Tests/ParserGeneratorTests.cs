@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -72,7 +73,7 @@ namespace MiniDsl.Tests
             var (compilation, diagnostics) = Run(
                 "List ::= Name\n",
                 attribute: "GeneratedCompiler",
-                options: ", Binds = typeof(string), Context = typeof(string), Input = typeof(int), Sections = new[] { \"List\" }",
+                options: ", Binds = typeof(string), Context = typeof(string), Input = typeof(int), BindingUnits = new[] { \"List\" }",
                 extra: """
                     namespace Demo
                     {
@@ -88,7 +89,7 @@ namespace MiniDsl.Tests
                         public static partial class DemoCompiler
                         {
                             private static partial string Prepare(DemoGrammar.ListSyntax root, int input) => input.ToString();
-                            private static partial global::MiniDsl.Bound<string> Process(DemoGrammar.Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
+                            private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
                         }
                     }
                     """);
@@ -523,28 +524,103 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
-        public void Reports_Sections_without_Binds()
+        public void Reports_BindingUnits_without_Binds()
         {
-            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedCompiler", options: ", Sections = new[] { \"List\" }");
+            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedCompiler", options: ", BindingUnits = new[] { \"List\" }");
 
             Assert.Equal(
-                new[] { "PG011: [GeneratedCompiler] has Sections but not Binds; name what a node binds to with Binds" },
+                new[] { "PG011: [GeneratedCompiler] has BindingUnits but not Binds; name what a node binds to with Binds" },
                 diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
         [Fact]
-        public void Reports_a_section_that_is_no_production()
+        public void Reports_a_binding_unit_that_is_no_production()
         {
-            var (_, diagnostics) = Run("List ::= Item+\nItem ::= Name\nSpare ::= Name\n", attribute: "GeneratedCompiler", options: ", Binds = typeof(string), Sections = new[] { \"Item\", \"Missing\", \"Spare\" }");
+            var (_, diagnostics) = Run("List ::= Item+\nItem ::= Name\nSpare ::= Name\n", attribute: "GeneratedCompiler", options: ", Binds = typeof(string), BindingUnits = new[] { \"List\", \"Item\", \"Missing\", \"Spare\" }");
 
             Assert.Equal(
                 new[]
                 {
-                    "PG012: Sections names 'Missing', which isn't a production demo.ebnf parses",
-                    "PG012: Sections names 'Spare', which isn't a production demo.ebnf parses",
+                    "PG012: BindingUnits names 'Missing', which isn't a production demo.ebnf parses",
+                    "PG012: BindingUnits names 'Spare', which isn't a production demo.ebnf parses",
                 },
                 diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
+
+        /// <summary>A compile binds the root first, through Process, so the root's production must be a unit.</summary>
+        [Fact]
+        public void Reports_BindingUnits_without_the_root()
+        {
+            var (_, diagnostics) = Run("List ::= Item+\nItem ::= Name\n", attribute: "GeneratedCompiler", options: ", Binds = typeof(string), BindingUnits = new[] { \"Item\" }");
+
+            Assert.Equal(
+                new[] { "PG016: BindingUnits leaves out List, the production a compile binds first; name it too" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>
+        /// BindingUnit has a case for each production BindingUnits names. Without BindingUnits it
+        /// has the cases of Syntax: every production, and Error and Misplaced.
+        /// </summary>
+        [Theory]
+        [InlineData(", BindingUnits = new[] { \"List\", \"Item\" }", "ItemSyntax, ListSyntax")]
+        [InlineData("", "ErrorSyntax, ItemSyntax, ListSyntax, MisplacedSyntax, PairSyntax")]
+        public void Gives_BindingUnit_a_case_for_each_unit(string units, string cases)
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Item+\nItem ::= Name | Pair\nPair ::= '(' Name Name ')'\n",
+                attribute: "GeneratedCompiler",
+                options: ", Binds = typeof(string)" + units,
+                extra: """
+                    namespace Demo
+                    {
+                        public static partial class DemoCompiler
+                        {
+                            private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => global::MiniDsl.Bound<string>.Absent;
+                        }
+                    }
+                    """);
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(cases, string.Join(", ", Cases(compilation, "Demo.DemoCompiler+BindingUnit").Order(System.StringComparer.Ordinal)));
+        }
+
+        /// <summary>
+        /// Process gets a unit, and Read takes one: a view of a production that isn't a unit, or a
+        /// Syntax, doesn't convert to BindingUnit, so reading it is a compile error.
+        /// </summary>
+        [Theory]
+        [InlineData("binding.Read<string>(list)", null)]
+        [InlineData("binding.Read<string>(new DemoGrammar.ItemSyntax(list.Node))", "CS1503")]
+        [InlineData("binding.Read<string>(DemoGrammar.Syntax.From(list.Node))", "CS1503")]
+        public void Reads_only_a_binding_unit(string read, string? error)
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Item+\nItem ::= Name\n",
+                attribute: "GeneratedCompiler",
+                options: ", Binds = typeof(string), BindingUnits = new[] { \"List\" }",
+                extra: $$"""
+                    namespace Demo
+                    {
+                        public static partial class DemoCompiler
+                        {
+                            private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
+                            {
+                                DemoGrammar.ListSyntax list => {{read}},
+                            };
+                        }
+                    }
+                    """);
+
+            Assert.Empty(diagnostics);
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id);
+            Assert.Equal(error == null ? System.Array.Empty<string>() : new[] { error }, errors);
+        }
+
+        /// <summary>The types a union's cases are: those of its one-parameter constructors.</summary>
+        private static IEnumerable<string> Cases(Compilation compilation, string union) =>
+            compilation.GetTypeByMetadataName(union)!.InstanceConstructors.Where(c => c.Parameters.Length == 1).Select(c => c.Parameters[0].Type.Name);
 
         /// <summary>The type of a property of a generated type, as C# writes it, without the class's name.</summary>
         private static string Property(Compilation compilation, string type, string property) =>

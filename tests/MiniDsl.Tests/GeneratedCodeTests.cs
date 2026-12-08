@@ -71,14 +71,14 @@ namespace MiniDsl.Tests
             }
             """;
 
-        /// <summary>The compiler: Compile and ExpectedAt, and with Binds and Sections, the Process hook and the binding.</summary>
+        /// <summary>The compiler: Compile and ExpectedAt, and with Binds and BindingUnits, the Process hook and the binding.</summary>
         private const string CalcCompilerClass = """
             namespace Demo
             {
-                [MiniDsl.GeneratedCompiler(typeof(Calc), Binds = typeof(string), Sections = new[] { "Line" })]
+                [MiniDsl.GeneratedCompiler(typeof(Calc), Binds = typeof(string), BindingUnits = new[] { "File", "Line" })]
                 internal static partial class CalcCompiler
                 {
-                    private static partial global::MiniDsl.Bound<string> Process(Calc.Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Absent;
+                    private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => global::MiniDsl.Bound<string>.Absent;
                 }
             }
             """;
@@ -121,7 +121,7 @@ namespace MiniDsl.Tests
         public Task Calc_parser() =>
             VerifyGenerated(new[] { CalcLexerClass, CalcClass }, "calc.ebnf", Calc, compiles: true, skip: new[] { "CalcLexer." });
 
-        /// <summary>The compiler of the parser, with what it adds for Binds and Sections.</summary>
+        /// <summary>The compiler of the parser, with what it adds for Binds and BindingUnits.</summary>
         [Fact]
         public Task Calc_compiler() =>
             VerifyGenerated(new[] { CalcLexerClass, CalcClass, CalcCompilerClass }, "calc.ebnf", Calc, compiles: true, skip: new[] { "CalcLexer.", "Calc.", "UnionTypes." });

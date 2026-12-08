@@ -66,11 +66,14 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor InputWithoutContext = new DiagnosticDescriptor(
             "PG010", "Input needs Context", "[GeneratedCompiler] has Input but not Context; Prepare builds the Context from the Input", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-        private static readonly DiagnosticDescriptor SectionsWithoutBinds = new DiagnosticDescriptor(
-            "PG011", "Sections needs Binds", "[GeneratedCompiler] has Sections but not Binds; name what a node binds to with Binds", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        private static readonly DiagnosticDescriptor BindingUnitsWithoutBinds = new DiagnosticDescriptor(
+            "PG011", "BindingUnits needs Binds", "[GeneratedCompiler] has BindingUnits but not Binds; name what a node binds to with Binds", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-        private static readonly DiagnosticDescriptor UnknownSection = new DiagnosticDescriptor(
-            "PG012", "Unknown section", "Sections names '{0}', which isn't a production {1} parses", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        private static readonly DiagnosticDescriptor UnknownBindingUnit = new DiagnosticDescriptor(
+            "PG012", "Unknown binding unit", "BindingUnits names '{0}', which isn't a production {1} parses", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor RootNotAUnit = new DiagnosticDescriptor(
+            "PG016", "Root isn't a binding unit", "BindingUnits leaves out {0}, the production a compile binds first; name it too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor GrammarNotFound = new DiagnosticDescriptor(
             "PG001", "Grammar not found", "No AdditionalFiles item is named '{0}'", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -208,9 +211,9 @@ namespace MiniDsl
                 return;
             }
 
-            if (target.Sections != null && target.Binds == null)
+            if (target.BindingUnits != null && target.Binds == null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(SectionsWithoutBinds, location));
+                context.ReportDiagnostic(Diagnostic.Create(BindingUnitsWithoutBinds, location));
                 return;
             }
 
@@ -340,13 +343,13 @@ namespace MiniDsl
             }
 
             SweepKinds? sweep = null;
-            if (target.Sections != null)
+            if (target.BindingUnits != null)
             {
-                var sections = target.Sections.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToImmutableHashSet(StringComparer.Ordinal);
-                var unknown = sections.Where(s => !syntactic.Contains(s)).OrderBy(s => s, StringComparer.Ordinal).ToImmutableArray();
-                foreach (var section in unknown)
+                var units = target.BindingUnits.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToImmutableHashSet(StringComparer.Ordinal);
+                var unknown = units.Where(s => !syntactic.Contains(s)).OrderBy(s => s, StringComparer.Ordinal).ToImmutableArray();
+                foreach (var unit in unknown)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(UnknownSection, location, section, target.Grammar));
+                    context.ReportDiagnostic(Diagnostic.Create(UnknownBindingUnit, location, unit, target.Grammar));
                 }
 
                 if (unknown.Length > 0)
@@ -354,7 +357,13 @@ namespace MiniDsl
                     return;
                 }
 
-                sweep = SweepKinds.Of(sections, file, syntactic, lines);
+                if (!units.Contains(start))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(RootNotAUnit, location, start));
+                    return;
+                }
+
+                sweep = SweepKinds.Of(units, file, syntactic, lines);
             }
 
             var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep).Emit();
@@ -429,7 +438,7 @@ namespace MiniDsl
             string? Binds,
             string? Context,
             string? Input,
-            string? Sections,
+            string? BindingUnits,
             LocationInfo Location,
             string FullName,
             string Accessibility,
@@ -533,7 +542,7 @@ namespace MiniDsl
                 string? binds = null;
                 string? bindContext = null;
                 string? input = null;
-                string? sections = null;
+                string? bindingUnits = null;
                 foreach (var argument in attribute.NamedArguments)
                 {
                     if (argument.Key == "Binds" && argument.Value.Value is ITypeSymbol bound)
@@ -558,9 +567,9 @@ namespace MiniDsl
                     {
                         terminals = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
-                    else if (argument.Key == "Sections" && !argument.Value.IsNull)
+                    else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
-                        sections = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
+                        bindingUnits = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
                 }
 
@@ -584,7 +593,7 @@ namespace MiniDsl
                     binds,
                     bindContext,
                     input,
-                    sections,
+                    bindingUnits,
                     new LocationInfo(lines.Path, location.SourceSpan, lines.Span),
                     symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                     symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",

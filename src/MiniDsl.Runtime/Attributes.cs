@@ -93,10 +93,13 @@ namespace MiniDsl
         public Type? Input { get; set; }
 
         /// <summary>
-        /// The productions whose nodes bind on their own, which <c>Process</c> gives a
-        /// value: a sweep reads only these, and looks only inside the nodes that can hold
-        /// one. Without it, a sweep reads every node. It needs <see cref="Binds"/>.
+        /// The productions whose nodes bind on their own: the cases of the generated
+        /// <c>BindingUnit</c> union, which <c>Process</c> takes and <c>Binding.Read</c>
+        /// reads. A sweep reads only these, and looks only inside the nodes that can hold
+        /// one. It names the grammar's first production, which a compile binds first.
+        /// Without it, every node is a unit, and a sweep reads every node. It needs
+        /// <see cref="Binds"/>.
         /// </summary>
-        public string[]? Sections { get; set; }
+        public string[]? BindingUnits { get; set; }
     }
 }

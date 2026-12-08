@@ -18,7 +18,7 @@ namespace MiniDsl.LanguageServer
     {
         /// <summary>
         /// The language a <c>[GeneratedCompiler]</c> class compiles. <paramref name="compile"/> calls
-        /// its <c>Compile&lt;T&gt;(text, …, sweep: true)</c>; the sections and <c>ExpectedAt</c> come
+        /// its <c>Compile&lt;T&gt;(text, …, sweep: true)</c>; the binding units and <c>ExpectedAt</c> come
         /// from the class.
         /// </summary>
         public static DslLanguage Create(Type compiler, string id, Func<string, object> compile)
@@ -35,7 +35,7 @@ namespace MiniDsl.LanguageServer
                 Id = id,
                 Analyze = text => Read(compile(text)),
                 ExpectedAt = (text, offset) => (IReadOnlyList<string>)expectedAt.Invoke(null, new object[] { text, offset })!,
-                Sections = (attribute.Sections ?? Array.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
+                BindingUnits = (attribute.BindingUnits ?? Array.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
             };
         }
 
@@ -49,7 +49,7 @@ namespace MiniDsl.LanguageServer
                 .Select(p => new TextProblem(p.Stage.ToString(), ReadSpan(p.Span), p.Message, p.IsError, p.Code))
                 .ToImmutableArray();
             var references = Items(compilation, "References")
-                .Select(r => nodes.TryGetValue(Get(r, "Target")!, out var target) ? new TextReference(ReadSpan(Get(r, "Span")!), target) : null)
+                .Select(r => nodes.TryGetValue(Get(Get(r, "Target")!, "Node")!, out var target) ? new TextReference(ReadSpan(Get(r, "Span")!), target) : null)
                 .OfType<TextReference>()
                 .ToImmutableArray();
             return new DocumentAnalysis(root, problems, references);

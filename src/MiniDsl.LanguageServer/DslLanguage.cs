@@ -10,7 +10,7 @@ namespace MiniDsl.LanguageServer
     /// <summary>
     /// What the server knows of a language: how to compile a document, and how to present its
     /// tree. <see cref="GeneratedLanguage.Create"/> makes one from a <c>[GeneratedCompiler]</c>
-    /// class; the hooks after <see cref="Sections"/> are optional, and a language host sets them
+    /// class; the hooks after <see cref="BindingUnits"/> are optional, and a language host sets them
     /// with <c>with</c>.
     /// </summary>
     public sealed record DslLanguage
@@ -24,8 +24,8 @@ namespace MiniDsl.LanguageServer
         /// <summary>The generated <c>ExpectedAt(text, offset)</c>: the terminals the grammar lets stand at the token at an offset.</summary>
         public required Func<string, int, IReadOnlyList<string>> ExpectedAt { get; init; }
 
-        /// <summary>The productions whose nodes are document symbols: <c>[GeneratedCompiler]</c>'s <c>Sections</c>.</summary>
-        public ImmutableHashSet<string> Sections { get; init; } = ImmutableHashSet<string>.Empty;
+        /// <summary>The productions whose nodes are document symbols: <c>[GeneratedCompiler]</c>'s <c>BindingUnits</c>.</summary>
+        public ImmutableHashSet<string> BindingUnits { get; init; } = ImmutableHashSet<string>.Empty;
 
         /// <summary>A word the language reads as one token, which completion puts at the cursor when no word is there.</summary>
         public string CompletionWord { get; init; } = "x";

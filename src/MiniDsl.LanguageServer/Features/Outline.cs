@@ -7,7 +7,7 @@ namespace MiniDsl.LanguageServer.Features
 {
     /// <summary>
     /// Document symbols: a symbol for each node of a production the language names in
-    /// <see cref="DslLanguage.Sections"/>, nested as the nodes are. A section inside a Misplaced
+    /// <see cref="DslLanguage.BindingUnits"/>, nested as the nodes are. A unit inside a Misplaced
     /// node is still a symbol.
     /// </summary>
     public static class Outline
@@ -19,7 +19,7 @@ namespace MiniDsl.LanguageServer.Features
 
         private static IEnumerable<DocumentSymbol> SymbolsUnder(Document document, SyntaxNode node, bool isRoot)
         {
-            if (document.Language.Sections.Contains(node.Kind))
+            if (document.Language.BindingUnits.Contains(node.Kind))
             {
                 yield return Symbol(document, node, isRoot);
                 yield break;

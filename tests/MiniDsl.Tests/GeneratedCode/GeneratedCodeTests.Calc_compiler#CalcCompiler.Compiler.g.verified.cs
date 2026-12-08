@@ -5,22 +5,22 @@ namespace Demo
 {
     static partial class CalcCompiler
     {
-        /// <summary>A place in the text that names a node: a name, and the node that declares it.</summary>
+        /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
         public sealed class Reference
         {
-            public Reference(global::MiniDsl.Span span, global::Demo.Calc.Node target)
+            public Reference(global::MiniDsl.Span span, BindingUnit target)
             {
                 Span = span;
                 Target = target;
             }
 
-            /// <summary>Where the text names the node.</summary>
+            /// <summary>Where the text names the unit.</summary>
             public global::MiniDsl.Span Span { get; }
 
-            /// <summary>The node it names.</summary>
-            public global::Demo.Calc.Node Target { get; }
+            /// <summary>The unit it names.</summary>
+            public BindingUnit Target { get; }
 
-            public override string ToString() => $"{Span} -> {Target}";
+            public override string ToString() => $"{Span} -> {Target.Node}";
         }
 
         /// <summary>What <see cref="Compile(string)"/> gives: the tree, what it bound to, and the problems.</summary>
@@ -113,13 +113,26 @@ namespace Demo
         }
 
         /// <summary>
-        /// The binding of <paramref name="node"/>, as a switch over the views, with the
-        /// problems it finds. Binding calls it once for each node it binds: the first time
-        /// something reads the node with <see cref="Binding.Read{T}"/>, or in the sweep. A node
-        /// its parent binds, such as an expression inside a statement, gives Absent, and its
-        /// parent binds it directly, with its problems.
+        /// A node that binds on its own. <see cref="Process"/> binds one, and <see cref="Binding.Read{T}(BindingUnit)"/> reads one. The productions [GeneratedCompiler]'s BindingUnits names: File, Line.
+        /// Its view converts to it.
         /// </summary>
-        private static partial global::MiniDsl.Bound<string> Process(global::Demo.Calc.Syntax node, Binding binding);
+        public union BindingUnit(global::Demo.Calc.FileSyntax, global::Demo.Calc.LineSyntax)
+        {
+            /// <summary>The unit's node.</summary>
+            public global::Demo.Calc.Node Node => Value switch
+            {
+                global::Demo.Calc.FileSyntax unit => unit.Node,
+                global::Demo.Calc.LineSyntax unit => unit.Node,
+                _ => throw new global::System.InvalidOperationException("A default BindingUnit has no node"),
+            };
+        }
+
+        /// <summary>
+        /// The binding of <paramref name="unit"/>, as a switch over its cases, with the
+        /// problems it finds. Binding calls it once for each unit it binds: the first time
+        /// something reads the unit with <see cref="Binding.Read{T}(BindingUnit)"/>, or in the sweep. The nodes inside a unit bind in its Process, directly, with their problems.
+        /// </summary>
+        private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding);
 
         /// <summary>
         /// One binding of a tree with <see cref="Process"/>. A node binds the first time
@@ -129,7 +142,7 @@ namespace Demo
         /// </summary>
         public sealed class Binding
         {
-            private readonly global::MiniDsl.Sections<global::Demo.Calc.Node> _sections = new global::MiniDsl.Sections<global::Demo.Calc.Node>();
+            private readonly global::MiniDsl.Sections<global::Demo.Calc.Node> _units = new global::MiniDsl.Sections<global::Demo.Calc.Node>();
 
             private readonly global::System.Collections.Generic.Dictionary<global::Demo.Calc.Node, global::MiniDsl.Section<global::Demo.Calc.Node, string>> _byNode =
                 new global::System.Collections.Generic.Dictionary<global::Demo.Calc.Node, global::MiniDsl.Section<global::Demo.Calc.Node, string>>();
@@ -141,11 +154,11 @@ namespace Demo
 
             private Binding() { }
 
-            /// <summary>The nodes being bound, outermost first: the path of a cycle.</summary>
-            public global::System.Collections.Generic.IReadOnlyList<global::Demo.Calc.Node> Evaluating => _sections.Evaluating;
+            /// <summary>The nodes of the units being bound, outermost first: the path of a cycle.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<global::Demo.Calc.Node> Evaluating => _units.Evaluating;
 
-            /// <summary>The nodes bound so far, in the order they finished: each after the nodes it read, outside a cycle.</summary>
-            public global::System.Collections.Generic.IReadOnlyList<global::Demo.Calc.Node> Evaluated => _sections.Evaluated;
+            /// <summary>The nodes of the units bound so far, in the order they finished: each after the units it read, outside a cycle.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<global::Demo.Calc.Node> Evaluated => _units.Evaluated;
 
             /// <summary>
             /// Binds the tree under <paramref name="root"/>: the root, and what it reads; with
@@ -158,7 +171,7 @@ namespace Demo
                 where T : notnull
             {
                 var binding = new Binding();
-                var bound = binding.Read<T>(root.Node);
+                var bound = binding.Read<T>(root);
                 if (sweep)
                 {
                     binding.Sweep(root.Node);
@@ -177,17 +190,17 @@ namespace Demo
             }
 
             /// <summary>
-            /// Reads <paramref name="node"/> if it binds on its own, then looks inside it if it
-            /// can hold a node that does, so the nodes bind in tree order.
+            /// Reads <paramref name="node"/> if it is a unit, then looks inside it if it can
+            /// hold one, so the units bind in tree order.
             /// </summary>
             private void Sweep(global::Demo.Calc.Node node)
             {
-                if (IsSection(node.Kind))
+                if (IsUnit(node.Kind))
                 {
-                    Read<string>(node);
+                    Read<string>(Unit(node));
                 }
 
-                if (HoldsSections(node.Kind))
+                if (HoldsUnits(node.Kind))
                 {
                     for (var i = 0; i < node.Children.Count; i++)
                     {
@@ -199,28 +212,29 @@ namespace Demo
                 }
             }
 
-            /// <summary>Whether a node of <paramref name="kind"/> binds on its own, so the sweep reads it.</summary>
-            private static bool IsSection(global::Demo.Calc.Kind kind) => kind is global::Demo.Calc.Kind.Line;
+            /// <summary>Whether a node of <paramref name="kind"/> is a unit, so the sweep reads it.</summary>
+            private static bool IsUnit(global::Demo.Calc.Kind kind) => kind is global::Demo.Calc.Kind.File or global::Demo.Calc.Kind.Line;
 
-            /// <summary>Whether a node of <paramref name="kind"/> can hold one that binds on its own, so the sweep looks inside it.</summary>
-            private static bool HoldsSections(global::Demo.Calc.Kind kind) => kind is global::Demo.Calc.Kind.File or global::Demo.Calc.Kind.Line or global::Demo.Calc.Kind.Misplaced;
+            /// <summary>Whether a node of <paramref name="kind"/> can hold a unit, so the sweep looks inside it.</summary>
+            private static bool HoldsUnits(global::Demo.Calc.Kind kind) => kind is global::Demo.Calc.Kind.File or global::Demo.Calc.Kind.Line or global::Demo.Calc.Kind.Misplaced;
 
-            /// <summary>Whether <paramref name="node"/> is binding, so reading it now would be a cycle; <see cref="Evaluating"/> gives the path.</summary>
-            public bool IsEvaluating(global::Demo.Calc.Node node) => _byNode.TryGetValue(node, out var section) && section.IsEvaluating;
+            /// <summary>Whether <paramref name="unit"/> is binding, so reading it now would be a cycle; <see cref="Evaluating"/> gives the path.</summary>
+            public bool IsEvaluating(BindingUnit unit) => _byNode.TryGetValue(unit.Node, out var section) && section.IsEvaluating;
 
             /// <summary>
-            /// The binding of <paramref name="node"/>: <see cref="Process"/> binds it now, or it
-            /// gives the result again. It has the node's value and whether it is wrong, but not
-            /// its problems, which are the node's to report. <typeparamref name="T"/> is the case
-            /// the node binds to, or a union that holds it. Reading a node that is binding
+            /// The binding of <paramref name="unit"/>: <see cref="Process"/> binds it now, or it
+            /// gives the result again. It has the unit's value and whether it is wrong, but not
+            /// its problems, which are the unit's to report. <typeparamref name="T"/> is the case
+            /// the unit binds to, or a union that holds it. Reading a unit that is binding
             /// throws: where the language allows a cycle, check <see cref="IsEvaluating"/> first.
             /// </summary>
-            public global::MiniDsl.Bound<T> Read<T>(global::Demo.Calc.Node node)
+            public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit)
                 where T : notnull
             {
+                var node = unit.Node;
                 if (!_byNode.TryGetValue(node, out var section))
                 {
-                    section = _sections.Add(node, () => Process(global::Demo.Calc.Syntax.From(node), this));
+                    section = _units.Add(node, () => Process(unit, this));
                     _byNode.Add(node, section);
                     _read.Add(node);
                 }
@@ -229,16 +243,27 @@ namespace Demo
             }
 
             /// <summary>
-            /// Reads <paramref name="node"/> as <see cref="Read{T}(global::Demo.Calc.Node)"/> does, for a name in the
+            /// Reads <paramref name="unit"/> as <see cref="Read{T}(BindingUnit)"/> does, for a name in the
             /// text at <paramref name="reference"/> that refers to it, such as a variable's use
             /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
-            /// so an editor can go from the name to the node, and find the names of a node.
+            /// so an editor can go from the name to the unit, and find the names of a unit.
             /// </summary>
-            public global::MiniDsl.Bound<T> Read<T>(global::Demo.Calc.Node node, global::MiniDsl.Span reference)
+            public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit, global::MiniDsl.Span reference)
                 where T : notnull
             {
-                _references.Add(new Reference(reference, node));
-                return Read<T>(node);
+                _references.Add(new Reference(reference, unit));
+                return Read<T>(unit);
+            }
+
+            /// <summary>The unit of <paramref name="node"/>, a node of a unit's kind, for the sweep.</summary>
+            private static BindingUnit Unit(global::Demo.Calc.Node node)
+            {
+                switch (node.Kind)
+                {
+                    case global::Demo.Calc.Kind.File: return new BindingUnit(new global::Demo.Calc.FileSyntax(node));
+                    case global::Demo.Calc.Kind.Line: return new BindingUnit(new global::Demo.Calc.LineSyntax(node));
+                    default: throw new global::System.ArgumentOutOfRangeException(nameof(node), node.Kind, null);
+                }
             }
 
             /// <summary>The value as <typeparamref name="T"/>, looking inside unions.</summary>

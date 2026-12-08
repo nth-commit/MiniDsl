@@ -146,9 +146,9 @@ namespace MiniDsl.Tests
                         ? value
                         : string.Join("\n", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}"));
 
-                    private static partial Bound<string> Process(Syntax node, Binding binding) => node switch
+                    private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
                     {
-                        ProgramSyntax program => Bound.All(program.Statements, s => binding.Read<string>(s.Node)).Select(statements => string.Join("; ", statements)),
+                        ProgramSyntax program => Bound.All(program.Statements, s => binding.Read<string>(s)).Select(statements => string.Join("; ", statements)),
                         StatementSyntax statement => statement.Choice switch
                         {
                             LetStatementSyntax assignment => from sum in Sum(assignment.Sum) from name in Bound.From(assignment.Name?.Text) select name + " = " + sum,
@@ -447,11 +447,13 @@ namespace MiniDsl.Tests
 
                     public sealed class Statements
                     {
-                        public Statements(List<Calc.Node> nodes) => Nodes = nodes;
+                        public Statements(List<StatementSyntax> views) => Views = views;
 
-                        public List<Calc.Node> Nodes { get; }
+                        public List<StatementSyntax> Views { get; }
 
-                        public string Describe(Calc.Node node) => node.Kind == Calc.Kind.Statement ? "Statement " + Nodes.IndexOf(node) : node.Kind.ToString();
+                        public int IndexOf(Calc.Node node) => Views.FindIndex(v => v.Node == node);
+
+                        public string Describe(Calc.Node node) => node.Kind == Calc.Kind.Statement ? "Statement " + IndexOf(node) : node.Kind.ToString();
                     }
 
                     public static partial class CalcCompiler
@@ -461,13 +463,13 @@ namespace MiniDsl.Tests
                         private static partial Statements Prepare(ProgramSyntax root)
                         {
                             Log.Add("prepare");
-                            return new Statements(root.Statements.Select(s => s.Node).ToList());
+                            return new Statements(root.Statements.ToList());
                         }
 
-                        private static partial Bound<Outer> Process(Syntax node, Binding binding)
+                        private static partial Bound<Outer> Process(BindingUnit unit, Binding binding)
                         {
-                            var statements = binding.Context.Nodes;
-                            switch (node)
+                            var statements = binding.Context.Views;
+                            switch (unit)
                             {
                                 case ProgramSyntax:
                                     Log.Add("process Program");
@@ -484,7 +486,7 @@ namespace MiniDsl.Tests
 
                                     return Bound<Outer>.Of((Inner)"done");
                                 case StatementSyntax statement:
-                                    var index = statements.IndexOf(statement.Node);
+                                    var index = binding.Context.IndexOf(statement.Node);
                                     Log.Add("process Statement " + index);
                                     if (index == 0)
                                     {
@@ -564,15 +566,15 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// With Sections, a sweep reads only the nodes of the productions it names, and doesn't
-        /// call Process for the nodes inside them.
+        /// With BindingUnits, Process gets only the units, and a sweep reads only the nodes of the
+        /// productions it names, and doesn't call Process for the nodes inside them.
         /// </summary>
         [Fact]
-        public void A_sweep_reads_only_the_sections()
+        public void A_sweep_reads_only_the_binding_units()
         {
             var compiler = Compiler.Replace(
                 "[GeneratedCompiler(typeof(Calc))]",
-                "[GeneratedCompiler(typeof(Calc), Binds = typeof(string), Sections = new[] { \"Statement\" })]");
+                "[GeneratedCompiler(typeof(Calc), Binds = typeof(string), BindingUnits = new[] { \"Program\", \"Statement\" })]");
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
@@ -583,22 +585,18 @@ namespace MiniDsl.Tests
                 {
                     public static partial class CalcCompiler
                     {
-                        public static List<string> Log { get; } = new List<string>();
+                        public static List<string> Lines { get; } = new List<string>();
 
-                        private static partial Bound<string> Process(Syntax node, Binding binding)
+                        private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
                         {
-                            switch (node)
-                            {
-                                case ProgramSyntax program:
-                                    Log.Add("process Program");
-                                    return binding.Read<string>(program.Statements.First().Node);
-                                case StatementSyntax statement:
-                                    Log.Add("process Statement " + statement.Node.Span.Start);
-                                    return Bound<string>.Of("statement");
-                                default:
-                                    Log.Add("process another node");
-                                    return Bound<string>.Absent;
-                            }
+                            ProgramSyntax program => Log("process Program", () => binding.Read<string>(program.Statements.First())),
+                            StatementSyntax statement => Log("process Statement " + statement.Node.Span.Start, () => Bound<string>.Of("statement")),
+                        };
+
+                        private static Bound<string> Log(string line, System.Func<Bound<string>> bind)
+                        {
+                            Lines.Add(line);
+                            return bind();
                         }
                     }
 
@@ -607,7 +605,7 @@ namespace MiniDsl.Tests
                         public static List<string> Run()
                         {
                             CalcCompiler.Compile<string>("print 1\nprint 2 + 3\nprint 4", sweep: true);
-                            return CalcCompiler.Log;
+                            return CalcCompiler.Lines;
                         }
                     }
                 }

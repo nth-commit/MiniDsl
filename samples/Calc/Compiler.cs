@@ -6,9 +6,10 @@ using static Calc.CalcParser;
 namespace Calc
 {
     /// <summary>
-    /// The calculator's compiler, which binds each node of <see cref="CalcParser"/>'s trees to a
-    /// <see cref="BoundNode"/>. <see cref="Process"/> is a switch over the views, which the generated
-    /// <see cref="Binding"/> calls once for each node it binds. The program reads each print, and a
+    /// The calculator's compiler, which binds the program and each statement of
+    /// <see cref="CalcParser"/>'s trees to a <see cref="BoundNode"/>. <see cref="Process"/> is a
+    /// switch over the two kinds of <see cref="BindingUnit"/>, which the generated
+    /// <see cref="Binding"/> calls once for each unit it binds. The program reads each print, and a
     /// print reads the lets it uses, so a let nothing uses doesn't bind unless the compile sweeps.
     /// Sums, products and terms bind inside their statement.
     /// </summary>
@@ -16,23 +17,20 @@ namespace Calc
     /// The functions are static and keep no state. Errors are values: each comes back in a
     /// <see cref="Bound{T}"/>, and the <see cref="Binding"/> remembers each node's result.
     /// </remarks>
-    [GeneratedCompiler(typeof(CalcParser), Binds = typeof(BoundNode), Context = typeof(Scopes), Sections = new[] { "Program", "Statement" })]
+    [GeneratedCompiler(typeof(CalcParser), Binds = typeof(BoundNode), Context = typeof(Scopes), BindingUnits = new[] { "Program", "Statement" })]
     public static partial class CalcCompiler
     {
         private static partial Scopes Prepare(ProgramSyntax root) => Scopes.Of(root);
 
-        private static partial Bound<BoundNode> Process(Syntax node, Binding binding) => node switch
+        private static partial Bound<BoundNode> Process(BindingUnit unit, Binding binding) => unit switch
         {
             ProgramSyntax program => Program(program, binding).Select(bound => (BoundNode)bound),
             StatementSyntax statement => Statement(statement, binding.Context[statement], binding).Select(bound => (BoundNode)bound),
-
-            // Sums, products and terms bind in their statement. The parser reported error and misplaced lines.
-            _ => Bound<BoundNode>.Absent,
         };
 
         /// <summary>What each print prints, in order: it reads each print, and nothing else.</summary>
         private static Bound<BoundProgram> Program(ProgramSyntax program, Binding binding) =>
-            Bound.All(program.Statements.Where(s => s.Choice is PrintStatementSyntax), print => binding.Read<BoundPrint>(print.Node))
+            Bound.All(program.Statements.Where(s => s.Choice is PrintStatementSyntax), print => binding.Read<BoundPrint>(print))
                 .Select(prints => new BoundProgram(prints.Select(p => p.Value).ToImmutableArray()));
 
         private static Bound<BoundStatement> Statement(StatementSyntax statement, Scope scope, Binding binding) => statement.Choice switch

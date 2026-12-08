@@ -71,8 +71,8 @@ namespace MiniDsl.Tests
                 {
                     public static string Run(string text) => Compile<string>(text, sweep: false).Value ?? "";
 
-                    private static partial Bound<string> Process(WordsParser.Syntax node, Binding binding) =>
-                        node is WordsParser.ListSyntax list
+                    private static partial Bound<string> Process(BindingUnit unit, Binding binding) =>
+                        unit is WordsParser.ListSyntax list
                             ? Bound<string>.Of(string.Join(", ", list.Node.Children.OfType<WordsParser.Leaf>().Where(l => l.Terminal == "Name").Select(l => l.Token.Text)))
                             : Bound<string>.Absent;
                 }
