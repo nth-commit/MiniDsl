@@ -212,18 +212,19 @@ namespace MiniDsl
         /// <remarks>The <c>^</c> after an item that is optional or repeated follows its <c>?</c>, <c>*</c> or <c>+</c>.</remarks>
         private static string Render(GrammarNode node, Func<GrammarNode, bool> marked, int context, bool mark = true)
         {
-            // Binding strength: alternatives 0, sequence 1, everything else 2.
+            // Binding strength: alternatives 0, an exception 1, sequence 2, a postfix 3, everything else 4.
             var (text, strength) = node.Value switch
             {
                 Alternatives a => (string.Join(" | ", a.Options.Select(o => Render(o, marked, 1))), 0),
-                Sequence { Items.Length: 1 } s => (Render(s.Items[0], marked, context, mark), 3),
-                Sequence s => (string.Join(" ", s.Items.Select(i => Render(i, marked, 2))), 1),
-                Optional o => (Render(o.Item, marked, 3, mark: false) + "?" + Marker(o.Item), 2),
-                Repeat r => (Render(r.Item, marked, 3, mark: false) + (r.AtLeastOnce ? "+" : "*") + Marker(r.Item), 2),
-                Literal l => ($"'{l.Text}'", 3),
-                Reference r => (r.Name, 3),
-                CharacterClass c => (c.Text, 3),
-                _ => ("", 3),
+                Except e => (Render(e.Item, marked, 2) + " - " + Render(e.Excluded, marked, 2), 1),
+                Sequence { Items.Length: 1 } s => (Render(s.Items[0], marked, context, mark), 4),
+                Sequence s => (string.Join(" ", s.Items.Select(i => Render(i, marked, 3))), 2),
+                Optional o => (Render(o.Item, marked, 4, mark: false) + "?" + Marker(o.Item), 3),
+                Repeat r => (Render(r.Item, marked, 4, mark: false) + (r.AtLeastOnce ? "+" : "*") + Marker(r.Item), 3),
+                Literal l => ($"'{l.Text}'", 4),
+                Reference r => (r.Name, 4),
+                CharacterClass c => (c.Text, 4),
+                _ => ("", 4),
             };
             text = strength < context ? $"( {text} )" : text;
             return mark && marked(node) ? text + " ^" : text;

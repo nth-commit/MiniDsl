@@ -23,7 +23,7 @@ namespace MiniDsl.Tests
                 [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
                 public static partial class DemoLexer
                 {
-                    public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                    public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
                         throw new System.NotImplementedException();
                 }
 
@@ -89,7 +89,7 @@ namespace MiniDsl.Tests
                         public static partial class DemoCompiler
                         {
                             private static partial string Prepare(DemoGrammar.ListSyntax root, int input) => input.ToString();
-                            private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => Bound<string>.Of("x");
                         }
                     }
                     """);
@@ -183,6 +183,27 @@ namespace MiniDsl.Tests
             var (_, diagnostics) = Run("/* nothing */\n");
 
             Assert.Equal(new[] { "PG002: demo.ebnf: grammar: it defines no productions" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>An exception, <c>a - b</c>, is for lexical productions: a parser reads tokens, and can't test what else they match.</summary>
+        [Theory]
+        [InlineData("List ::= Name - 'x'\n", "PG002: demo.ebnf: grammar: '-' in the syntactic production List, at Name - 'x'; only a lexical production can exclude")]
+        [InlineData("List ::= Name - 'x' - 'y'\n", "PG002: demo.ebnf: grammar: two '-' in a row in List; put one side in parentheses")]
+        public void Reports_an_exception_a_parser_cannot_read(string grammar, string expected)
+        {
+            var (_, diagnostics) = Run(grammar);
+
+            Assert.Equal(new[] { expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>An exception binds less tightly than a sequence and more tightly than a choice, and renders back as written.</summary>
+        [Theory]
+        [InlineData("A ::= a b - c d | e", "a b - c d | e")]
+        [InlineData("A ::= ( a | b ) - ( c - d )", "( a | b ) - ( c - d )")]
+        [InlineData("A ::= a ( b - c )*", "a ( b - c )*")]
+        public void Reads_an_exception(string grammar, string rendered)
+        {
+            Assert.Equal(rendered, GrammarAnalysis.Render(Ebnf.Read(grammar)["A"]));
         }
 
         [Fact]
@@ -321,11 +342,11 @@ namespace MiniDsl.Tests
             Assert.Empty(diagnostics);
             Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
             Assert.Equal(
-                new[] { "DemoLexer.Tokens.g.cs" },
+                new[] { "DemoLexer.Tokens.g.cs", "MiniDslAttributes.g.cs" },
                 compilation.SyntaxTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).Where(f => f.EndsWith(".g.cs", System.StringComparison.Ordinal)).OrderBy(f => f, System.StringComparer.Ordinal));
             var grammar = compilation.GetTypeByMetadataName("Demo.DemoLexer")!;
             Assert.Equal(
-                new[] { "GeneratorVersion", "Grammar", "IsKeyword", "Keywords", "Lex", "Matches", "Punctuation", "Token", "TokenKind" },
+                new[] { "GeneratorVersion", "Grammar", "IsKeyword", "Keywords", "Lex", "Matches", "Problem", "Problems", "Punctuation", "Span", "Stage", "Token", "TokenKind" },
                 grammar.GetMembers().Where(m => m.DeclaredAccessibility == Accessibility.Public && !m.IsImplicitlyDeclared && m is not IMethodSymbol { MethodKind: MethodKind.PropertyGet }).Select(m => m.Name).Distinct().OrderBy(n => n, System.StringComparer.Ordinal));
             Assert.Contains("Keywords { get; } = new string[] { \"a\", \"b\" };", Generated(compilation));
         }
@@ -357,7 +378,7 @@ namespace MiniDsl.Tests
                     [MiniDsl.GeneratedLexer("demo.ebnf", Terminals = new[] { "Name" })]
                     internal static partial class InnerLexer
                     {
-                        internal static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                        internal static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
                             throw new System.NotImplementedException();
                     }
 
@@ -387,7 +408,7 @@ namespace MiniDsl.Tests
                     [MiniDsl.GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
                     public static partial class DemoLexer
                     {
-                        public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems) =>
+                        public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
                             throw new System.NotImplementedException();
                     }
                 }
@@ -576,7 +597,7 @@ namespace MiniDsl.Tests
                     {
                         public static partial class DemoCompiler
                         {
-                            private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => global::MiniDsl.Bound<string>.Absent;
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => Bound<string>.Absent;
                         }
                     }
                     """);
@@ -605,7 +626,7 @@ namespace MiniDsl.Tests
                     {
                         public static partial class DemoCompiler
                         {
-                            private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
                             {
                                 DemoGrammar.ListSyntax list => {{read}},
                             };

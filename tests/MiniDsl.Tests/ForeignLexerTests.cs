@@ -128,6 +128,16 @@ namespace MiniDsl.Tests
                 new[]
                 {
                     $$"""
+                    namespace MiniDsl
+                    {
+                        internal sealed class GeneratedLexerAttribute : System.Attribute
+                        {
+                            public GeneratedLexerAttribute(string grammar) { }
+
+                            public string[] Terminals { get; set; } = new string[0];
+                        }
+                    }
+
                     namespace Words
                     {
                         [MiniDsl.GeneratedLexer("words.ebnf", Terminals = new[] { "Name", "NEWLINE" })]

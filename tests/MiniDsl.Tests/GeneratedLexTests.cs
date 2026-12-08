@@ -73,7 +73,7 @@ namespace MiniDsl.Tests
 
                     public static string Check(string text)
                     {
-                        var problems = new Problems();
+                        var problems = new DemoLexer.Problems();
                         var diagnostics = Parse(text, problems).Diagnostics.Select(d => d.ToString());
                         return string.Join(" | ", problems.Reported.Select(p => $"{p.Span}: {p.Message}").Concat(diagnostics));
                     }
@@ -124,15 +124,57 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// A run of characters nothing reads is one error, up to a space or a place a token starts.
-        /// A literal only a lexical production quotes, such as the '.' of Number, isn't punctuation.
+        /// A run of characters nothing reads is one Error token, up to a space or a place a token
+        /// starts. A line gets one lexical error, its first. A literal only a lexical production
+        /// quotes, such as the '.' of Number, isn't punctuation.
         /// </summary>
         [Fact]
         public void Reports_a_run_it_cannot_read_once()
         {
             Assert.Equal(
-                "Keyword 'print' 0 | Error '?.?' 6 | Name 'b' 9 | Error '#' 11 | Number '1' 12 | EndOfFile '' 13 | 6: Can't read '?.?' | 11: Can't read '#'",
-                Show("print ?.?b #1"));
+                "Keyword 'print' 0 | Error '?.?' 6 | Name 'b' 9 | Error '#' 11 | Number '1' 12 | Newline '\\n' 13 | Error '$' 14 | EndOfFile '' 15 | 6: Can't read '?.?' | 14: Can't read '$'",
+                Show("print ?.?b #1\n$"));
+        }
+
+        /// <summary>Span is the lexer's own, and partial, so a language can give it a conversion to a host's span.</summary>
+        [Fact]
+        public void Lets_a_language_add_to_its_span()
+        {
+            var (compilation, diagnostics) = Generate(Terminals, Grammar, """
+                public readonly partial struct Span
+                {
+                    public static implicit operator System.Range(Span span) => span.Start..span.End;
+                }
+
+                public static string Second(string text)
+                {
+                    System.Range range = Lex(text, new Problems())[1].Span;
+                    var (start, length) = Lex(text, new Problems())[1].Span;
+                    return text[range] + " " + start + " " + length;
+                }
+                """);
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.Equal("letter 6 6", Invoke(compilation, "Demo.DemoLexer", "Second", "print letter"));
+        }
+
+        /// <summary>
+        /// A lexer words the error for what it can't read with WordUnreadable, when it writes one,
+        /// and may report it over more of the line. The Error token keeps what it can't read.
+        /// </summary>
+        [Fact]
+        public void Words_what_it_cannot_read_as_the_class_says()
+        {
+            Assert.Equal(
+                "Name 'a' 0 | Error '~~' 2 | EndOfFile '' 4 | 0: Unexpected characters '~~' after a",
+                Show(
+                    "a ~~",
+                    lex: """
+                        static partial void WordUnreadable(string text, Span unread, ref Span reported, ref string message)
+                        {
+                            message = $"Unexpected character{(unread.Length == 1 ? "" : "s")} '{text.Substring(unread.Start, unread.Length)}' after {text.Substring(0, unread.Start).Trim()}";
+                            reported = new Span(0, unread.End);
+                        }
+                        """));
         }
 
         /// <summary>Without NEWLINE among the terminals, a line break is only space.</summary>
@@ -159,14 +201,14 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// When the generator can't write Lex, it declares it for the class to write, and says
-        /// why in its docs.
+        /// When the generator can't write Lex, it declares it for the class to write, says why in
+        /// its docs, and reports why (PG019) beside C#'s error that the class hasn't written it.
         /// </summary>
         [Theory]
         [InlineData(Terminals + ", \"Word\"", "", "the grammar has no production for the terminal Word")]
         [InlineData(Terminals + ", \"INDENT\"", "", "it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list DEDENT")]
         [InlineData("\"Name\", \"Number\", \"String\", \"INDENT\", \"DEDENT\"", "List ::= Item+\n", "it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list NEWLINE")]
-        [InlineData(Terminals, "Digit ::= Digit2\n", "the terminal Name's production refers to Digit2, which the grammar doesn't define")]
+        [InlineData(Terminals, "Digit ::= Digit2\n", "the terminal Name's production refers to Digit2, which the grammar doesn't define; the terminal Number's production refers to Digit2, which the grammar doesn't define")]
         [InlineData(Terminals, "Letter ::= [a-z] Letter?\n", "the terminal Name's production refers to itself, through Letter &gt; Letter")]
         [InlineData(Terminals, "String ::= #x1F600\n", "the terminal String's production holds #x1F600, past the characters a .NET pattern reads one by one")]
         public void Declares_Lex_when_it_cannot_write_it(string terminals, string replace, string reason)
@@ -180,12 +222,78 @@ namespace MiniDsl.Tests
             }
 
             var (compilation, diagnostics) = Generate(terminals, grammar, "");
-            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.Equal(new[] { $"PG019: DemoLexer doesn't write Lex, and the generator can't: {reason.Replace("&gt;", ">")}" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
 
             var lexer = compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("DemoLexer.Tokens.g.cs", System.StringComparison.Ordinal)).ToString();
             Assert.Contains("static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(", lexer);
             Assert.Contains($"but {reason}.</remarks>", lexer);
             Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "CS8795");
+        }
+
+        /// <summary>
+        /// A code block's lines are any lines but a closing fence, by an exception, so a block
+        /// ends at its own fence, and the next block is a token of its own.
+        /// </summary>
+        [Fact]
+        public void Excludes_what_an_exception_names()
+        {
+            const string grammar = """
+                List      ::= Item ( NEWLINE Item )*
+                Item      ::= Name | CodeBlock
+
+                Name      ::= [a-z]+
+                CodeBlock ::= '```' Newline CodeLine* Fence '```'
+                CodeLine  ::= [^#xA]* #xA - ( Fence '```' [^#xA]* #xA )
+                Fence     ::= [ ]*
+                Newline   ::= #xA
+                """;
+            Assert.Equal(
+                "CodeBlock '```\\nx\\n  ```' 0 | Newline '\\n' 11 | Name 'y' 12 | Newline '\\n' 13 | CodeBlock '```\\n```' 14 | EndOfFile '' 21",
+                Show("```\nx\n  ```\ny\n```\n```", "\"Name\", \"CodeBlock\", \"NEWLINE\"", grammar));
+        }
+
+        /// <summary>
+        /// A W3C literal has no escapes, so <c>'\\'</c> is two backslashes. The generator warns of
+        /// a literal that looks like a C-style escape, and reads it as written.
+        /// </summary>
+        [Fact]
+        public void Warns_of_a_backslash_escape_in_a_literal()
+        {
+            var grammar = Grammar.Replace("String ::= '\"' [^\"#xA]* '\"'", "String ::= '\"' ( [^\"\\#xA] | Escape )* '\"'\nEscape ::= '\\\\' ( '\"' | 'n' ) | \"\\'\"");
+            var (compilation, diagnostics) = Generate(Terminals, grammar, "");
+            Assert.Equal(
+                new[]
+                {
+                    @"PG020: Escape quotes ""\'"", which holds \': a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\'.",
+                    @"PG020: Escape quotes '\\', which holds \\: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\'.",
+                },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            // Each is located at its literal in the grammar file.
+            Assert.Equal(
+                new[] { @"/demo/demo.ebnf 7: ""\'""", @"/demo/demo.ebnf 7: '\\'" },
+                diagnostics.Select(d => $"{d.Location.GetLineSpan().Path} {d.Location.GetLineSpan().StartLinePosition.Line}: {grammar.Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length)}"));
+            // Two backslashes and a quote are the Escape, inside the String's quotes.
+            Assert.Equal(@"String '""\\""""' 0 | EndOfFile '' 5", Invoke(compilation, "Demo.DemoLexer", "Show", @"""\\"""""));
+        }
+
+        /// <summary>PG019 gives every reason, so the grammar can be put right in one go.</summary>
+        [Fact]
+        public void Reports_every_reason_it_cannot_write_Lex()
+        {
+            var grammar = Grammar.Replace("Letter ::= [a-zA-Z]", "Letter ::= UnicodeLetter").Replace("Digit  ::= [0-9]", "Digit  ::= Numeral | Numeral2");
+            var (_, diagnostics) = Generate(Terminals + ", \"Word\"", grammar, "");
+            Assert.Equal(
+                new[]
+                {
+                    "PG019: DemoLexer doesn't write Lex, and the generator can't: "
+                    + "the terminal Name's production refers to UnicodeLetter, which the grammar doesn't define; "
+                    + "the terminal Name's production refers to Numeral, which the grammar doesn't define; "
+                    + "the terminal Name's production refers to Numeral2, which the grammar doesn't define; "
+                    + "the terminal Number's production refers to Numeral, which the grammar doesn't define; "
+                    + "the terminal Number's production refers to Numeral2, which the grammar doesn't define; "
+                    + "the grammar has no production for the terminal Word",
+                },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
         /// <summary>
@@ -211,13 +319,20 @@ namespace MiniDsl.Tests
                 Show("a\n\n      \n  b", OutlineTerminals, Outline));
         }
 
-        /// <summary>A line whose layout can't be read is reported, and gets an Error token so the parser doesn't report it again.</summary>
+        /// <summary>
+        /// A line whose layout can't be read is reported at its first token, or a tab over its
+        /// indentation, and gets an Error token so the parser doesn't report it again. A line gets one error: a tab in its
+        /// indentation, and not its misalignment too, nor what can't be read after it.
+        /// </summary>
         [Theory]
-        [InlineData("  a", "Name 'a' 2 | EndOfFile '' 3 | 0: The first line must not be indented")]
+        [InlineData("  a", "Name 'a' 2 | EndOfFile '' 3 | 2: The first line must not be indented")]
         [InlineData("a\n\tb", "Name 'a' 0 | Indent '' 3 | Error '' 3 | Name 'b' 3 | Dedent '' 4 | EndOfFile '' 4 | 2: Indent with spaces, not tabs")]
         [InlineData(
             "a\n    b\n  c",
-            "Name 'a' 0 | Indent '' 6 | Name 'b' 6 | Dedent '' 7 | Newline '\\n' 7 | Error '' 10 | Name 'c' 10 | EndOfFile '' 11 | 8: This line's indentation matches no enclosing line")]
+            "Name 'a' 0 | Indent '' 6 | Name 'b' 6 | Dedent '' 7 | Newline '\\n' 7 | Error '' 10 | Name 'c' 10 | EndOfFile '' 11 | 10: This line's indentation matches no enclosing line")]
+        [InlineData(
+            "a\n    b\n \tc ~",
+            "Name 'a' 0 | Indent '' 6 | Name 'b' 6 | Dedent '' 7 | Newline '\\n' 7 | Error '' 10 | Name 'c' 10 | Error '~' 12 | EndOfFile '' 13 | 8: Indent with spaces, not tabs")]
         public void Reports_layout_it_cannot_read(string text, string expected)
         {
             Assert.Equal(expected, Show(text, OutlineTerminals, Outline));
@@ -226,7 +341,7 @@ namespace MiniDsl.Tests
         /// <summary>The parser reads the layout tokens as the grammar places them, and reports a line out of place once.</summary>
         [Theory]
         [InlineData("a\n  b\n    c\n  d\ne\n  f\n", "")]
-        [InlineData("a\n    b\n  c", "[8..10): This line's indentation matches no enclosing line")]
+        [InlineData("a\n    b\n  c", "[10..11): This line's indentation matches no enclosing line")]
         public void Parses_the_layout(string text, string expected)
         {
             var (compilation, diagnostics) = Generate(OutlineTerminals, Outline, "", OutlineParser);
@@ -307,14 +422,13 @@ namespace MiniDsl.Tests
             Assert.Equal(new[] { expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
-        /// <summary>Brackets belong to the Lex the generator writes: with another, they do nothing, and the generator warns.</summary>
-        [Theory]
-        [InlineData(OutlineTerminals, "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];", "DemoLexer writes it")]
-        [InlineData("\"Name\", \"NEWLINE\", \"INDENT\", \"DEDENT\", \"Word\"", "", "the grammar has no production for the terminal Word")]
-        public void Warns_of_brackets_it_does_not_use(string terminals, string lex, string reason)
+        /// <summary>Brackets belong to the Lex the generator writes: with the class's own, they do nothing, and the generator warns.</summary>
+        [Fact]
+        public void Warns_of_brackets_it_does_not_use()
         {
-            var (_, diagnostics) = Generate(terminals, Bracketed, lex, brackets: Pairs);
-            Assert.Equal(new[] { $"PG018: Brackets does nothing, since the generator doesn't write Lex: {reason}" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            var lex = "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];";
+            var (_, diagnostics) = Generate(OutlineTerminals, Bracketed, lex, brackets: Pairs);
+            Assert.Equal(new[] { "PG018: Brackets does nothing, since the generator doesn't write Lex: DemoLexer writes it" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
         /// <summary>The problems after the tokens, for a test that reads them apart.</summary>

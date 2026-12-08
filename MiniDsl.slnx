@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/MiniDsl/MiniDsl.csproj" />
-    <Project Path="src/MiniDsl.Runtime/MiniDsl.Runtime.csproj" />
     <Project Path="src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
     <Project Path="src/MiniDsl.Playground/MiniDsl.Playground.csproj" />
   </Folder>

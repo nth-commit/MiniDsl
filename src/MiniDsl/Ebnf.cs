@@ -7,11 +7,12 @@ using System.Text.RegularExpressions;
 namespace MiniDsl
 {
     /// <summary>A grammar expression, as read from nosfy.ebnf.</summary>
-    public union GrammarNode(Alternatives, Sequence, Optional, Repeat, Literal, Reference, CharacterClass)
+    public union GrammarNode(Alternatives, Except, Sequence, Optional, Repeat, Literal, Reference, CharacterClass)
     {
         public IEnumerable<GrammarNode> Children => this switch
         {
             Alternatives a => a.Options,
+            Except e => new[] { e.Item, e.Excluded },
             Sequence s => s.Items,
             Optional o => new[] { o.Item },
             Repeat r => new[] { r.Item },
@@ -31,6 +32,13 @@ namespace MiniDsl
     /// one. Default when no option has one, and for a choice inside a production.
     /// </param>
     public sealed record Alternatives(ImmutableArray<GrammarNode> Options, ImmutableArray<string?> Names = default, ImmutableArray<string?> Comments = default);
+
+    /// <summary>
+    /// <c>a - b</c>: what <paramref name="Item"/> matches, unless <paramref name="Excluded"/>
+    /// matches the same text; lexical productions only. It binds less tightly than a sequence,
+    /// and more tightly than a choice: <c>a b - c d | e</c> is <c>( ( a b ) - ( c d ) ) | e</c>.
+    /// </summary>
+    public sealed record Except(GrammarNode Item, GrammarNode Excluded);
 
     /// <summary><c>a b</c></summary>
     public sealed record Sequence(ImmutableArray<GrammarNode> Items);
@@ -307,7 +315,7 @@ namespace MiniDsl
                     tokens.Add(("cls", hex.Value, i, i + hex.Length));
                     i += hex.Length;
                 }
-                else if ("|()?*+".IndexOf(c) >= 0)
+                else if ("|()?*+-".IndexOf(c) >= 0)
                 {
                     tokens.Add((c.ToString(), c.ToString(), i, i + 1));
                     i++;
@@ -326,7 +334,7 @@ namespace MiniDsl
             return tokens;
         }
 
-        /// <summary>Alt ::= Seq ('|' Seq)*, Seq ::= Postfix*, Postfix ::= Atom ('?' | '*' | '+')*.</summary>
+        /// <summary>Alt ::= Diff ('|' Diff)*, Diff ::= Seq ('-' Seq)?, Seq ::= Postfix*, Postfix ::= Atom ('?' | '*' | '+')*.</summary>
         private sealed class ExpressionReader
         {
             private readonly List<(string Kind, string Value, int Start, int End)> _tokens;
@@ -359,7 +367,7 @@ namespace MiniDsl
             private GrammarNode Alternatives()
             {
                 var top = _depth++ == 0;
-                var options = new List<GrammarNode> { Sequence() };
+                var options = new List<GrammarNode> { Difference() };
                 var names = new List<string?> { OptionName() };
                 var comments = new List<string?>();
                 while (Kind == "|")
@@ -367,7 +375,7 @@ namespace MiniDsl
                     // The comments before the bar are the option's; the last option's are read with the production's.
                     comments.Add(top ? OptionComment() : null);
                     _pos++;
-                    options.Add(Sequence());
+                    options.Add(Difference());
                     names.Add(OptionName());
                 }
 
@@ -397,10 +405,26 @@ namespace MiniDsl
             /// <summary>The option name comment right after an option, if there is one.</summary>
             private string? OptionName() => Kind == "option" ? _tokens[_pos++].Value : null;
 
+            /// <summary>A sequence, and what it excludes after a <c>-</c>, if it does.</summary>
+            private GrammarNode Difference()
+            {
+                var item = Sequence();
+                if (Kind != "-")
+                {
+                    return item;
+                }
+
+                _pos++;
+                var excluded = Sequence();
+                return Kind == "-"
+                    ? throw new GrammarException($"two '-' in a row in {_production}; put one side in parentheses")
+                    : new Except(item, excluded);
+            }
+
             private GrammarNode Sequence()
             {
                 var items = new List<GrammarNode>();
-                while (Kind != null && Kind != "|" && Kind != ")" && Kind != "option")
+                while (Kind != null && Kind != "|" && Kind != ")" && Kind != "option" && Kind != "-")
                 {
                     items.Add(Postfix());
                 }

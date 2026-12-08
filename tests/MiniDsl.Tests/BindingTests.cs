@@ -34,7 +34,7 @@ namespace MiniDsl.Tests
                     private static partial string? ExpectedLabel(Expectation at) => null;
                     private static partial string? FoundLabel(CalcLexer.Token token) => null;
 
-                    public static Result Read(string text) => Parse(text, new Problems());
+                    public static Result Read(string text) => Parse(text, new CalcLexer.Problems());
                 }
 
                 [GeneratedLexer("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
@@ -238,7 +238,8 @@ namespace MiniDsl.Tests
         {
             var assembly = Build(Compiler, """
                 using System.Linq;
-                using MiniDsl;
+                using static Demo.CalcCompiler;
+                using static Demo.CalcLexer;
 
                 namespace Demo
                 {
@@ -337,39 +338,46 @@ namespace MiniDsl.Tests
         [Fact]
         public void Sections_bind_on_demand_once()
         {
-            var assembly = Build(Compiler, """
+            var compiler = Compiler.Replace("[GeneratedCompiler(typeof(Calc))]", "[GeneratedCompiler(typeof(Calc), Binds = typeof(int))]");
+            var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
-                using MiniDsl;
+                using static Demo.CalcCompiler;
 
                 namespace Demo
                 {
+                    public static partial class CalcCompiler
+                    {
+                        private static partial Bound<int> Process(BindingUnit unit, Binding binding) => Bound<int>.Absent;
+                    }
+
                     public static class Lazy
                     {
                         public static List<string> Run()
                         {
-                            var nodes = CalcCompiler.Compile("print 1\nprint 2\nprint 3").Syntax.Statements.Select(s => s.Node).ToList();
-                            var sections = new Sections<Calc.Node>();
+                            var statements = CalcCompiler.Compile("print 1\nprint 2\nprint 3").Syntax.Statements.ToList();
+                            var nodes = statements.Select(s => s.Node).ToList();
+                            var sections = new Sections();
                             var log = new List<string>();
-                            Section<Calc.Node, int>? a = null;
-                            Section<Calc.Node, int>? b = null;
-                            a = sections.Add(nodes[0], () =>
+                            Section<int>? a = null;
+                            Section<int>? b = null;
+                            a = sections.Add(statements[0], () =>
                             {
                                 log.Add("a binds");
                                 return b!.Value.Select(x => x + 1);
                             });
-                            b = sections.Add(nodes[1], () =>
+                            b = sections.Add(statements[1], () =>
                             {
                                 log.Add("b binds");
                                 if (a!.IsEvaluating)
                                 {
-                                    log.Add("cycle " + string.Join(" -> ", sections.Evaluating.Select(n => nodes.IndexOf(n))));
+                                    log.Add("cycle " + string.Join(" -> ", sections.Evaluating.Select(u => nodes.IndexOf(u.Node))));
                                     return Bound<int>.Recovered(0);
                                 }
 
                                 return a.Value;
                             });
-                            var c = sections.Add(nodes[2], () =>
+                            var c = sections.Add(statements[2], () =>
                             {
                                 log.Add("c binds");
                                 return Bound<int>.Of(3);
@@ -381,11 +389,11 @@ namespace MiniDsl.Tests
                             log.Add("c is evaluated: " + c.IsEvaluated);
                             sections.EvaluateAll();
                             log.Add("c is " + c.Value);
-                            log.Add("finished " + string.Join(", ", sections.Evaluated.Select(n => nodes.IndexOf(n))));
+                            log.Add("finished " + string.Join(", ", sections.Evaluated.Select(u => nodes.IndexOf(u.Node))));
 
-                            var own = new Sections<Calc.Node>();
-                            Section<Calc.Node, int>? self = null;
-                            self = own.Add(nodes[0], () => self!.Value);
+                            var own = new Sections();
+                            Section<int>? self = null;
+                            self = own.Add(statements[0], () => self!.Value);
                             try
                             {
                                 _ = self.Value;
@@ -495,7 +503,7 @@ namespace MiniDsl.Tests
 
                                     if (index == 1 && binding.IsEvaluating(statements[0]))
                                     {
-                                        Log.Add("cycle " + string.Join(", ", binding.Evaluating.Select(binding.Context.Describe)));
+                                        Log.Add("cycle " + string.Join(", ", binding.Evaluating.Select(u => binding.Context.Describe(u.Node))));
                                         return Bound<Outer>.Recovered((Inner)10).WithError(statement.Node.Span, "cycle");
                                     }
 

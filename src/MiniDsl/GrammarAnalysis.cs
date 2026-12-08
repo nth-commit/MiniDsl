@@ -212,6 +212,9 @@ namespace MiniDsl
 
                         case CharacterClass c:
                             throw new GrammarException($"character class {c.Text} in a syntactic production");
+
+                        case Except e:
+                            throw new GrammarException($"'-' in the syntactic production {production}, at {Render(e)}; only a lexical production can exclude");
                     }
 
                     throw new InvalidOperationException();
@@ -736,17 +739,18 @@ namespace MiniDsl
 
         private static string Render(GrammarNode node, int context)
         {
-            // Binding strength: alternatives 0, sequence 1, everything else 2.
+            // Binding strength: alternatives 0, an exception 1, sequence 2, a postfix 3, everything else 4.
             var (text, strength) = node switch
             {
                 Alternatives a => (string.Join(" | ", a.Options.Select(o => Render(o, 1))), 0),
-                Sequence { Items.Length: 1 } s => (Render(s.Items[0], context), 3),
-                Sequence s => (string.Join(" ", s.Items.Select(i => Render(i, 2))), 1),
-                Optional o => (Render(o.Item, 3) + "?", 2),
-                Repeat r => (Render(r.Item, 3) + (r.AtLeastOnce ? "+" : "*"), 2),
-                Literal l => ($"'{l.Text}'", 3),
-                Reference r => (r.Name, 3),
-                CharacterClass c => (c.Text, 3),
+                Except e => (Render(e.Item, 2) + " - " + Render(e.Excluded, 2), 1),
+                Sequence { Items.Length: 1 } s => (Render(s.Items[0], context), 4),
+                Sequence s => (string.Join(" ", s.Items.Select(i => Render(i, 3))), 2),
+                Optional o => (Render(o.Item, 4) + "?", 3),
+                Repeat r => (Render(r.Item, 4) + (r.AtLeastOnce ? "+" : "*"), 3),
+                Literal l => ($"'{l.Text}'", 4),
+                Reference r => (r.Name, 4),
+                CharacterClass c => (c.Text, 4),
             };
             return strength < context ? $"( {text} )" : text;
         }

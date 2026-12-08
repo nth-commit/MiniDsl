@@ -35,7 +35,7 @@ namespace Demo
         {
             private readonly string? _text;
 
-            public Token(TokenKind kind, string text, global::MiniDsl.Span span)
+            public Token(TokenKind kind, string text, global::Demo.CalcLexer.Span span)
             {
                 Kind = kind;
                 _text = text;
@@ -48,7 +48,7 @@ namespace Demo
             public string Text => _text ?? "";
 
             /// <summary>Where the token is in the input.</summary>
-            public global::MiniDsl.Span Span { get; }
+            public global::Demo.CalcLexer.Span Span { get; }
 
             /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
             public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
@@ -116,7 +116,7 @@ namespace Demo
         /// can't read is reported in <paramref name="problems"/> and given as an Error token.
         /// A parser of this lexer's tokens calls it.
         /// </summary>
-        internal static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
+        internal static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::Demo.CalcLexer.Problems problems);
 
         /// <summary>
         /// The text of the grammar, calc.ebnf. A parser in another assembly reads it from
@@ -126,5 +126,125 @@ namespace Demo
 
         /// <summary>The MiniDsl that generated the lexer. A parser in another assembly needs the same one.</summary>
         public const string GeneratorVersion = "VERSION";
+
+        /// <summary>
+        /// A span of the input: where something starts, and how long it is. It is partial, so
+        /// a language can add conversions, such as to a host's own span type.
+        /// </summary>
+        public readonly partial struct Span : global::System.IEquatable<Span>
+        {
+            public Span(int start, int length)
+            {
+                Start = start;
+                Length = length;
+            }
+
+            /// <summary>Where the span starts in the input.</summary>
+            public int Start { get; }
+
+            /// <summary>How long the span is.</summary>
+            public int Length { get; }
+
+            /// <summary>Where the span ends in the input: the first position after it.</summary>
+            public int End => Start + Length;
+
+            /// <summary>The span from <paramref name="start"/> up to <paramref name="end"/>.</summary>
+            public static Span FromBounds(int start, int end) => new Span(start, end - start);
+
+            public void Deconstruct(out int start, out int length)
+            {
+                start = Start;
+                length = Length;
+            }
+
+            public bool Equals(Span other) => Start == other.Start && Length == other.Length;
+
+            public override bool Equals(object? obj) => obj is Span other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    return Start * 31 + Length;
+                }
+            }
+
+            public static bool operator ==(Span left, Span right) => left.Equals(right);
+
+            public static bool operator !=(Span left, Span right) => !left.Equals(right);
+
+            public override string ToString() => $"[{Start}..{End})";
+        }
+
+        /// <summary>
+        /// The stage of a compile that reported a problem. A line with an error from one stage
+        /// gets no problems from the stages after it, so one mistake reports one error.
+        /// </summary>
+        public enum Stage
+        {
+            /// <summary>Reported by the lexer.</summary>
+            Lexical,
+
+            /// <summary>Reported by the parser, or by a binder that checks what the grammar leaves to it.</summary>
+            Syntax,
+
+            /// <summary>Reported by the binder.</summary>
+            Semantic,
+        }
+
+        /// <summary>An error or warning in the text, from one stage of a compile.</summary>
+        public sealed class Problem
+        {
+            public Problem(Stage stage, Span span, string message, bool isError = true, string? code = null)
+            {
+                Stage = stage;
+                Span = span;
+                Message = message;
+                IsError = isError;
+                Code = code;
+            }
+
+            public Stage Stage { get; }
+
+            /// <summary>Where the problem is in the text.</summary>
+            public Span Span { get; }
+
+            public string Message { get; }
+
+            /// <summary>Whether it is an error; false for a warning.</summary>
+            public bool IsError { get; }
+
+            /// <summary>The reporter's own code for the problem, for a tool that sorts problems by kind; null for none.</summary>
+            public string? Code { get; }
+
+            public override string ToString() => $"{Span}: {Message}";
+        }
+
+        /// <summary>
+        /// Where the lexer and a binder report problems, at the stage that is running.
+        /// A new one is at the semantic stage, to run a binder on its own.
+        /// </summary>
+        public sealed class Problems
+        {
+            private readonly global::System.Collections.Generic.List<Problem> _reported = new global::System.Collections.Generic.List<Problem>();
+
+            /// <summary>The stage that is running. A compile sets it as it moves from one stage to the next.</summary>
+            public Stage Stage { get; set; } = Stage.Semantic;
+
+            /// <summary>The problems reported so far, in the order they were reported.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<Problem> Reported => _reported;
+
+            public void Error(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, true, code));
+
+            public void Warning(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, false, code));
+
+            /// <summary>
+            /// An error in the form of the text that the grammar doesn't catch, such as a line out
+            /// of order. It is a syntax error, so the line gets no semantic errors.
+            /// </summary>
+            public void SyntaxError(Span span, string message, string? code = null) => Report(new Problem(Stage.Syntax, span, message, true, code));
+
+            public void Report(Problem problem) => _reported.Add(problem);
+        }
     }
 }

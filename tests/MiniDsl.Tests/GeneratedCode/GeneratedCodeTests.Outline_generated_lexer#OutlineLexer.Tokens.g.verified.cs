@@ -38,7 +38,7 @@ namespace Demo
         {
             private readonly string? _text;
 
-            public Token(TokenKind kind, string text, global::MiniDsl.Span span)
+            public Token(TokenKind kind, string text, global::Demo.OutlineLexer.Span span)
             {
                 Kind = kind;
                 _text = text;
@@ -51,7 +51,7 @@ namespace Demo
             public string Text => _text ?? "";
 
             /// <summary>Where the token is in the input.</summary>
-            public global::MiniDsl.Span Span { get; }
+            public global::Demo.OutlineLexer.Span Span { get; }
 
             /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
             public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
@@ -129,7 +129,8 @@ namespace Demo
         /// the longest a keyword, punctuation or terminal reads. A keyword or punctuation wins a
         /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
         /// and line breaks between tokens are skipped. A run of characters nothing reads is
-        /// reported in <paramref name="problems"/> and given as an Error token.
+        /// given as an Error token, and reported in <paramref name="problems"/>, in the words of
+        /// <see cref="WordUnreadable"/>. A line gets one lexical error, its first.
         /// Inside brackets, (), a line break is only space, and makes no NEWLINE, INDENT or DEDENT.
         /// </summary>
         /// <remarks>
@@ -137,10 +138,12 @@ namespace Demo
         /// line indented deeper than the open block opens a block, with INDENT. A line less
         /// indented gets a DEDENT for each block it closes, and NEWLINE. Any other line gets
         /// NEWLINE. The file's end closes the blocks still open. An indented first line is an
-        /// error. So are a tab in the indentation and an indentation that matches no open
-        /// block, and a line with either gets an Error token, so the parser doesn't report it again.
+        /// error, at its first token. So is a tab in the indentation, over the indentation,
+        /// and, on a line without one, an indentation that matches no open block, at its
+        /// first token; a line with either gets an Error token, so the parser doesn't report
+        /// it again.
         /// </remarks>
-        internal static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems)
+        internal static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::Demo.OutlineLexer.Problems problems)
         {
             var tokens = new global::System.Collections.Generic.List<Token>();
             var at = 0;
@@ -151,6 +154,9 @@ namespace Demo
 
             // How many brackets are open: inside them a line break is only space.
             var depth = 0;
+
+            // Where the line with the last lexical error starts, or -1: a line gets one.
+            var errorLine = -1;
 
             // The first line break since the last token, or -1.
             var lineBreak = -1;
@@ -171,54 +177,59 @@ namespace Demo
                     break;
                 }
 
-                var lineStart = at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+                var length = LongestToken(text, at, out var kind);
+                var lineStart = LineStart(text, at);
                 var column = at - lineStart;
                 if (tokens.Count == 0)
                 {
                     if (column > 0)
                     {
-                        problems.Error(new global::MiniDsl.Span(lineStart, column), "The first line must not be indented");
+                        problems.Error(new global::Demo.OutlineLexer.Span(at, length), "The first line must not be indented");
+                        errorLine = lineStart;
                     }
                 }
                 else if (lineBreak >= 0 && depth == 0)
                 {
+                    // A line gets one layout error: a tab in its indentation, reported over the
+                    // indentation, or else its misalignment.
                     var tabbed = text.IndexOf('\t', lineStart, column) >= 0;
                     if (tabbed)
                     {
-                        problems.Error(new global::MiniDsl.Span(lineStart, column), "Indent with spaces, not tabs");
+                        problems.Error(new global::Demo.OutlineLexer.Span(lineStart, column), "Indent with spaces, not tabs");
+                        errorLine = lineStart;
                     }
 
                     var misaligned = false;
                     if (column > indents.Peek())
                     {
                         indents.Push(column);
-                        tokens.Add(new Token(TokenKind.Indent, "", new global::MiniDsl.Span(at, 0)));
+                        tokens.Add(new Token(TokenKind.Indent, "", new global::Demo.OutlineLexer.Span(at, 0)));
                     }
                     else
                     {
                         while (column < indents.Peek())
                         {
                             indents.Pop();
-                            tokens.Add(new Token(TokenKind.Dedent, "", new global::MiniDsl.Span(lineBreak, 0)));
+                            tokens.Add(new Token(TokenKind.Dedent, "", new global::Demo.OutlineLexer.Span(lineBreak, 0)));
                         }
 
-                        tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
+                        tokens.Add(new Token(TokenKind.Newline, "\n", new global::Demo.OutlineLexer.Span(lineBreak, 1)));
                         misaligned = column != indents.Peek();
-                        if (misaligned)
+                        if (misaligned && !tabbed)
                         {
-                            problems.Error(new global::MiniDsl.Span(lineStart, column), "This line's indentation matches no enclosing line");
+                            problems.Error(new global::Demo.OutlineLexer.Span(at, length), "This line's indentation matches no enclosing line");
+                            errorLine = lineStart;
                         }
                     }
 
                     // The line is reported: an Error token keeps the parser from reporting it again.
                     if (tabbed || misaligned)
                     {
-                        tokens.Add(new Token(TokenKind.Error, "", new global::MiniDsl.Span(at, 0)));
+                        tokens.Add(new Token(TokenKind.Error, "", new global::Demo.OutlineLexer.Span(at, 0)));
                     }
                 }
 
                 lineBreak = -1;
-                var length = LongestToken(text, at, out var kind);
                 if (length == 0)
                 {
                     var start = at;
@@ -228,9 +239,17 @@ namespace Demo
                     }
                     while (at < text.Length && !IsSpace(text[at]) && LongestToken(text, at, out _) == 0);
 
-                    var unread = text.Substring(start, at - start);
-                    problems.Error(new global::MiniDsl.Span(start, unread.Length), "Can't read '" + unread + "'");
-                    tokens.Add(new Token(TokenKind.Error, unread, new global::MiniDsl.Span(start, unread.Length)));
+                    var unread = new global::Demo.OutlineLexer.Span(start, at - start);
+                    if (LineStart(text, start) != errorLine)
+                    {
+                        var message = "Can't read '" + text.Substring(start, unread.Length) + "'";
+                        var reported = unread;
+                        WordUnreadable(text, unread, ref reported, ref message);
+                        problems.Error(reported, message);
+                        errorLine = LineStart(text, start);
+                    }
+
+                    tokens.Add(new Token(TokenKind.Error, text.Substring(start, unread.Length), unread));
                     continue;
                 }
 
@@ -246,21 +265,34 @@ namespace Demo
                     }
                 }
 
-                tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
+                tokens.Add(new Token(kind, text.Substring(at, length), new global::Demo.OutlineLexer.Span(at, length)));
                 at += length;
             }
 
             while (indents.Count > 1)
             {
                 indents.Pop();
-                tokens.Add(new Token(TokenKind.Dedent, "", new global::MiniDsl.Span(text.Length, 0)));
+                tokens.Add(new Token(TokenKind.Dedent, "", new global::Demo.OutlineLexer.Span(text.Length, 0)));
             }
 
-            tokens.Add(new Token(TokenKind.EndOfFile, "", new global::MiniDsl.Span(text.Length, 0)));
+            tokens.Add(new Token(TokenKind.EndOfFile, "", new global::Demo.OutlineLexer.Span(text.Length, 0)));
             return tokens;
         }
 
         private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+
+        /// <summary>Where the line that holds <paramref name="at"/> starts.</summary>
+        private static int LineStart(string text, int at) => at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+
+        /// <summary>
+        /// Words the error for text Lex can't read, at <paramref name="unread"/> in
+        /// <paramref name="text"/>: <paramref name="message"/> starts as "Can't read '…'", and
+        /// <paramref name="reported"/>, where the error is reported, as <paramref name="unread"/>.
+        /// Write it to word the error for the language, such as for a construct of another
+        /// language that the text holds, or to report it over more of the line. The Error
+        /// token keeps <paramref name="unread"/>.
+        /// </summary>
+        static partial void WordUnreadable(string text, global::Demo.OutlineLexer.Span unread, ref global::Demo.OutlineLexer.Span reported, ref string message);
 
         /// <summary>The length of the longest token at <paramref name="at"/>, and its kind; 0 when nothing reads a token there.</summary>
         private static int LongestToken(string text, int at, out TokenKind kind)
@@ -306,5 +338,125 @@ namespace Demo
 
         /// <summary>The MiniDsl that generated the lexer. A parser in another assembly needs the same one.</summary>
         public const string GeneratorVersion = "VERSION";
+
+        /// <summary>
+        /// A span of the input: where something starts, and how long it is. It is partial, so
+        /// a language can add conversions, such as to a host's own span type.
+        /// </summary>
+        public readonly partial struct Span : global::System.IEquatable<Span>
+        {
+            public Span(int start, int length)
+            {
+                Start = start;
+                Length = length;
+            }
+
+            /// <summary>Where the span starts in the input.</summary>
+            public int Start { get; }
+
+            /// <summary>How long the span is.</summary>
+            public int Length { get; }
+
+            /// <summary>Where the span ends in the input: the first position after it.</summary>
+            public int End => Start + Length;
+
+            /// <summary>The span from <paramref name="start"/> up to <paramref name="end"/>.</summary>
+            public static Span FromBounds(int start, int end) => new Span(start, end - start);
+
+            public void Deconstruct(out int start, out int length)
+            {
+                start = Start;
+                length = Length;
+            }
+
+            public bool Equals(Span other) => Start == other.Start && Length == other.Length;
+
+            public override bool Equals(object? obj) => obj is Span other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    return Start * 31 + Length;
+                }
+            }
+
+            public static bool operator ==(Span left, Span right) => left.Equals(right);
+
+            public static bool operator !=(Span left, Span right) => !left.Equals(right);
+
+            public override string ToString() => $"[{Start}..{End})";
+        }
+
+        /// <summary>
+        /// The stage of a compile that reported a problem. A line with an error from one stage
+        /// gets no problems from the stages after it, so one mistake reports one error.
+        /// </summary>
+        public enum Stage
+        {
+            /// <summary>Reported by the lexer.</summary>
+            Lexical,
+
+            /// <summary>Reported by the parser, or by a binder that checks what the grammar leaves to it.</summary>
+            Syntax,
+
+            /// <summary>Reported by the binder.</summary>
+            Semantic,
+        }
+
+        /// <summary>An error or warning in the text, from one stage of a compile.</summary>
+        public sealed class Problem
+        {
+            public Problem(Stage stage, Span span, string message, bool isError = true, string? code = null)
+            {
+                Stage = stage;
+                Span = span;
+                Message = message;
+                IsError = isError;
+                Code = code;
+            }
+
+            public Stage Stage { get; }
+
+            /// <summary>Where the problem is in the text.</summary>
+            public Span Span { get; }
+
+            public string Message { get; }
+
+            /// <summary>Whether it is an error; false for a warning.</summary>
+            public bool IsError { get; }
+
+            /// <summary>The reporter's own code for the problem, for a tool that sorts problems by kind; null for none.</summary>
+            public string? Code { get; }
+
+            public override string ToString() => $"{Span}: {Message}";
+        }
+
+        /// <summary>
+        /// Where the lexer and a binder report problems, at the stage that is running.
+        /// A new one is at the semantic stage, to run a binder on its own.
+        /// </summary>
+        public sealed class Problems
+        {
+            private readonly global::System.Collections.Generic.List<Problem> _reported = new global::System.Collections.Generic.List<Problem>();
+
+            /// <summary>The stage that is running. A compile sets it as it moves from one stage to the next.</summary>
+            public Stage Stage { get; set; } = Stage.Semantic;
+
+            /// <summary>The problems reported so far, in the order they were reported.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<Problem> Reported => _reported;
+
+            public void Error(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, true, code));
+
+            public void Warning(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, false, code));
+
+            /// <summary>
+            /// An error in the form of the text that the grammar doesn't catch, such as a line out
+            /// of order. It is a syntax error, so the line gets no semantic errors.
+            /// </summary>
+            public void SyntaxError(Span span, string message, string? code = null) => Report(new Problem(Stage.Syntax, span, message, true, code));
+
+            public void Report(Problem problem) => _reported.Add(problem);
+        }
     }
 }

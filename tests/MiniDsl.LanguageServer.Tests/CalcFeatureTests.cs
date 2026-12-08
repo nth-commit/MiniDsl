@@ -31,6 +31,16 @@ namespace MiniDsl.LanguageServer.Tests
                 diagnostics.Select(d => $"{Show(d.Range)} {d.Severity} {d.Source}: {d.Message}"));
         }
 
+        /// <summary>The server finds [GeneratedCompiler] by name, since each assembly has its own; another class doesn't have it.</summary>
+        [Fact]
+        public void A_language_comes_from_a_compiler_class()
+        {
+            Assert.Equal(new[] { "Program", "Statement" }, Calc.BindingUnits.OrderBy(u => u));
+
+            var error = Assert.Throws<System.ArgumentException>(() => GeneratedLanguage.Create(typeof(global::Calc.CalcParser), "calc", text => global::Calc.CalcCompiler.Compile(text)));
+            Assert.StartsWith("Calc.CalcParser has no [GeneratedCompiler]", error.Message);
+        }
+
         [Fact]
         public void A_diagnostic_carries_the_problems_code()
         {

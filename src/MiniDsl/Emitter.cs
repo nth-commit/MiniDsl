@@ -107,6 +107,12 @@ namespace MiniDsl
         /// <summary>The lexer's TokenKind, in full in a parser.</summary>
         private string TokenKind => _target.Stage > 0 ? Lexer + ".TokenKind" : "TokenKind";
 
+        /// <summary>
+        /// The class that holds the types every stage shares, in full: the lexer, which writes
+        /// Span, Stage, Problem and Problems for the parser and compiler that read its tokens.
+        /// </summary>
+        private string Shared => _target.Stage == 0 ? _target.FullName : Lexer;
+
         /// <summary>The parser class, in full: a compiler calls its Parse and binds its views.</summary>
         private string Parser => _target.Previous!;
 
@@ -150,6 +156,8 @@ namespace MiniDsl
                 case 0:
                     Tokens();
                     LexerMembers();
+                    Line();
+                    Lines(SharedTypes.Lexer);
                     break;
                 case 1:
                     TokenTests();
@@ -260,7 +268,7 @@ namespace MiniDsl
                 {
                     private readonly string? _text;
 
-                    public Token(TokenKind kind, string text, global::MiniDsl.Span span)
+                    public Token(TokenKind kind, string text, {{Shared}}.Span span)
                     {
                         Kind = kind;
                         _text = text;
@@ -273,7 +281,7 @@ namespace MiniDsl
                     public string Text => _text ?? "";
 
                     /// <summary>Where the token is in the input.</summary>
-                    public global::MiniDsl.Span Span { get; }
+                    public {{Shared}}.Span Span { get; }
 
                     /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
                     public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
@@ -369,7 +377,7 @@ namespace MiniDsl
                     /// can't read is reported in <paramref name="problems"/> and given as an Error token.
                     /// A parser of this lexer's tokens calls it.
                     /// </summary>{{unwritten}}
-                    {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
+                    {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, {{Shared}}.Problems problems);
 
                     """);
             }
@@ -405,49 +413,54 @@ namespace MiniDsl
             var newline = _lex.Layout
                 ? $$"""
 
-                        var lineStart = at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+                        var lineStart = LineStart(text, at);
                         var column = at - lineStart;
                         if (tokens.Count == 0)
                         {
                             if (column > 0)
                             {
-                                problems.Error(new global::MiniDsl.Span(lineStart, column), "The first line must not be indented");
+                                problems.Error(new {{Shared}}.Span(at, length), "The first line must not be indented");
+                                errorLine = lineStart;
                             }
                         }
                         else if (lineBreak >= 0{{outside}})
                         {
+                            // A line gets one layout error: a tab in its indentation, reported over the
+                            // indentation, or else its misalignment.
                             var tabbed = text.IndexOf('\t', lineStart, column) >= 0;
                             if (tabbed)
                             {
-                                problems.Error(new global::MiniDsl.Span(lineStart, column), "Indent with spaces, not tabs");
+                                problems.Error(new {{Shared}}.Span(lineStart, column), "Indent with spaces, not tabs");
+                                errorLine = lineStart;
                             }
 
                             var misaligned = false;
                             if (column > indents.Peek())
                             {
                                 indents.Push(column);
-                                tokens.Add(new Token(TokenKind.Indent, "", new global::MiniDsl.Span(at, 0)));
+                                tokens.Add(new Token(TokenKind.Indent, "", new {{Shared}}.Span(at, 0)));
                             }
                             else
                             {
                                 while (column < indents.Peek())
                                 {
                                     indents.Pop();
-                                    tokens.Add(new Token(TokenKind.Dedent, "", new global::MiniDsl.Span(lineBreak, 0)));
+                                    tokens.Add(new Token(TokenKind.Dedent, "", new {{Shared}}.Span(lineBreak, 0)));
                                 }
 
-                                tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
+                                tokens.Add(new Token(TokenKind.Newline, "\n", new {{Shared}}.Span(lineBreak, 1)));
                                 misaligned = column != indents.Peek();
-                                if (misaligned)
+                                if (misaligned && !tabbed)
                                 {
-                                    problems.Error(new global::MiniDsl.Span(lineStart, column), "This line's indentation matches no enclosing line");
+                                    problems.Error(new {{Shared}}.Span(at, length), "This line's indentation matches no enclosing line");
+                                    errorLine = lineStart;
                                 }
                             }
 
                             // The line is reported: an Error token keeps the parser from reporting it again.
                             if (tabbed || misaligned)
                             {
-                                tokens.Add(new Token(TokenKind.Error, "", new global::MiniDsl.Span(at, 0)));
+                                tokens.Add(new Token(TokenKind.Error, "", new {{Shared}}.Span(at, 0)));
                             }
                         }
 
@@ -457,7 +470,7 @@ namespace MiniDsl
 
                         if (lineBreak >= 0 && tokens.Count > 0{{outside}})
                         {
-                            tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
+                            tokens.Add(new Token(TokenKind.Newline, "\n", new {{Shared}}.Span(lineBreak, 1)));
                         }
 
                 """
@@ -501,12 +514,12 @@ namespace MiniDsl
                 ? $"\n/// Inside brackets, {string.Join(" ", _lex.Brackets)}, a line break is only space, and makes no {(_lex.Layout ? "NEWLINE, INDENT or DEDENT" : "NEWLINE")}."
                 : "";
             var closes = _lex.Layout
-                ? """
+                ? $$"""
 
                     while (indents.Count > 1)
                     {
                         indents.Pop();
-                        tokens.Add(new Token(TokenKind.Dedent, "", new global::MiniDsl.Span(text.Length, 0)));
+                        tokens.Add(new Token(TokenKind.Dedent, "", new {{Shared}}.Span(text.Length, 0)));
                     }
 
                 """
@@ -519,8 +532,10 @@ namespace MiniDsl
                 /// line indented deeper than the open block opens a block, with INDENT. A line less
                 /// indented gets a DEDENT for each block it closes, and NEWLINE. Any other line gets
                 /// NEWLINE. The file's end closes the blocks still open. An indented first line is an
-                /// error. So are a tab in the indentation and an indentation that matches no open
-                /// block, and a line with either gets an Error token, so the parser doesn't report it again.
+                /// error, at its first token. So is a tab in the indentation, over the indentation,
+                /// and, on a line without one, an indentation that matches no open block, at its
+                /// first token; a line with either gets an Error token, so the parser doesn't report
+                /// it again.
                 /// </remarks>
                 """
                 : "";
@@ -539,12 +554,16 @@ namespace MiniDsl
                 /// the longest a keyword, punctuation or terminal reads. A keyword or punctuation wins a
                 /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
                 /// and line breaks between tokens are skipped. A run of characters nothing reads is
-                /// reported in <paramref name="problems"/> and given as an Error token.{{spanning}}
+                /// given as an Error token, and reported in <paramref name="problems"/>, in the words of
+                /// <see cref="WordUnreadable"/>. A line gets one lexical error, its first.{{spanning}}
                 /// </summary>{{remarks}}
-                {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems)
+                {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, {{Shared}}.Problems problems)
                 {
                     var tokens = new global::System.Collections.Generic.List<Token>();
                     var at = 0;{{indents}}
+
+                    // Where the line with the last lexical error starts, or -1: a line gets one.
+                    var errorLine = -1;
 
                     // The first line break since the last token, or -1.
                     var lineBreak = -1;
@@ -564,9 +583,9 @@ namespace MiniDsl
                         {
                             break;
                         }
-                {{newline}}
+
+                        var length = LongestToken(text, at, out var kind);{{newline}}
                         lineBreak = -1;
-                        var length = LongestToken(text, at, out var kind);
                         if (length == 0)
                         {
                             var start = at;
@@ -576,21 +595,42 @@ namespace MiniDsl
                             }
                             while (at < text.Length && !IsSpace(text[at]) && LongestToken(text, at, out _) == 0);
 
-                            var unread = text.Substring(start, at - start);
-                            problems.Error(new global::MiniDsl.Span(start, unread.Length), "Can't read '" + unread + "'");
-                            tokens.Add(new Token(TokenKind.Error, unread, new global::MiniDsl.Span(start, unread.Length)));
+                            var unread = new {{Shared}}.Span(start, at - start);
+                            if (LineStart(text, start) != errorLine)
+                            {
+                                var message = "Can't read '" + text.Substring(start, unread.Length) + "'";
+                                var reported = unread;
+                                WordUnreadable(text, unread, ref reported, ref message);
+                                problems.Error(reported, message);
+                                errorLine = LineStart(text, start);
+                            }
+
+                            tokens.Add(new Token(TokenKind.Error, text.Substring(start, unread.Length), unread));
                             continue;
                         }
 
-                {{bracketCount}}        tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
+                {{bracketCount}}        tokens.Add(new Token(kind, text.Substring(at, length), new {{Shared}}.Span(at, length)));
                         at += length;
                     }
                 {{closes}}
-                    tokens.Add(new Token(TokenKind.EndOfFile, "", new global::MiniDsl.Span(text.Length, 0)));
+                    tokens.Add(new Token(TokenKind.EndOfFile, "", new {{Shared}}.Span(text.Length, 0)));
                     return tokens;
                 }
 
                 private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+
+                /// <summary>Where the line that holds <paramref name="at"/> starts.</summary>
+                private static int LineStart(string text, int at) => at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+
+                /// <summary>
+                /// Words the error for text Lex can't read, at <paramref name="unread"/> in
+                /// <paramref name="text"/>: <paramref name="message"/> starts as "Can't read '…'", and
+                /// <paramref name="reported"/>, where the error is reported, as <paramref name="unread"/>.
+                /// Write it to word the error for the language, such as for a construct of another
+                /// language that the text holds, or to report it over more of the line. The Error
+                /// token keeps <paramref name="unread"/>.
+                /// </summary>
+                static partial void WordUnreadable(string text, {{Shared}}.Span unread, ref {{Shared}}.Span reported, ref string message);
 
                 /// <summary>The length of the longest token at <paramref name="at"/>, and its kind; 0 when nothing reads a token there.</summary>
                 private static int LongestToken(string text, int at, out TokenKind kind)
@@ -693,7 +733,7 @@ namespace MiniDsl
                 public abstract class Element
                 {
                     /// <summary>Where the element is in the input.</summary>
-                    public abstract global::MiniDsl.Span Span { get; }
+                    public abstract {{Shared}}.Span Span { get; }
                 }
 
                 /// <summary>A token, and the terminal it was read as; null in an error node.</summary>
@@ -709,7 +749,7 @@ namespace MiniDsl
 
                     public string? Terminal { get; }
 
-                    public override global::MiniDsl.Span Span => Token.Span;
+                    public override {{Shared}}.Span Span => Token.Span;
 
                     public override string ToString() => Describe(Token);
                 }
@@ -717,9 +757,9 @@ namespace MiniDsl
                 /// <summary>A production, with the tokens and productions it read, in order.</summary>
                 public sealed class Node : Element
                 {
-                    private readonly global::MiniDsl.Span _span;
+                    private readonly {{Shared}}.Span _span;
 
-                    public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, global::MiniDsl.Span span)
+                    public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, {{Shared}}.Span span)
                     {
                         Kind = kind;
                         Children = children;
@@ -730,7 +770,7 @@ namespace MiniDsl
 
                     public global::System.Collections.Generic.IReadOnlyList<Element> Children { get; }
 
-                    public override global::MiniDsl.Span Span => _span;
+                    public override {{Shared}}.Span Span => _span;
 
                     /// <summary>The first child token read as <paramref name="terminal"/>.</summary>
                     public Leaf? Find(string terminal)
@@ -873,7 +913,7 @@ namespace MiniDsl
                 /// <summary>A syntax error: "Expected ..., found ...", at a span of the text.</summary>
                 public sealed class Diagnostic
                 {
-                    public Diagnostic(global::MiniDsl.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
+                    public Diagnostic({{Shared}}.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
                     {
                         Span = span;
                         Message = message;
@@ -886,7 +926,7 @@ namespace MiniDsl
                     }
 
                     /// <summary>Where the error is in the input.</summary>
-                    public global::MiniDsl.Span Span { get; }
+                    public {{Shared}}.Span Span { get; }
 
                     public string Message { get; }
 
@@ -919,7 +959,7 @@ namespace MiniDsl
                         new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner) { Path = Path };
 
                     /// <summary>The error with another message, at <paramref name="span"/>.</summary>
-                    public Diagnostic With(global::MiniDsl.Span span, string message) =>
+                    public Diagnostic With({{Shared}}.Span span, string message) =>
                         new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner) { Path = Path };
 
                     public override string ToString() => $"{Span}: {Message}";
@@ -949,7 +989,7 @@ namespace MiniDsl
                 /// Lexes <paramref name="text"/> with {{Lexer.Substring(Lexer.LastIndexOf('.') + 1)}}, which reports what it can't
                 /// read in <paramref name="problems"/>, then parses the tokens.
                 /// </summary>
-                public static Result Parse(string text, global::MiniDsl.Problems problems) => Parse({{Lexer}}.Lex(text, problems));
+                public static Result Parse(string text, {{Shared}}.Problems problems) => Parse({{Lexer}}.Lex(text, problems));
 
                 /// <summary>
                 /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -959,7 +999,7 @@ namespace MiniDsl
                 /// </summary>
                 public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
                 {
-                    var tokens = {{Lexer}}.Lex(text, new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical });
+                    var tokens = {{Lexer}}.Lex(text, new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical });
                     var index = 0;
                     while (index < tokens.Count - 1
                         && (tokens[index].Span.Start < offset || Matches(tokens[index], "{{Newline}}") || Matches(tokens[index], "{{Indent}}") || Matches(tokens[index], "{{Dedent}}")))
@@ -1166,7 +1206,7 @@ namespace MiniDsl
                     public string Text => Leaf.Token.Text;
 
                     /// <summary>Where the token is in the input.</summary>
-                    public global::MiniDsl.Span Span => Leaf.Token.Span;
+                    public {{Shared}}.Span Span => Leaf.Token.Span;
 
                     public override string ToString() => Text;
                 }
@@ -1586,7 +1626,7 @@ namespace MiniDsl
                 /// problems it finds. Binding calls it once for each unit it binds: the first time
                 /// something reads the unit with <see cref="Binding.Read{T}(BindingUnit)"/>, or in the sweep.{{nested}}
                 /// </summary>
-                private static partial global::MiniDsl.Bound<{{binds}}> Process(BindingUnit unit, Binding binding);
+                private static partial {{_target.FullName}}.Bound<{{binds}}> Process(BindingUnit unit, Binding binding);
 
                 {{prepare}}/// <summary>
                 /// One binding of a tree with <see cref="Process"/>. A node binds the first time
@@ -1596,10 +1636,10 @@ namespace MiniDsl
                 /// </summary>
                 public sealed class Binding
                 {
-                    private readonly global::MiniDsl.Sections<{{node}}> _units = new global::MiniDsl.Sections<{{node}}>();
+                    private readonly {{_target.FullName}}.Sections _units = new {{_target.FullName}}.Sections();
 
-                    private readonly global::System.Collections.Generic.Dictionary<{{node}}, global::MiniDsl.Section<{{node}}, {{binds}}>> _byNode =
-                        new global::System.Collections.Generic.Dictionary<{{node}}, global::MiniDsl.Section<{{node}}, {{binds}}>>();
+                    private readonly global::System.Collections.Generic.Dictionary<{{node}}, {{_target.FullName}}.Section<{{binds}}>> _byNode =
+                        new global::System.Collections.Generic.Dictionary<{{node}}, {{_target.FullName}}.Section<{{binds}}>>();
 
                     /// <summary>The nodes in the order they were first read, which is the order their problems are reported in: a node's before those of the nodes it reads.</summary>
                     private readonly global::System.Collections.Generic.List<{{node}}> _read = new global::System.Collections.Generic.List<{{node}}>();
@@ -1608,11 +1648,11 @@ namespace MiniDsl
 
                     {{constructor}}
                 {{contextMember}}
-                    /// <summary>The nodes of the units being bound, outermost first: the path of a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluating => _units.Evaluating;
+                    /// <summary>The units being bound, outermost first: the path of a cycle.</summary>
+                    public global::System.Collections.Generic.IReadOnlyList<BindingUnit> Evaluating => _units.Evaluating;
 
-                    /// <summary>The nodes of the units bound so far, in the order they finished: each after the units it read, outside a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluated => _units.Evaluated;
+                    /// <summary>The units bound so far, in the order they finished: each after the units it read, outside a cycle.</summary>
+                    public global::System.Collections.Generic.IReadOnlyList<BindingUnit> Evaluated => _units.Evaluated;
 
                     /// <summary>
                     /// Binds the tree under <paramref name="root"/>: the root, and what it reads; with
@@ -1621,7 +1661,7 @@ namespace MiniDsl
                     /// problems of every node that bound in <paramref name="problems"/>, and the places
                     /// the text named a node in <paramref name="references"/>.
                     /// </summary>
-                    internal static global::MiniDsl.Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, global::MiniDsl.Problems problems, global::System.Collections.Generic.List<Reference> references)
+                    internal static {{_target.FullName}}.Bound<T> Run<T>({{root}} root{{inputParameter}}, bool sweep, {{Shared}}.Problems problems, global::System.Collections.Generic.List<Reference> references)
                         where T : notnull
                     {
                         var binding = new Binding({{prepared}});
@@ -1682,13 +1722,13 @@ namespace MiniDsl
                     /// the unit binds to, or a union that holds it. Reading a unit that is binding
                     /// throws: where the language allows a cycle, check <see cref="IsEvaluating"/> first.
                     /// </summary>
-                    public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit)
+                    public {{_target.FullName}}.Bound<T> Read<T>(BindingUnit unit)
                         where T : notnull
                     {
                         var node = unit.Node;
                         if (!_byNode.TryGetValue(node, out var section))
                         {
-                            section = _units.Add(node, () => Process(unit, this));
+                            section = _units.Add(unit, () => Process(unit, this));
                             _byNode.Add(node, section);
                             _read.Add(node);
                         }
@@ -1702,7 +1742,7 @@ namespace MiniDsl
                     /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
                     /// so an editor can go from the name to the unit, and find the names of a unit.
                     /// </summary>
-                    public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit, global::MiniDsl.Span reference)
+                    public {{_target.FullName}}.Bound<T> Read<T>(BindingUnit unit, {{Shared}}.Span reference)
                         where T : notnull
                     {
                         _references.Add(new Reference(reference, unit));
@@ -1774,14 +1814,14 @@ namespace MiniDsl
                 /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
                 public sealed class Reference
                 {
-                    public Reference(global::MiniDsl.Span span, BindingUnit target)
+                    public Reference({{Shared}}.Span span, BindingUnit target)
                     {
                         Span = span;
                         Target = target;
                     }
 
                     /// <summary>Where the text names the unit.</summary>
-                    public global::MiniDsl.Span Span { get; }
+                    public {{Shared}}.Span Span { get; }
 
                     /// <summary>The unit it names.</summary>
                     public BindingUnit Target { get; }
@@ -1792,7 +1832,7 @@ namespace MiniDsl
                 /// <summary>What <see cref="Compile(string)"/> gives: the tree, what it bound to, and the problems.</summary>
                 public sealed class Compilation<TResult>
                 {
-                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                    public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                     {
                         Syntax = syntax;
                         Value = value;
@@ -1810,7 +1850,7 @@ namespace MiniDsl
                     public TResult? Value { get; }
 
                     /// <summary>One error per line at most, in the order of their position.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> Problems { get; }
+                    public global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> Problems { get; }
 
                     public bool HasErrors => global::System.Linq.Enumerable.Any(Problems, p => p.IsError);
                 }
@@ -1825,17 +1865,17 @@ namespace MiniDsl
                 /// </summary>
                 public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => {{Parser}}.ExpectedAt(text, offset);
 
-                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, global::MiniDsl.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, {{Shared}}.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
-                    var problems = new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical };
+                    var problems = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
                     var parse = {{Parser}}.Parse(text, problems);
                     foreach (var error in parse.Diagnostics)
                     {
-                        problems.Report(new global::MiniDsl.Problem(global::MiniDsl.Stage.Syntax, error.Span, error.Message));
+                        problems.Report(new {{Shared}}.Problem({{Shared}}.Stage.Syntax, error.Span, error.Message));
                     }
 
                     var syntax = new {{root}}(parse.Root);
-                    problems.Stage = global::MiniDsl.Stage.Semantic;
+                    problems.Stage = {{Shared}}.Stage.Semantic;
                     var value = bind(syntax, problems);
                     var kept = OnePerLine(text, problems.Reported);
                     return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
@@ -1845,11 +1885,11 @@ namespace MiniDsl
                 /// The problems that are first on their line: a line with an error from one stage gets
                 /// none from the stages after it. Sorted by position, in the order reported where two start together.
                 /// </summary>
-                private static global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems)
+                private static global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<{{Shared}}.Problem> problems)
                 {
                     var keep = new bool[problems.Count];
                     var broken = new global::System.Collections.Generic.HashSet<int>();
-                    foreach (var stage in new[] { global::MiniDsl.Stage.Lexical, global::MiniDsl.Stage.Syntax, global::MiniDsl.Stage.Semantic })
+                    foreach (var stage in new[] { {{Shared}}.Stage.Lexical, {{Shared}}.Stage.Syntax, {{Shared}}.Stage.Semantic })
                     {
                         var lines = new global::System.Collections.Generic.List<int>();
                         for (var i = 0; i < problems.Count; i++)
@@ -1883,7 +1923,12 @@ namespace MiniDsl
             if (_target.Binds is { } binds)
             {
                 Processing(binds);
+                Line();
+                Lines(SharedTypes.Sections);
             }
+
+            Line();
+            Lines(SharedTypes.Bound.Replace("SHARED", Shared));
         }
 
         /// <summary>
@@ -2209,7 +2254,7 @@ namespace MiniDsl
                             }
                         }
 
-                        return new Node(kind, children, start is { } s ? global::MiniDsl.Span.FromBounds(s, end) : new global::MiniDsl.Span(EndOfPrevious(from), 0));
+                        return new Node(kind, children, start is { } s ? {{Shared}}.Span.FromBounds(s, end) : new {{Shared}}.Span(EndOfPrevious(from), 0));
                     }
 
                     /// <summary>
@@ -2453,12 +2498,12 @@ namespace MiniDsl
                         }
 
                         var token = _tokens[failure.Index];
-                        global::MiniDsl.Span span;
+                        {{Shared}}.Span span;
                         string found;
                         if (Matches(token, "{{Indent}}") && failure.Expected != EndOfLine)
                         {
                             // The line ended before what was expected; the indented line after it isn't the mistake.
-                            (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), EndOfLine);
+                            (span, found) = (new {{Shared}}.Span(EndOfPrevious(failure.Index), 0), EndOfLine);
                         }
                         else if (Matches(token, "{{Indent}}"))
                         {
@@ -2468,7 +2513,7 @@ namespace MiniDsl
                         }
                         else if (IsLayout(token))
                         {
-                            (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), Describe(token));
+                            (span, found) = (new {{Shared}}.Span(EndOfPrevious(failure.Index), 0), Describe(token));
                         }
                         else
                         {
@@ -2504,7 +2549,7 @@ namespace MiniDsl
                         if (into.Count == mark + 1 && into[mark] is Node line)
                         {
                             var children = new global::System.Collections.Generic.List<Element>(line.Children) { node };
-                            into[mark] = new Node(line.Kind, children, global::MiniDsl.Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
+                            into[mark] = new Node(line.Kind, children, {{Shared}}.Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
                         }
                         else
                         {
@@ -3213,6 +3258,9 @@ namespace MiniDsl
 
                 case CharacterClass c:
                     throw new GrammarException($"character class {c.Text} in a syntactic production");
+
+                case Except:
+                    throw new GrammarException("'-' in a syntactic production");
             }
         }
 

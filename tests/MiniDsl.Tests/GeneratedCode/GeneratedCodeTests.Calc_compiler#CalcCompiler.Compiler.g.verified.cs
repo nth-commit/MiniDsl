@@ -8,14 +8,14 @@ namespace Demo
         /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
         public sealed class Reference
         {
-            public Reference(global::MiniDsl.Span span, BindingUnit target)
+            public Reference(global::Demo.CalcLexer.Span span, BindingUnit target)
             {
                 Span = span;
                 Target = target;
             }
 
             /// <summary>Where the text names the unit.</summary>
-            public global::MiniDsl.Span Span { get; }
+            public global::Demo.CalcLexer.Span Span { get; }
 
             /// <summary>The unit it names.</summary>
             public BindingUnit Target { get; }
@@ -26,7 +26,7 @@ namespace Demo
         /// <summary>What <see cref="Compile(string)"/> gives: the tree, what it bound to, and the problems.</summary>
         public sealed class Compilation<TResult>
         {
-            public Compilation(global::Demo.Calc.FileSyntax syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+            public Compilation(global::Demo.Calc.FileSyntax syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
             {
                 Syntax = syntax;
                 Value = value;
@@ -44,7 +44,7 @@ namespace Demo
             public TResult? Value { get; }
 
             /// <summary>One error per line at most, in the order of their position.</summary>
-            public global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> Problems { get; }
+            public global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem> Problems { get; }
 
             public bool HasErrors => global::System.Linq.Enumerable.Any(Problems, p => p.IsError);
         }
@@ -59,17 +59,17 @@ namespace Demo
         /// </summary>
         public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => global::Demo.Calc.ExpectedAt(text, offset);
 
-        private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<global::Demo.Calc.FileSyntax, global::MiniDsl.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+        private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<global::Demo.Calc.FileSyntax, global::Demo.CalcLexer.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
         {
-            var problems = new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical };
+            var problems = new global::Demo.CalcLexer.Problems { Stage = global::Demo.CalcLexer.Stage.Lexical };
             var parse = global::Demo.Calc.Parse(text, problems);
             foreach (var error in parse.Diagnostics)
             {
-                problems.Report(new global::MiniDsl.Problem(global::MiniDsl.Stage.Syntax, error.Span, error.Message));
+                problems.Report(new global::Demo.CalcLexer.Problem(global::Demo.CalcLexer.Stage.Syntax, error.Span, error.Message));
             }
 
             var syntax = new global::Demo.Calc.FileSyntax(parse.Root);
-            problems.Stage = global::MiniDsl.Stage.Semantic;
+            problems.Stage = global::Demo.CalcLexer.Stage.Semantic;
             var value = bind(syntax, problems);
             var kept = OnePerLine(text, problems.Reported);
             return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
@@ -79,11 +79,11 @@ namespace Demo
         /// The problems that are first on their line: a line with an error from one stage gets
         /// none from the stages after it. Sorted by position, in the order reported where two start together.
         /// </summary>
-        private static global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems)
+        private static global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem> OnePerLine(string text, global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem> problems)
         {
             var keep = new bool[problems.Count];
             var broken = new global::System.Collections.Generic.HashSet<int>();
-            foreach (var stage in new[] { global::MiniDsl.Stage.Lexical, global::MiniDsl.Stage.Syntax, global::MiniDsl.Stage.Semantic })
+            foreach (var stage in new[] { global::Demo.CalcLexer.Stage.Lexical, global::Demo.CalcLexer.Stage.Syntax, global::Demo.CalcLexer.Stage.Semantic })
             {
                 var lines = new global::System.Collections.Generic.List<int>();
                 for (var i = 0; i < problems.Count; i++)
@@ -132,7 +132,7 @@ namespace Demo
         /// problems it finds. Binding calls it once for each unit it binds: the first time
         /// something reads the unit with <see cref="Binding.Read{T}(BindingUnit)"/>, or in the sweep. The nodes inside a unit bind in its Process, directly, with their problems.
         /// </summary>
-        private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding);
+        private static partial global::Demo.CalcCompiler.Bound<string> Process(BindingUnit unit, Binding binding);
 
         /// <summary>
         /// One binding of a tree with <see cref="Process"/>. A node binds the first time
@@ -142,10 +142,10 @@ namespace Demo
         /// </summary>
         public sealed class Binding
         {
-            private readonly global::MiniDsl.Sections<global::Demo.Calc.Node> _units = new global::MiniDsl.Sections<global::Demo.Calc.Node>();
+            private readonly global::Demo.CalcCompiler.Sections _units = new global::Demo.CalcCompiler.Sections();
 
-            private readonly global::System.Collections.Generic.Dictionary<global::Demo.Calc.Node, global::MiniDsl.Section<global::Demo.Calc.Node, string>> _byNode =
-                new global::System.Collections.Generic.Dictionary<global::Demo.Calc.Node, global::MiniDsl.Section<global::Demo.Calc.Node, string>>();
+            private readonly global::System.Collections.Generic.Dictionary<global::Demo.Calc.Node, global::Demo.CalcCompiler.Section<string>> _byNode =
+                new global::System.Collections.Generic.Dictionary<global::Demo.Calc.Node, global::Demo.CalcCompiler.Section<string>>();
 
             /// <summary>The nodes in the order they were first read, which is the order their problems are reported in: a node's before those of the nodes it reads.</summary>
             private readonly global::System.Collections.Generic.List<global::Demo.Calc.Node> _read = new global::System.Collections.Generic.List<global::Demo.Calc.Node>();
@@ -154,11 +154,11 @@ namespace Demo
 
             private Binding() { }
 
-            /// <summary>The nodes of the units being bound, outermost first: the path of a cycle.</summary>
-            public global::System.Collections.Generic.IReadOnlyList<global::Demo.Calc.Node> Evaluating => _units.Evaluating;
+            /// <summary>The units being bound, outermost first: the path of a cycle.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<BindingUnit> Evaluating => _units.Evaluating;
 
-            /// <summary>The nodes of the units bound so far, in the order they finished: each after the units it read, outside a cycle.</summary>
-            public global::System.Collections.Generic.IReadOnlyList<global::Demo.Calc.Node> Evaluated => _units.Evaluated;
+            /// <summary>The units bound so far, in the order they finished: each after the units it read, outside a cycle.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<BindingUnit> Evaluated => _units.Evaluated;
 
             /// <summary>
             /// Binds the tree under <paramref name="root"/>: the root, and what it reads; with
@@ -167,7 +167,7 @@ namespace Demo
             /// problems of every node that bound in <paramref name="problems"/>, and the places
             /// the text named a node in <paramref name="references"/>.
             /// </summary>
-            internal static global::MiniDsl.Bound<T> Run<T>(global::Demo.Calc.FileSyntax root, bool sweep, global::MiniDsl.Problems problems, global::System.Collections.Generic.List<Reference> references)
+            internal static global::Demo.CalcCompiler.Bound<T> Run<T>(global::Demo.Calc.FileSyntax root, bool sweep, global::Demo.CalcLexer.Problems problems, global::System.Collections.Generic.List<Reference> references)
                 where T : notnull
             {
                 var binding = new Binding();
@@ -228,13 +228,13 @@ namespace Demo
             /// the unit binds to, or a union that holds it. Reading a unit that is binding
             /// throws: where the language allows a cycle, check <see cref="IsEvaluating"/> first.
             /// </summary>
-            public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit)
+            public global::Demo.CalcCompiler.Bound<T> Read<T>(BindingUnit unit)
                 where T : notnull
             {
                 var node = unit.Node;
                 if (!_byNode.TryGetValue(node, out var section))
                 {
-                    section = _units.Add(node, () => Process(unit, this));
+                    section = _units.Add(unit, () => Process(unit, this));
                     _byNode.Add(node, section);
                     _read.Add(node);
                 }
@@ -248,7 +248,7 @@ namespace Demo
             /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
             /// so an editor can go from the name to the unit, and find the names of a unit.
             /// </summary>
-            public global::MiniDsl.Bound<T> Read<T>(BindingUnit unit, global::MiniDsl.Span reference)
+            public global::Demo.CalcCompiler.Bound<T> Read<T>(BindingUnit unit, global::Demo.CalcLexer.Span reference)
                 where T : notnull
             {
                 _references.Add(new Reference(reference, unit));
@@ -296,6 +296,384 @@ namespace Demo
         {
             var references = new global::System.Collections.Generic.List<Reference>();
             return Compile<T>(text, (root, problems) => Binding.Run<T>(root, sweep, problems, references).TryGet(out var value) ? value : default, references);
+        }
+
+
+        /// <summary>
+        /// A unit's binding, on demand. Its processor runs the first time <see cref="Value"/>
+        /// is read, and only once; every later read gives the same result. Binding makes one
+        /// for each unit it reads.
+        /// </summary>
+        /// <typeparam name="TResult">What the unit binds to.</typeparam>
+        public sealed class Section<TResult>
+            where TResult : notnull
+        {
+            private readonly Sections _sections;
+
+            private global::System.Func<Bound<TResult>>? _process;
+
+            private Bound<TResult> _value;
+
+            internal Section(Sections sections, BindingUnit unit, global::System.Func<Bound<TResult>> process)
+            {
+                _sections = sections;
+                _process = process;
+                Unit = unit;
+            }
+
+            /// <summary>The unit the section binds.</summary>
+            public BindingUnit Unit { get; }
+
+            /// <summary>
+            /// Whether its processor is running, so reading <see cref="Value"/> now would be a
+            /// cycle. A processor that reads another section checks this first, and reports the
+            /// cycle with <see cref="Sections.Evaluating"/>.
+            /// </summary>
+            public bool IsEvaluating { get; private set; }
+
+            /// <summary>Whether its processor has run.</summary>
+            public bool IsEvaluated => _process == null && !IsEvaluating;
+
+            /// <summary>The section's binding: its processor runs on the first read.</summary>
+            public Bound<TResult> Value
+            {
+                get
+                {
+                    Evaluate();
+                    return _value;
+                }
+            }
+
+            internal void Evaluate()
+            {
+                if (IsEvaluating)
+                {
+                    throw new global::System.InvalidOperationException("The section is being evaluated, so reading its value is a cycle; check IsEvaluating first");
+                }
+
+                if (_process is not { } process)
+                {
+                    return;
+                }
+
+                _process = null;
+                IsEvaluating = true;
+                _sections.Enter(Unit);
+                try
+                {
+                    _value = process();
+                }
+                finally
+                {
+                    IsEvaluating = false;
+                    _sections.Leave();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The sections of one binding. Each binds when it is first read, and
+        /// <see cref="EvaluateAll"/> binds the ones nothing read, so every section reports its
+        /// errors, once. It is the one part of binding that changes as binding goes on.
+        /// </summary>
+        public sealed class Sections
+        {
+            private readonly global::System.Collections.Generic.List<global::System.Action> _added = new global::System.Collections.Generic.List<global::System.Action>();
+
+            private readonly global::System.Collections.Generic.List<BindingUnit> _evaluating = new global::System.Collections.Generic.List<BindingUnit>();
+
+            private readonly global::System.Collections.Generic.List<BindingUnit> _evaluated = new global::System.Collections.Generic.List<BindingUnit>();
+
+            /// <summary>The units of the sections being evaluated, outermost first: the path of a cycle.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<BindingUnit> Evaluating => _evaluating;
+
+            /// <summary>
+            /// The units of the sections evaluated so far, in the order they finished: each after
+            /// the sections it read, outside a cycle. Code that needs each declaration after the
+            /// ones it uses can take this order.
+            /// </summary>
+            public global::System.Collections.Generic.IReadOnlyList<BindingUnit> Evaluated => _evaluated;
+
+            /// <summary>A section of <paramref name="unit"/> that binds with <paramref name="process"/> when it is first read.</summary>
+            public Section<TResult> Add<TResult>(BindingUnit unit, global::System.Func<Bound<TResult>> process)
+                where TResult : notnull
+            {
+                var section = new Section<TResult>(this, unit, process);
+                _added.Add(section.Evaluate);
+                return section;
+            }
+
+            /// <summary>Binds every section nothing has read yet, in the order they were added, and any they add.</summary>
+            public void EvaluateAll()
+            {
+                if (_evaluating.Count > 0)
+                {
+                    throw new global::System.InvalidOperationException("EvaluateAll runs once the processors are added, not inside one");
+                }
+
+                for (var i = 0; i < _added.Count; i++)
+                {
+                    _added[i]();
+                }
+            }
+
+            internal void Enter(BindingUnit unit) => _evaluating.Add(unit);
+
+            internal void Leave()
+            {
+                _evaluated.Add(_evaluating[_evaluating.Count - 1]);
+                _evaluating.RemoveAt(_evaluating.Count - 1);
+            }
+        }
+
+        /// <summary>
+        /// The binding of a part of a node: whether there is a value, whether something is
+        /// wrong, and the problems binding the part found.
+        /// <list type="bullet">
+        /// <item>Ok: a value, and no errors.</item>
+        /// <item>Recovered: a value, a stand-in for what didn't bind, and errors. It is on the Ok path: <see cref="TryGet"/>, <see cref="Select{TResult}"/> and <see cref="SelectMany{TNext, TResult}"/> go on with it.</item>
+        /// <item>Failed: no value, and errors.</item>
+        /// <item>Absent: no value, and no errors; the text leaves the part out.</item>
+        /// </list>
+        /// Errors are values: <see cref="Problems"/> holds them, and composing carries them
+        /// along, so a value built from a failed or recovered part has its errors too. A part
+        /// can be wrong with no problems of its own, when the error is someone else's: the
+        /// parser's, for a part it stopped in, or another node's, read with
+        /// <c>Binding.Read</c>. Bind independent parts first, then compose them in a query, so
+        /// each part's errors are kept. A boundary decides what errors mean: it reads the
+        /// result with <see cref="TryGetWithoutErrors"/> to drop a part that has any, or with
+        /// <see cref="TryGet"/> to keep a recovered value.
+        /// </summary>
+        public readonly struct Bound<T>
+            where T : notnull
+        {
+            private readonly T _value;
+
+            private readonly global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? _problems;
+
+            private Bound(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? problems)
+            {
+                HasValue = hasValue;
+                HasErrors = hasErrors;
+                _value = value;
+                _problems = problems is { Count: > 0 } ? problems : null;
+            }
+
+            /// <summary>The part is left out.</summary>
+            public static Bound<T> Absent => default;
+
+            /// <summary>The part didn't bind, and the error is someone else's: the parser's, or another node's.</summary>
+            public static Bound<T> Failed => new Bound<T>(false, true, default!, null);
+
+            /// <summary>Whether there is a value: Ok or recovered.</summary>
+            public bool HasValue { get; }
+
+            /// <summary>Whether something is wrong: failed or recovered.</summary>
+            public bool HasErrors { get; }
+
+            /// <summary>Whether the text leaves the part out.</summary>
+            public bool IsAbsent => !HasValue && !HasErrors;
+
+            /// <summary>The errors and warnings binding the part found, in the order found; not those of other nodes it read.</summary>
+            public global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem> Problems => _problems ?? global::System.Array.Empty<global::Demo.CalcLexer.Problem>();
+
+            /// <summary>The value, a stand-in when the part recovered; only when <see cref="HasValue"/>.</summary>
+            public T Value => HasValue ? _value : throw new global::System.InvalidOperationException(IsAbsent ? "The part is absent" : "The part failed");
+
+            /// <summary>A value that bound without errors.</summary>
+            public static Bound<T> Of(T value) => new Bound<T>(true, false, value, null);
+
+            /// <summary>A stand-in for a part that didn't bind, when the error is someone else's. Add one of its own with <see cref="WithError"/>.</summary>
+            public static Bound<T> Recovered(T value) => new Bound<T>(true, true, value, null);
+
+            /// <summary>A part that didn't bind, with the error that says why.</summary>
+            public static Bound<T> Error(global::Demo.CalcLexer.Span span, string message, string? code = null) =>
+                Failed.WithError(span, message, code);
+
+            /// <summary>The same, with an error: a value stays, as recovered.</summary>
+            public Bound<T> WithError(global::Demo.CalcLexer.Span span, string message, string? code = null) =>
+                With(new global::Demo.CalcLexer.Problem(global::Demo.CalcLexer.Stage.Semantic, span, message, true, code));
+
+            /// <summary>The same, with a warning: what is wrong doesn't change.</summary>
+            public Bound<T> WithWarning(global::Demo.CalcLexer.Span span, string message, string? code = null) =>
+                With(new global::Demo.CalcLexer.Problem(global::Demo.CalcLexer.Stage.Semantic, span, message, false, code));
+
+            /// <summary>The same, with <paramref name="problem"/>; an error makes it wrong, and a value stays, as recovered.</summary>
+            public Bound<T> With(global::Demo.CalcLexer.Problem problem) =>
+                new Bound<T>(HasValue, HasErrors || problem.IsError, _value, Concat(_problems, new[] { problem }));
+
+            /// <summary>The same, with <paramref name="problems"/> after its own, in order.</summary>
+            public Bound<T> With(global::System.Collections.Generic.IEnumerable<global::Demo.CalcLexer.Problem> problems)
+            {
+                var added = new global::System.Collections.Generic.List<global::Demo.CalcLexer.Problem>(problems);
+                return new Bound<T>(HasValue, HasErrors || added.Exists(problem => problem.IsError), _value, Concat(_problems, added));
+            }
+
+            /// <summary>
+            /// The same, with <paramref name="problems"/> before its own: for checks that ran
+            /// before it bound, so the problems stay in the order they were found.
+            /// </summary>
+            public Bound<T> After(global::System.Collections.Generic.IEnumerable<global::Demo.CalcLexer.Problem> problems)
+            {
+                var added = new global::System.Collections.Generic.List<global::Demo.CalcLexer.Problem>(problems);
+                return new Bound<T>(HasValue, HasErrors || added.Exists(problem => problem.IsError), _value, Concat(added, _problems));
+            }
+
+            /// <summary>
+            /// The same, with <paramref name="problems"/> after its own, when they hold no
+            /// error; with an error, it has no value: for checks of the value that fail it.
+            /// </summary>
+            public Bound<T> Unless(global::System.Collections.Generic.IEnumerable<global::Demo.CalcLexer.Problem> problems)
+            {
+                var added = new global::System.Collections.Generic.List<global::Demo.CalcLexer.Problem>(problems);
+                var fails = added.Exists(problem => problem.IsError);
+                return new Bound<T>(HasValue && !fails, HasErrors || fails, fails ? default! : _value, Concat(_problems, added));
+            }
+
+            /// <summary>The value, when there is one: Ok or recovered.</summary>
+            public bool TryGet(out T value)
+            {
+                value = _value;
+                return HasValue;
+            }
+
+            /// <summary>
+            /// The value, when it bound without errors. A boundary that keeps only such values,
+            /// such as a declaration that is dropped when any of its parts has an error, reads
+            /// its result with this; one that keeps recovered values reads it with <see cref="TryGet"/>.
+            /// </summary>
+            public bool TryGetWithoutErrors(out T value)
+            {
+                value = _value;
+                return HasValue && !HasErrors;
+            }
+
+            /// <summary>The value mapped by <paramref name="map"/>; the same problems, and no value when there is none.</summary>
+            public Bound<TResult> Select<TResult>(global::System.Func<T, TResult> map)
+                where TResult : notnull =>
+                new Bound<TResult>(HasValue, HasErrors, HasValue ? map(_value) : default!, _problems);
+
+            /// <summary>
+            /// Binds what depends on the value with <paramref name="bind"/>. The result has the
+            /// problems of both, and a value when both have one. Without a value, <paramref name="bind"/>
+            /// doesn't run: bind independent parts before composing them.
+            /// </summary>
+            public Bound<TNext> SelectMany<TNext>(global::System.Func<T, Bound<TNext>> bind)
+                where TNext : notnull =>
+                SelectMany(bind, (_, next) => next);
+
+            /// <inheritdoc cref="SelectMany{TNext}"/>
+            public Bound<TResult> SelectMany<TNext, TResult>(global::System.Func<T, Bound<TNext>> bind, global::System.Func<T, TNext, TResult> result)
+                where TNext : notnull
+                where TResult : notnull
+            {
+                if (!HasValue)
+                {
+                    return new Bound<TResult>(false, HasErrors, default!, _problems);
+                }
+
+                var next = bind(_value);
+                return new Bound<TResult>(
+                    next.HasValue,
+                    HasErrors || next.HasErrors,
+                    next.HasValue ? result(_value, next._value) : default!,
+                    Concat(_problems, next._problems));
+            }
+
+            /// <summary>
+            /// This and <paramref name="other"/>, both bound already, joined by <paramref name="join"/>:
+            /// a value when both have one, and the problems of each, this one's first. Unlike
+            /// <see cref="SelectMany{TNext}"/>, the other's problems are kept when this has no value.
+            /// </summary>
+            public Bound<TResult> Zip<TOther, TResult>(Bound<TOther> other, global::System.Func<T, TOther, TResult> join)
+                where TOther : notnull
+                where TResult : notnull =>
+                new Bound<TResult>(
+                    HasValue && other.HasValue,
+                    HasErrors || other.HasErrors,
+                    HasValue && other.HasValue ? join(_value, other._value) : default!,
+                    Concat(_problems, other._problems));
+
+            /// <summary>The same value and state, without its problems: what a node that reads this one gets, since the problems are this one's to report.</summary>
+            public Bound<T> WithoutProblems() => new Bound<T>(HasValue, HasErrors, _value, null);
+
+            internal static global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? Concat(global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? first, global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? second)
+            {
+                if (first is not { Count: > 0 })
+                {
+                    return second;
+                }
+
+                if (second is not { Count: > 0 })
+                {
+                    return first;
+                }
+
+                var both = new global::System.Collections.Generic.List<global::Demo.CalcLexer.Problem>(first);
+                both.AddRange(second);
+                return both;
+            }
+
+            internal static Bound<T> Make(bool hasValue, bool hasErrors, T value, global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? problems) =>
+                new Bound<T>(hasValue, hasErrors, value, problems);
+
+            public override string ToString() =>
+                HasValue ? (HasErrors ? $"Recovered({_value})" : $"Ok({_value})") : HasErrors ? "Failed" : "Absent";
+        }
+
+        /// <summary>Makes a <see cref="Bound{T}"/> from a bind.</summary>
+        public static class Bound
+        {
+            /// <summary>A part that is there: Ok, or failed when its bind gave null.</summary>
+            public static Bound<T> From<T>(T? value)
+                where T : class =>
+                value is null ? Bound<T>.Failed : Bound<T>.Of(value);
+
+            /// <inheritdoc cref="From{T}(T)"/>
+            public static Bound<T> From<T>(T? value)
+                where T : struct =>
+                value is { } bound ? Bound<T>.Of(bound) : Bound<T>.Failed;
+
+            /// <summary>Binds a part when the text has it; absent when <paramref name="syntax"/> is null.</summary>
+            public static Bound<T> Optional<TSyntax, T>(TSyntax? syntax, global::System.Func<TSyntax, T?> bind)
+                where TSyntax : class
+                where T : class =>
+                syntax is null ? Bound<T>.Absent : From(bind(syntax));
+
+            /// <inheritdoc cref="Optional{TSyntax, T}(TSyntax, global::System.Func{TSyntax, T})"/>
+            public static Bound<T> Optional<TSyntax, T>(TSyntax? syntax, global::System.Func<TSyntax, T?> bind)
+                where TSyntax : class
+                where T : struct =>
+                syntax is null ? Bound<T>.Absent : From(bind(syntax));
+
+            /// <summary>
+            /// Binds every item, so each finds its problems, and gives their values in order. It
+            /// has the problems of every item, and a value when every item has one.
+            /// </summary>
+            public static Bound<global::System.Collections.Generic.IReadOnlyList<T>> All<TItem, T>(global::System.Collections.Generic.IEnumerable<TItem> items, global::System.Func<TItem, Bound<T>> bind)
+                where T : notnull
+            {
+                var values = new global::System.Collections.Generic.List<T>();
+                var hasValue = true;
+                var hasErrors = false;
+                global::System.Collections.Generic.IReadOnlyList<global::Demo.CalcLexer.Problem>? problems = null;
+                foreach (var item in items)
+                {
+                    var part = bind(item);
+                    hasErrors |= part.HasErrors;
+                    problems = Bound<T>.Concat(problems, part.Problems);
+                    if (part.TryGet(out var value))
+                    {
+                        values.Add(value);
+                    }
+                    else
+                    {
+                        hasValue = false;
+                    }
+                }
+
+                return Bound<global::System.Collections.Generic.IReadOnlyList<T>>.Make(hasValue, hasErrors, hasValue ? values : default!, problems);
+            }
         }
     }
 }

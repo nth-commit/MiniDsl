@@ -81,6 +81,12 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor UnusedBrackets = new DiagnosticDescriptor(
             "PG018", "Brackets unused", "Brackets does nothing, since the generator doesn't write Lex: {0}", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor LexUnwritten = new DiagnosticDescriptor(
+            "PG019", "Lex unwritten", "{0} doesn't write Lex, and the generator can't: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor EscapedLiteral = new DiagnosticDescriptor(
+            "PG020", "Backslash in a literal", "{0} quotes {1}, which holds {2}: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\\'.", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor GrammarNotFound = new DiagnosticDescriptor(
             "PG001", "Grammar not found", "No AdditionalFiles item is named '{0}'", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -116,6 +122,14 @@ namespace MiniDsl
 
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
+            // The attributes are internal to each compilation, and embedded, so two assemblies that
+            // see each other's internals don't clash.
+            context.RegisterPostInitializationOutput(post =>
+            {
+                post.AddEmbeddedAttributeDefinition();
+                post.AddSource("MiniDslAttributes.g.cs", SharedTypes.Attributes);
+            });
+
             var lexers = context.SyntaxProvider.ForAttributeWithMetadataName(
                 LexerAttributeName,
                 (node, _) => node is ClassDeclarationSyntax,
@@ -300,6 +314,12 @@ namespace MiniDsl
 
             if (lexes)
             {
+                foreach (var (production, literal, escape) in Escapes(file))
+                {
+                    var at = target.GrammarText is null ? LiteralLocation(grammar, production, literal) : null;
+                    context.ReportDiagnostic(Diagnostic.Create(EscapedLiteral, at ?? location, production, literal, escape));
+                }
+
                 // The generator writes Lex when the grammar says how to read every terminal, and the
                 // class doesn't write it.
                 var brackets = target.Brackets.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToImmutableArray();
@@ -318,9 +338,15 @@ namespace MiniDsl
                 var lex = target.WritesLex
                     ? LexPlan.Written
                     : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds, brackets);
-                if (brackets.Length > 0 && (target.WritesLex || lex.Unwritten != null))
+                if (brackets.Length > 0 && target.WritesLex)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(UnusedBrackets, location, target.WritesLex ? $"{target.ClassName} writes it" : lex.Unwritten));
+                    context.ReportDiagnostic(Diagnostic.Create(UnusedBrackets, location, $"{target.ClassName} writes it"));
+                }
+
+                // The class must write Lex, and C# says only that it hasn't (CS8795); this says why the generator can't.
+                if (lex.Unwritten != null)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(LexUnwritten, location, target.ClassName, lex.Unwritten));
                 }
 
                 var tokens = new Emitter(target, file, syntactic, kinds, null, null, grammarText: grammar.Text, lex: lex).Emit();
@@ -392,6 +418,36 @@ namespace MiniDsl
 
             var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep).Emit();
             context.AddSource($"{target.ClassName}.{(parses ? "Parser" : "Compiler")}.g.cs", SourceText.From(source, Encoding.UTF8));
+        }
+
+        /// <summary>
+        /// The literals that look like they hold a C-style escape, <c>\\</c>, <c>\"</c> or <c>\'</c>,
+        /// which W3C EBNF reads as a backslash and the character after it: each production's, in
+        /// the order of their names, and each literal once.
+        /// </summary>
+        private static IEnumerable<(string Production, string Literal, string Escape)> Escapes(GrammarFile file) =>
+            from production in file.Productions.Keys.OrderBy(p => p, StringComparer.Ordinal)
+            from literal in Emitter.Quoted(file, new[] { production })
+            let escape = new[] { @"\\", @"\""", @"\'" }.FirstOrDefault(e => literal.Contains(e))
+            where escape != null
+            select (production, literal.Contains("'") ? "\"" + literal + "\"" : "'" + literal + "'", escape);
+
+        /// <summary>
+        /// Where the grammar file quotes <paramref name="literal"/>, as written with its quotes: the
+        /// first time after the start of <paramref name="production"/>; null when it can't be found.
+        /// </summary>
+        private static Location? LiteralLocation(GrammarText grammar, string production, string literal)
+        {
+            var definition = System.Text.RegularExpressions.Regex.Match(
+                grammar.Text, @"(?m)^[ \t]*" + System.Text.RegularExpressions.Regex.Escape(production) + @"[ \t]*::=");
+            var at = definition.Success ? grammar.Text.IndexOf(literal, definition.Index, StringComparison.Ordinal) : -1;
+            if (at < 0)
+            {
+                return null;
+            }
+
+            var span = new TextSpan(at, literal.Length);
+            return Location.Create(grammar.Path, span, SourceText.From(grammar.Text).Lines.GetLinePositionSpan(span));
         }
 
         /// <summary>An attribute as it is written: [GeneratedParser].</summary>

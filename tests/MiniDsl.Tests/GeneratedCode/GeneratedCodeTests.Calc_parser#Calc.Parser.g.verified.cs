@@ -104,7 +104,7 @@ namespace Demo
         public abstract class Element
         {
             /// <summary>Where the element is in the input.</summary>
-            public abstract global::MiniDsl.Span Span { get; }
+            public abstract global::Demo.CalcLexer.Span Span { get; }
         }
 
         /// <summary>A token, and the terminal it was read as; null in an error node.</summary>
@@ -120,7 +120,7 @@ namespace Demo
 
             public string? Terminal { get; }
 
-            public override global::MiniDsl.Span Span => Token.Span;
+            public override global::Demo.CalcLexer.Span Span => Token.Span;
 
             public override string ToString() => Describe(Token);
         }
@@ -128,9 +128,9 @@ namespace Demo
         /// <summary>A production, with the tokens and productions it read, in order.</summary>
         public sealed class Node : Element
         {
-            private readonly global::MiniDsl.Span _span;
+            private readonly global::Demo.CalcLexer.Span _span;
 
-            public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, global::MiniDsl.Span span)
+            public Node(Kind kind, global::System.Collections.Generic.IReadOnlyList<Element> children, global::Demo.CalcLexer.Span span)
             {
                 Kind = kind;
                 Children = children;
@@ -141,7 +141,7 @@ namespace Demo
 
             public global::System.Collections.Generic.IReadOnlyList<Element> Children { get; }
 
-            public override global::MiniDsl.Span Span => _span;
+            public override global::Demo.CalcLexer.Span Span => _span;
 
             /// <summary>The first child token read as <paramref name="terminal"/>.</summary>
             public Leaf? Find(string terminal)
@@ -284,7 +284,7 @@ namespace Demo
         /// <summary>A syntax error: "Expected ..., found ...", at a span of the text.</summary>
         public sealed class Diagnostic
         {
-            public Diagnostic(global::MiniDsl.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
+            public Diagnostic(global::Demo.CalcLexer.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
             {
                 Span = span;
                 Message = message;
@@ -297,7 +297,7 @@ namespace Demo
             }
 
             /// <summary>Where the error is in the input.</summary>
-            public global::MiniDsl.Span Span { get; }
+            public global::Demo.CalcLexer.Span Span { get; }
 
             public string Message { get; }
 
@@ -330,7 +330,7 @@ namespace Demo
                 new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner) { Path = Path };
 
             /// <summary>The error with another message, at <paramref name="span"/>.</summary>
-            public Diagnostic With(global::MiniDsl.Span span, string message) =>
+            public Diagnostic With(global::Demo.CalcLexer.Span span, string message) =>
                 new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner) { Path = Path };
 
             public override string ToString() => $"{Span}: {Message}";
@@ -360,7 +360,7 @@ namespace Demo
         /// Lexes <paramref name="text"/> with CalcLexer, which reports what it can't
         /// read in <paramref name="problems"/>, then parses the tokens.
         /// </summary>
-        public static Result Parse(string text, global::MiniDsl.Problems problems) => Parse(global::Demo.CalcLexer.Lex(text, problems));
+        public static Result Parse(string text, global::Demo.CalcLexer.Problems problems) => Parse(global::Demo.CalcLexer.Lex(text, problems));
 
         /// <summary>
         /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -370,7 +370,7 @@ namespace Demo
         /// </summary>
         public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
         {
-            var tokens = global::Demo.CalcLexer.Lex(text, new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical });
+            var tokens = global::Demo.CalcLexer.Lex(text, new global::Demo.CalcLexer.Problems { Stage = global::Demo.CalcLexer.Stage.Lexical });
             var index = 0;
             while (index < tokens.Count - 1
                 && (tokens[index].Span.Start < offset || Matches(tokens[index], "NEWLINE") || Matches(tokens[index], "INDENT") || Matches(tokens[index], "DEDENT")))
@@ -484,7 +484,7 @@ namespace Demo
             public string Text => Leaf.Token.Text;
 
             /// <summary>Where the token is in the input.</summary>
-            public global::MiniDsl.Span Span => Leaf.Token.Span;
+            public global::Demo.CalcLexer.Span Span => Leaf.Token.Span;
 
             public override string ToString() => Text;
         }
@@ -508,7 +508,7 @@ namespace Demo
             public string Text => Leaf.Token.Text;
 
             /// <summary>Where the token is in the input.</summary>
-            public global::MiniDsl.Span Span => Leaf.Token.Span;
+            public global::Demo.CalcLexer.Span Span => Leaf.Token.Span;
 
             public override string ToString() => Text;
         }
@@ -949,7 +949,7 @@ namespace Demo
                     }
                 }
 
-                return new Node(kind, children, start is { } s ? global::MiniDsl.Span.FromBounds(s, end) : new global::MiniDsl.Span(EndOfPrevious(from), 0));
+                return new Node(kind, children, start is { } s ? global::Demo.CalcLexer.Span.FromBounds(s, end) : new global::Demo.CalcLexer.Span(EndOfPrevious(from), 0));
             }
 
             /// <summary>
@@ -1193,12 +1193,12 @@ namespace Demo
                 }
 
                 var token = _tokens[failure.Index];
-                global::MiniDsl.Span span;
+                global::Demo.CalcLexer.Span span;
                 string found;
                 if (Matches(token, "INDENT") && failure.Expected != EndOfLine)
                 {
                     // The line ended before what was expected; the indented line after it isn't the mistake.
-                    (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), EndOfLine);
+                    (span, found) = (new global::Demo.CalcLexer.Span(EndOfPrevious(failure.Index), 0), EndOfLine);
                 }
                 else if (Matches(token, "INDENT"))
                 {
@@ -1208,7 +1208,7 @@ namespace Demo
                 }
                 else if (IsLayout(token))
                 {
-                    (span, found) = (new global::MiniDsl.Span(EndOfPrevious(failure.Index), 0), Describe(token));
+                    (span, found) = (new global::Demo.CalcLexer.Span(EndOfPrevious(failure.Index), 0), Describe(token));
                 }
                 else
                 {
@@ -1244,7 +1244,7 @@ namespace Demo
                 if (into.Count == mark + 1 && into[mark] is Node line)
                 {
                     var children = new global::System.Collections.Generic.List<Element>(line.Children) { node };
-                    into[mark] = new Node(line.Kind, children, global::MiniDsl.Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
+                    into[mark] = new Node(line.Kind, children, global::Demo.CalcLexer.Span.FromBounds(line.Span.Start, global::System.Math.Max(line.Span.End, node.Span.End)));
                 }
                 else
                 {

@@ -30,11 +30,6 @@
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
-  <!-- The server reads what a compile gives with MiniDsl.Runtime's types, such as Problem and Span. -->
-  <ItemGroup>
-    <ProjectReference Include="../MiniDsl.Runtime/MiniDsl.Runtime.csproj" />
-  </ItemGroup>
-
   <ItemGroup>
     <PackageReference Include="OmniSharp.Extensions.LanguageServer" />
     <PackageReference Include="Nerdbank.GitVersioning" PrivateAssets="all" />

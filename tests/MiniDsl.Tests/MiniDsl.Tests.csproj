@@ -19,8 +19,6 @@
   <ItemGroup>
     <!-- The tests run the generator on grammars of their own. -->
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" />
-    <!-- The types generated code uses, which the test compilations reference. -->
-    <ProjectReference Include="../../src/MiniDsl.Runtime/MiniDsl.Runtime.csproj" />
     <!-- The calculator sample, built with the generator, run as a program. -->
     <ProjectReference Include="../../samples/Calc/Calc.csproj" />
   </ItemGroup>

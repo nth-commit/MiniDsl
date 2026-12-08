@@ -5,7 +5,7 @@
     grammar, as a source generator. A class marked [GeneratedLexer("x.ebnf")] gets the token types
     for the grammar in AdditionalFiles named x.ebnf, a class marked [GeneratedParser(typeof(XLexer))]
     the parser, and a class marked [GeneratedCompiler(typeof(XParser))] Compile. The generated code depends on the base class
-    library and MiniDsl.Runtime, the types the stages share. The generator runs inside the
+    library alone: the generator writes the types the stages share into the lexer and compiler. The generator runs inside the
     C# compiler, so it targets netstandard2.0 and carries no dependencies beyond Roslyn.
   -->
 
@@ -19,8 +19,7 @@
   </PropertyGroup>
 
   <!--
-    The package: the generator as an analyzer, with a dependency on the MiniDsl.Runtime package,
-    which a consumer references and runs with. dotnet pack src/MiniDsl puts it in bin/<Configuration>.
+    The package: the generator as an analyzer, with no dependencies. dotnet pack src/MiniDsl puts it in bin/<Configuration>.
   -->
   <PropertyGroup>
     <IsPackable>true</IsPackable>
@@ -40,14 +39,6 @@
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
     <None Include="$(OutputPath)$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!--
-      The package's one dependency: generated code needs the runtime. The generator itself uses
-      none of its types, but NuGet makes a dependency only of a reference to its assembly.
-    -->
-    <ProjectReference Include="../MiniDsl.Runtime/MiniDsl.Runtime.csproj" />
   </ItemGroup>
 
   <ItemGroup>

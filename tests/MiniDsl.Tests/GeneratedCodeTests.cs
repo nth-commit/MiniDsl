@@ -78,15 +78,18 @@ namespace MiniDsl.Tests
                 [MiniDsl.GeneratedCompiler(typeof(Calc), Binds = typeof(string), BindingUnits = new[] { "File", "Line" })]
                 internal static partial class CalcCompiler
                 {
-                    private static partial global::MiniDsl.Bound<string> Process(BindingUnit unit, Binding binding) => global::MiniDsl.Bound<string>.Absent;
+                    private static partial Bound<string> Process(BindingUnit unit, Binding binding) => Bound<string>.Absent;
                 }
             }
             """;
 
-        /// <summary>The lexer's token types, Matches and the Lex hook.</summary>
+        /// <summary>
+        /// The lexer's token types, Matches, the Lex hook and the types every stage shares; and
+        /// the attributes, which every compilation gets.
+        /// </summary>
         [Fact]
         public Task Calc_lexer() =>
-            VerifyGenerated(new[] { CalcLexerClass }, "calc.ebnf", Calc, compiles: true);
+            VerifyGenerated(new[] { CalcLexerClass }, "calc.ebnf", Calc, compiles: true, attributes: true);
 
         /// <summary>The lexer, with the Lex the generator writes from the grammar's lexical productions.</summary>
         [Fact]
@@ -131,7 +134,8 @@ namespace MiniDsl.Tests
 
         /// <param name="compiles">Whether the source and the generated code compile on their own, which the test checks.</param>
         /// <param name="skip">The starts of the names of generated files other tests keep.</param>
-        private static Task VerifyGenerated(string[] sources, string grammarName, string grammar, bool compiles, string[]? skip = null)
+        /// <param name="attributes">Whether to keep the attributes the generator adds to every compilation, which one test keeps.</param>
+        private static Task VerifyGenerated(string[] sources, string grammarName, string grammar, bool compiles, string[]? skip = null, bool attributes = false)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             var compilation = CSharpCompilation.Create(
@@ -154,6 +158,7 @@ namespace MiniDsl.Tests
 
             var targets = result.GeneratedSources
                 .Where(s => skip == null || !skip.Any(start => s.HintName.StartsWith(start, System.StringComparison.Ordinal)))
+                .Where(s => attributes || !(s.HintName.StartsWith("MiniDslAttributes.", System.StringComparison.Ordinal) || s.HintName.StartsWith("Microsoft.CodeAnalysis.", System.StringComparison.Ordinal)))
                 .OrderBy(s => s.HintName, System.StringComparer.Ordinal)
                 .Select(s => new Target("cs", s.SourceText.ToString(), Path.GetFileNameWithoutExtension(s.HintName)));
             // A lexer keeps the generator's version, which changes with each commit.

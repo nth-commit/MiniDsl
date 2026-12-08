@@ -16,7 +16,7 @@ namespace MiniDsl
     /// <see cref="Unwritten"/> says why it can't, the class writes it.
     /// </summary>
     /// <param name="Terminals">The terminals' patterns, in the order of the attribute's Terminals.</param>
-    /// <param name="Unwritten">Why the generator can't write Lex; null when it does.</param>
+    /// <param name="Unwritten">Why the generator can't write Lex, every reason, joined; null when it does.</param>
     /// <param name="Newline">Whether the lexer makes NEWLINE tokens.</param>
     /// <param name="Layout">Whether the lexer makes INDENT and DEDENT tokens from the lines' indentation, as well as NEWLINE.</param>
     /// <param name="Brackets">The pairs of brackets inside which a line break is only space, each an opening and a closing character.</param>
@@ -30,11 +30,13 @@ namespace MiniDsl
     /// Turns a terminal's lexical production into a .NET regular expression, with the helper
     /// productions it refers to written in place: <c>[a-z]</c> and <c>#x20</c> become character
     /// classes, a literal its escaped text, and <c>?</c>, <c>*</c>, <c>+</c> and <c>|</c> their own.
+    /// <c>a - b</c> matches what <c>a</c> matches unless <c>b</c> matches the same text.
     /// </summary>
     /// <remarks>
     /// A pattern matches as .NET does: a choice takes the first option that leads to a match, and
-    /// a repetition takes as many as it can. A lexical production can't refer to itself, since a
-    /// pattern can't.
+    /// a repetition takes as many as it can. In <c>a - b</c>, <c>a</c> keeps the first match .NET
+    /// finds for it: when <c>b</c> matches that, the exception fails, and doesn't try a shorter
+    /// match of <c>a</c>. A lexical production can't refer to itself, since a pattern can't.
     /// </remarks>
     internal static class Patterns
     {
@@ -44,11 +46,13 @@ namespace MiniDsl
         /// </summary>
         public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds, ImmutableArray<string> brackets)
         {
+            // Every reason, so a grammar can be fixed in one go.
+            var reasons = new List<string>();
             var layout = terminals.Any(t => t is "INDENT" or "DEDENT");
             var unlisted = new[] { "INDENT", "DEDENT", "NEWLINE" }.Where(t => !terminals.Contains(t)).ToList();
             if (layout && unlisted.Count > 0)
             {
-                return Unwritten($"it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list {string.Join(" or ", unlisted)}");
+                reasons.Add($"it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list {string.Join(" or ", unlisted)}");
             }
 
             var patterns = ImmutableArray.CreateBuilder<TerminalPattern>();
@@ -56,90 +60,102 @@ namespace MiniDsl
             {
                 if (!file.Productions.TryGetValue(terminal, out var production))
                 {
-                    return Unwritten($"the grammar has no production for the terminal {terminal}");
+                    reasons.Add($"the grammar has no production for the terminal {terminal}");
+                    continue;
                 }
 
-                var path = new List<string> { terminal };
-                if (Pattern(production, file, path, out var reason) is not { } pattern)
+                var found = new List<string>();
+                var groups = 0;
+                if (Pattern(production, file, new List<string> { terminal }, found, ref groups) is { } pattern)
                 {
-                    return Unwritten($"the terminal {terminal}'s production {reason}");
+                    patterns.Add(new TerminalPattern(kinds[terminal], pattern));
                 }
 
-                patterns.Add(new TerminalPattern(kinds[terminal], pattern));
+                reasons.AddRange(found.Distinct(StringComparer.Ordinal).Select(r => $"the terminal {terminal}'s production {r}"));
             }
 
-            return new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout, brackets);
-
-            static LexPlan Unwritten(string reason) => new LexPlan(ImmutableArray<TerminalPattern>.Empty, reason, false, false, ImmutableArray<string>.Empty);
+            return reasons.Count > 0
+                ? new LexPlan(ImmutableArray<TerminalPattern>.Empty, string.Join("; ", reasons), false, false, ImmutableArray<string>.Empty)
+                : new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout, brackets);
         }
 
-        /// <summary>The pattern of <paramref name="node"/>; null, with the reason, when it has none.</summary>
+        /// <summary>The pattern of <paramref name="node"/>; null, with the reasons in <paramref name="reasons"/>, when it has none.</summary>
         /// <param name="path">The productions being written, outermost first: a reference to one of them is a cycle.</param>
-        private static string? Pattern(GrammarNode node, GrammarFile file, List<string> path, out string reason)
+        /// <param name="groups">How many exceptions the terminal's pattern has so far, which name their groups.</param>
+        private static string? Pattern(GrammarNode node, GrammarFile file, List<string> path, List<string> reasons, ref int groups)
         {
-            reason = "";
             switch (node)
             {
                 case Literal literal:
                     return Regex.Escape(literal.Text);
 
                 case CharacterClass c:
-                    return Class(c.Text, out reason);
+                    return Class(c.Text, reasons);
 
                 case Sequence sequence:
                     var items = new StringBuilder();
+                    var whole = true;
                     foreach (var item in sequence.Items)
                     {
-                        if (Pattern(item, file, path, out reason) is not { } part)
+                        if (Pattern(item, file, path, reasons, ref groups) is { } part)
                         {
-                            return null;
+                            items.Append(Group(item, part));
                         }
-
-                        items.Append(Group(item, part));
+                        else
+                        {
+                            whole = false;
+                        }
                     }
 
-                    return items.ToString();
+                    return whole ? items.ToString() : null;
 
                 case Alternatives alternatives:
-                    var options = new List<string>();
+                    var options = new List<string?>();
                     foreach (var option in alternatives.Options)
                     {
-                        if (Pattern(option, file, path, out reason) is not { } part)
-                        {
-                            return null;
-                        }
-
-                        options.Add(part);
+                        options.Add(Pattern(option, file, path, reasons, ref groups));
                     }
 
-                    return string.Join("|", options);
+                    return options.All(o => o != null) ? string.Join("|", options) : null;
+
+                case Except except:
+                    // What the item matches, kept in a group, unless the excluded pattern matches
+                    // that same text: matches it and ends where the item does, which the rest of the
+                    // text after each shows. The cheap test, that the excluded pattern matches here
+                    // at all, comes first, so the rest of the text is read only when it does.
+                    var n = ++groups;
+                    var kept = Pattern(except.Item, file, path, reasons, ref groups);
+                    var excluded = Pattern(except.Excluded, file, path, reasons, ref groups);
+                    return kept is null || excluded is null
+                        ? null
+                        : $@"(?=(?<x{n}>{kept}))(?!(?=(?:{excluded}))(?=\k<x{n}>(?<r{n}>[\s\S]*))(?:{excluded})\k<r{n}>\z)\k<x{n}>";
 
                 case Optional optional:
-                    return Pattern(optional.Item, file, path, out reason) is { } inner ? Atom(inner) + "?" : null;
+                    return Pattern(optional.Item, file, path, reasons, ref groups) is { } inner ? Atom(inner) + "?" : null;
 
                 case Repeat repeat:
-                    return Pattern(repeat.Item, file, path, out reason) is { } repeated ? Atom(repeated) + (repeat.AtLeastOnce ? "+" : "*") : null;
+                    return Pattern(repeat.Item, file, path, reasons, ref groups) is { } repeated ? Atom(repeated) + (repeat.AtLeastOnce ? "+" : "*") : null;
 
                 case Reference reference:
                     if (path.Contains(reference.Name))
                     {
-                        reason = $"refers to itself, through {string.Join(" > ", path.SkipWhile(p => p != reference.Name).Append(reference.Name))}";
+                        reasons.Add($"refers to itself, through {string.Join(" > ", path.SkipWhile(p => p != reference.Name).Append(reference.Name))}");
                         return null;
                     }
 
                     if (!file.Productions.TryGetValue(reference.Name, out var production))
                     {
-                        reason = $"refers to {reference.Name}, which the grammar doesn't define";
+                        reasons.Add($"refers to {reference.Name}, which the grammar doesn't define");
                         return null;
                     }
 
                     path.Add(reference.Name);
-                    var referred = Pattern(production, file, path, out reason);
+                    var referred = Pattern(production, file, path, reasons, ref groups);
                     path.RemoveAt(path.Count - 1);
                     return referred is null ? null : "(?:" + referred + ")";
 
                 default:
-                    reason = "holds something a pattern can't";
+                    reasons.Add("holds something a pattern can't");
                     return null;
             }
         }
@@ -216,12 +232,11 @@ namespace MiniDsl
         /// A W3C character class, <c>[a-z]</c>, <c>[^"#xA]</c> or <c>#x20</c>, as a .NET one. Each
         /// character is written as <c>\uXXXX</c>, so none means anything to .NET.
         /// </summary>
-        private static string? Class(string text, out string reason)
+        private static string? Class(string text, List<string> reasons)
         {
-            reason = "";
             if (text[0] == '#')
             {
-                return Character(text, 0, out _, out reason) is { } single ? single : null;
+                return Character(text, 0, out _, reasons) is { } single ? single : null;
             }
 
             var result = new StringBuilder("[");
@@ -234,7 +249,7 @@ namespace MiniDsl
 
             while (i < text.Length - 1)
             {
-                if (Character(text, i, out i, out reason) is not { } from)
+                if (Character(text, i, out i, reasons) is not { } from)
                 {
                     return null;
                 }
@@ -242,7 +257,7 @@ namespace MiniDsl
                 result.Append(from);
                 if (i < text.Length - 2 && text[i] == '-')
                 {
-                    if (Character(text, i + 1, out i, out reason) is not { } to)
+                    if (Character(text, i + 1, out i, reasons) is not { } to)
                     {
                         return null;
                     }
@@ -255,9 +270,8 @@ namespace MiniDsl
         }
 
         /// <summary>The character at <paramref name="at"/>, a letter or <c>#xN</c>, as <c>\uXXXX</c>.</summary>
-        private static string? Character(string text, int at, out int next, out string reason)
+        private static string? Character(string text, int at, out int next, List<string> reasons)
         {
-            reason = "";
             int code;
             if (text[at] == '#' && at + 2 < text.Length && text[at + 1] == 'x' && Uri.IsHexDigit(text[at + 2]))
             {
@@ -277,7 +291,7 @@ namespace MiniDsl
 
             if (code > 0xFFFF)
             {
-                reason = $"holds #x{code:X}, past the characters a .NET pattern reads one by one";
+                reasons.Add($"holds #x{code:X}, past the characters a .NET pattern reads one by one");
                 return null;
             }
 
