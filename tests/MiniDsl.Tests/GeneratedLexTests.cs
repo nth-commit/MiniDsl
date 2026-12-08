@@ -47,7 +47,37 @@ namespace MiniDsl.Tests
 
                     LEX
                 }
+
+                PARSER
             }
+            """;
+
+        /// <summary>A grammar of names, each with a block of names indented under it.</summary>
+        private const string Outline = """
+            File  ::= Item ( NEWLINE Item )*
+            Item  ::= Name Block?
+            Block ::= INDENT Item ( NEWLINE Item )* DEDENT
+
+            Name  ::= [a-z]+
+            """;
+
+        private const string OutlineTerminals = "\"Name\", \"NEWLINE\", \"INDENT\", \"DEDENT\"";
+
+        /// <summary>A parser of the outline, with Check, which gives what it reports.</summary>
+        private const string OutlineParser = """
+            [GeneratedParser(typeof(DemoLexer))]
+                public static partial class DemoParser
+                {
+                    private static partial string? ExpectedLabel(Expectation at) => null;
+                    private static partial string? FoundLabel(DemoLexer.Token token) => null;
+
+                    public static string Check(string text)
+                    {
+                        var problems = new Problems();
+                        var diagnostics = Parse(text, problems).Diagnostics.Select(d => d.ToString());
+                        return string.Join(" | ", problems.Reported.Select(p => $"{p.Span}: {p.Message}").Concat(diagnostics));
+                    }
+                }
             """;
 
         private const string Terminals = "\"Name\", \"Number\", \"String\", \"NEWLINE\"";
@@ -134,7 +164,8 @@ namespace MiniDsl.Tests
         /// </summary>
         [Theory]
         [InlineData(Terminals + ", \"Word\"", "", "the grammar has no production for the terminal Word")]
-        [InlineData(Terminals + ", \"INDENT\"", "", "the generator doesn't make INDENT tokens yet")]
+        [InlineData(Terminals + ", \"INDENT\"", "", "it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list DEDENT")]
+        [InlineData("\"Name\", \"Number\", \"String\", \"INDENT\", \"DEDENT\"", "List ::= Item+\n", "it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list NEWLINE")]
         [InlineData(Terminals, "Digit ::= Digit2\n", "the terminal Name's production refers to Digit2, which the grammar doesn't define")]
         [InlineData(Terminals, "Letter ::= [a-z] Letter?\n", "the terminal Name's production refers to itself, through Letter &gt; Letter")]
         [InlineData(Terminals, "String ::= #x1F600\n", "the terminal String's production holds #x1F600, past the characters a .NET pattern reads one by one")]
@@ -157,6 +188,52 @@ namespace MiniDsl.Tests
             Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "CS8795");
         }
 
+        /// <summary>
+        /// A line indented deeper than the one before opens a block with INDENT, in place of
+        /// NEWLINE. A line less indented closes blocks with DEDENT, before its NEWLINE, and the end
+        /// of the file closes the rest.
+        /// </summary>
+        [Fact]
+        public void Opens_and_closes_blocks_by_indentation()
+        {
+            Assert.Equal(
+                "Name 'a' 0 | Indent '' 4 | Name 'b' 4 | Indent '' 10 | Name 'c' 10 | Dedent '' 11 | Newline '\\n' 11 | Name 'd' 14 | "
+                    + "Dedent '' 15 | Newline '\\n' 15 | Name 'e' 16 | Indent '' 20 | Name 'f' 20 | Dedent '' 21 | EndOfFile '' 21",
+                Show("a\n  b\n    c\n  d\ne\n  f", OutlineTerminals, Outline));
+        }
+
+        /// <summary>A blank line, or one of spaces, opens and closes nothing.</summary>
+        [Fact]
+        public void Skips_blank_lines_in_layout()
+        {
+            Assert.Equal(
+                "Name 'a' 0 | Indent '' 12 | Name 'b' 12 | Dedent '' 13 | EndOfFile '' 13",
+                Show("a\n\n      \n  b", OutlineTerminals, Outline));
+        }
+
+        /// <summary>A line whose layout can't be read is reported, and gets an Error token so the parser doesn't report it again.</summary>
+        [Theory]
+        [InlineData("  a", "Name 'a' 2 | EndOfFile '' 3 | 0: The first line must not be indented")]
+        [InlineData("a\n\tb", "Name 'a' 0 | Indent '' 3 | Error '' 3 | Name 'b' 3 | Dedent '' 4 | EndOfFile '' 4 | 2: Indent with spaces, not tabs")]
+        [InlineData(
+            "a\n    b\n  c",
+            "Name 'a' 0 | Indent '' 6 | Name 'b' 6 | Dedent '' 7 | Newline '\\n' 7 | Error '' 10 | Name 'c' 10 | EndOfFile '' 11 | 8: This line's indentation matches no enclosing line")]
+        public void Reports_layout_it_cannot_read(string text, string expected)
+        {
+            Assert.Equal(expected, Show(text, OutlineTerminals, Outline));
+        }
+
+        /// <summary>The parser reads the layout tokens as the grammar places them, and reports a line out of place once.</summary>
+        [Theory]
+        [InlineData("a\n  b\n    c\n  d\ne\n  f\n", "")]
+        [InlineData("a\n    b\n  c", "[8..10): This line's indentation matches no enclosing line")]
+        public void Parses_the_layout(string text, string expected)
+        {
+            var (compilation, diagnostics) = Generate(OutlineTerminals, Outline, "", OutlineParser);
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.Equal(expected, Invoke(compilation, "Demo.DemoParser", "Check", text));
+        }
+
         /// <summary>The problems after the tokens, for a test that reads them apart.</summary>
         private static string Reorder(string shown)
         {
@@ -172,7 +249,12 @@ namespace MiniDsl.Tests
         {
             var (compilation, diagnostics) = Generate(terminals, grammar, lex);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
+            return Invoke(compilation, "Demo.DemoLexer", "Show", text);
+        }
 
+        /// <summary>Runs a static method of the compiled code that takes the text and gives a string.</summary>
+        private static string Invoke(Compilation compilation, string type, string method, string text)
+        {
             using var stream = new MemoryStream();
             var emit = compilation.Emit(stream);
             Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
@@ -181,8 +263,8 @@ namespace MiniDsl.Tests
             try
             {
                 stream.Position = 0;
-                var show = context.LoadFromStream(stream).GetType("Demo.DemoLexer")!.GetMethod("Show")!;
-                return (string)show.Invoke(null, new object[] { text })!;
+                var run = context.LoadFromStream(stream).GetType(type)!.GetMethod(method)!;
+                return (string)run.Invoke(null, new object[] { text })!;
             }
             finally
             {
@@ -190,12 +272,12 @@ namespace MiniDsl.Tests
             }
         }
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string terminals, string grammar, string lex)
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string terminals, string grammar, string lex, string parser = "")
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
                 "Lexer",
-                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("LEX", lex), parse) },
+                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("LEX", lex).Replace("PARSER", parser), parse) },
                 TestReferences.Platform,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/demo.ebnf", grammar)), parse)

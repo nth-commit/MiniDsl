@@ -18,10 +18,11 @@ namespace MiniDsl
     /// <param name="Terminals">The terminals' patterns, in the order of the attribute's Terminals.</param>
     /// <param name="Unwritten">Why the generator can't write Lex; null when it does.</param>
     /// <param name="Newline">Whether the lexer makes NEWLINE tokens.</param>
-    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline)
+    /// <param name="Layout">Whether the lexer makes INDENT and DEDENT tokens from the lines' indentation, as well as NEWLINE.</param>
+    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout)
     {
         /// <summary>The plan for a class that writes Lex itself.</summary>
-        public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false);
+        public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false, false);
     }
 
     /// <summary>
@@ -42,13 +43,15 @@ namespace MiniDsl
         /// </summary>
         public static LexPlan Plan(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds)
         {
-            if (terminals.FirstOrDefault(t => t is "INDENT" or "DEDENT") is { } layout)
+            var layout = terminals.Any(t => t is "INDENT" or "DEDENT");
+            var unlisted = new[] { "INDENT", "DEDENT", "NEWLINE" }.Where(t => !terminals.Contains(t)).ToList();
+            if (layout && unlisted.Count > 0)
             {
-                return Unwritten($"the generator doesn't make {layout} tokens yet");
+                return Unwritten($"it makes INDENT, DEDENT and NEWLINE together, and the terminals don't list {string.Join(" or ", unlisted)}");
             }
 
             var patterns = ImmutableArray.CreateBuilder<TerminalPattern>();
-            foreach (var terminal in terminals.Where(t => t != "NEWLINE"))
+            foreach (var terminal in terminals.Where(t => t is not ("NEWLINE" or "INDENT" or "DEDENT")))
             {
                 if (!file.Productions.TryGetValue(terminal, out var production))
                 {
@@ -64,9 +67,9 @@ namespace MiniDsl
                 patterns.Add(new TerminalPattern(kinds[terminal], pattern));
             }
 
-            return new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"));
+            return new LexPlan(patterns.ToImmutable(), null, terminals.Contains("NEWLINE"), layout);
 
-            static LexPlan Unwritten(string reason) => new LexPlan(ImmutableArray<TerminalPattern>.Empty, reason, false);
+            static LexPlan Unwritten(string reason) => new LexPlan(ImmutableArray<TerminalPattern>.Empty, reason, false, false);
         }
 
         /// <summary>The pattern of <paramref name="node"/>; null, with the reason, when it has none.</summary>

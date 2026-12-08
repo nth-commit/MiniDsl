@@ -93,6 +93,26 @@ namespace MiniDsl.Tests
         public Task Calc_generated_lexer() =>
             VerifyGenerated(new[] { CalcWrittenLexerClass }, "calc.ebnf", Calc + "\nName   ::= [A-Za-z] [A-Za-z0-9]*\nNumber ::= [0-9]+ ( '.' [0-9]+ )?\n", compiles: true);
 
+        /// <summary>A lexer with layout: the Lex the generator writes makes INDENT and DEDENT from the lines' indentation.</summary>
+        [Fact]
+        public Task Outline_generated_lexer() =>
+            VerifyGenerated(
+                new[]
+                {
+                    """
+                    namespace Demo
+                    {
+                        [MiniDsl.GeneratedLexer("outline.ebnf", Terminals = new[] { "Name", "NEWLINE", "INDENT", "DEDENT" })]
+                        internal static partial class OutlineLexer
+                        {
+                        }
+                    }
+                    """,
+                },
+                "outline.ebnf",
+                "File  ::= Item ( NEWLINE Item )*\nItem  ::= Name Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName  ::= [a-z]+\n",
+                compiles: true);
+
         /// <summary>
         /// A small grammar, with a choice of productions, recovery by lines, a union for Line,
         /// and the types the compiler needs for unions.

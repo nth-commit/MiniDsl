@@ -387,7 +387,9 @@ namespace MiniDsl
         /// Lex, from the terminals' patterns: at each place the longest token, where a keyword or
         /// punctuation wins a tie with a terminal, and a terminal one with a terminal after it.
         /// Spaces, tabs and line breaks between tokens are skipped, and NEWLINE comes between
-        /// two lines that hold tokens.
+        /// two lines that hold tokens. With layout, a line indented deeper than the one before
+        /// it gets INDENT in place of NEWLINE, and one less indented a DEDENT for each block it
+        /// closes, before its NEWLINE.
         /// </summary>
         private void GeneratedLex()
         {
@@ -395,7 +397,57 @@ namespace MiniDsl
             var patterns = string.Join(",\n", _lex.Terminals.Select(t =>
                 $"    new {regex}({Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(@"\G(?:" + t.Pattern + ")", quote: true)}, global::System.Text.RegularExpressions.RegexOptions.CultureInvariant)"));
             var kinds = string.Join(", ", _lex.Terminals.Select(t => "TokenKind." + t.Kind));
-            var newline = _lex.Newline
+            var newline = _lex.Layout
+                ? """
+
+                        var lineStart = at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+                        var column = at - lineStart;
+                        if (tokens.Count == 0)
+                        {
+                            if (column > 0)
+                            {
+                                problems.Error(new global::MiniDsl.Span(lineStart, column), "The first line must not be indented");
+                            }
+                        }
+                        else if (lineBreak >= 0)
+                        {
+                            var tabbed = text.IndexOf('\t', lineStart, column) >= 0;
+                            if (tabbed)
+                            {
+                                problems.Error(new global::MiniDsl.Span(lineStart, column), "Indent with spaces, not tabs");
+                            }
+
+                            var misaligned = false;
+                            if (column > indents.Peek())
+                            {
+                                indents.Push(column);
+                                tokens.Add(new Token(TokenKind.Indent, "", new global::MiniDsl.Span(at, 0)));
+                            }
+                            else
+                            {
+                                while (column < indents.Peek())
+                                {
+                                    indents.Pop();
+                                    tokens.Add(new Token(TokenKind.Dedent, "", new global::MiniDsl.Span(lineBreak, 0)));
+                                }
+
+                                tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
+                                misaligned = column != indents.Peek();
+                                if (misaligned)
+                                {
+                                    problems.Error(new global::MiniDsl.Span(lineStart, column), "This line's indentation matches no enclosing line");
+                                }
+                            }
+
+                            // The line is reported: an Error token keeps the parser from reporting it again.
+                            if (tabbed || misaligned)
+                            {
+                                tokens.Add(new Token(TokenKind.Error, "", new global::MiniDsl.Span(at, 0)));
+                            }
+                        }
+
+                """
+                : _lex.Newline
                 ? """
 
                         if (lineBreak >= 0 && tokens.Count > 0)
@@ -403,6 +455,39 @@ namespace MiniDsl
                             tokens.Add(new Token(TokenKind.Newline, "\n", new global::MiniDsl.Span(lineBreak, 1)));
                         }
 
+                """
+                : "";
+            var indents = _lex.Layout
+                ? """
+
+
+                    // The indentation of each open block, the innermost last. The file's is 0.
+                    var indents = new global::System.Collections.Generic.Stack<int>();
+                    indents.Push(0);
+                """
+                : "";
+            var closes = _lex.Layout
+                ? """
+
+                    while (indents.Count > 1)
+                    {
+                        indents.Pop();
+                        tokens.Add(new Token(TokenKind.Dedent, "", new global::MiniDsl.Span(text.Length, 0)));
+                    }
+
+                """
+                : "";
+            var remarks = _lex.Layout
+                ? """
+
+                /// <remarks>
+                /// A token starts a line when a line break comes between it and the token before. A
+                /// line indented deeper than the open block opens a block, with INDENT. A line less
+                /// indented gets a DEDENT for each block it closes, and NEWLINE. Any other line gets
+                /// NEWLINE. The file's end closes the blocks still open. An indented first line is an
+                /// error. So are a tab in the indentation and an indentation that matches no open
+                /// block, and a line with either gets an Error token, so the parser doesn't report it again.
+                /// </remarks>
                 """
                 : "";
             Lines($$"""
@@ -421,11 +506,11 @@ namespace MiniDsl
                 /// tie with a terminal, and a terminal one with a terminal listed after it. Spaces, tabs
                 /// and line breaks between tokens are skipped. A run of characters nothing reads is
                 /// reported in <paramref name="problems"/> and given as an Error token.
-                /// </summary>
+                /// </summary>{{remarks}}
                 {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems)
                 {
                     var tokens = new global::System.Collections.Generic.List<Token>();
-                    var at = 0;
+                    var at = 0;{{indents}}
 
                     // The first line break since the last token, or -1.
                     var lineBreak = -1;
@@ -466,7 +551,7 @@ namespace MiniDsl
                         tokens.Add(new Token(kind, text.Substring(at, length), new global::MiniDsl.Span(at, length)));
                         at += length;
                     }
-
+                {{closes}}
                     tokens.Add(new Token(TokenKind.EndOfFile, "", new global::MiniDsl.Span(text.Length, 0)));
                     return tokens;
                 }
