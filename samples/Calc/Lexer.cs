@@ -5,7 +5,7 @@ namespace Calc
 {
     /// <summary>
     /// The calculator's lexer: the token types for calc.ebnf, and Lex, which splits a text into
-    /// words by spaces. <see cref="CalcGrammar"/> parses its tokens.
+    /// words by spaces. <see cref="CalcParser"/> parses its tokens.
     /// </summary>
     [GeneratedLexer("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
     public static partial class CalcLexer

@@ -7,8 +7,8 @@ using System.Text;
 namespace MiniDsl
 {
     /// <summary>
-    /// Writes the token types for one [GeneratedLexer] class, and for a [GeneratedParser] class
-    /// the parser as well: a predictive recursive-descent
+    /// Writes the token types for one [GeneratedLexer] class, <c>Compile</c> for a
+    /// [GeneratedCompiler] class, and for a [GeneratedParser] class the parser: a predictive recursive-descent
     /// parser that looks up to k tokens ahead, one method per production. It never backtracks:
     /// the generator writes no parser for a grammar with a choice that k tokens don't decide.
     /// </summary>
@@ -95,7 +95,10 @@ namespace MiniDsl
         private string Lexer => Token.Substring(0, Token.Length - ".Token".Length);
 
         /// <summary>The lexer's TokenKind, in full in a parser.</summary>
-        private string TokenKind => _target.IsParser ? Lexer + ".TokenKind" : "TokenKind";
+        private string TokenKind => _target.Stage > 0 ? Lexer + ".TokenKind" : "TokenKind";
+
+        /// <summary>The parser class, in full: a compiler calls its Parse and binds its views.</summary>
+        private string Parser => _target.Previous!;
 
         /// <summary>
         /// The productions that stand on lines of their own in each production, which the
@@ -132,22 +135,21 @@ namespace MiniDsl
 
             Line($"{_target.Modifiers} {_target.ClassName}");
             Open();
-            if (!_target.IsParser)
+            switch (_target.Stage)
             {
-                Tokens();
-                LexerMembers();
-            }
-            else
-            {
-                TokenTests();
-                Tree();
-                Views();
-                if (_target.IsCompiler)
-                {
+                case 0:
+                    Tokens();
+                    LexerMembers();
+                    break;
+                case 1:
+                    TokenTests();
+                    Tree();
+                    Views();
+                    Runtime();
+                    break;
+                default:
                     Compiler();
-                }
-
-                Runtime();
+                    break;
             }
 
             Close();
@@ -1265,7 +1267,9 @@ namespace MiniDsl
         /// </summary>
         private void Processing(string binds)
         {
-            var root = _start + "Syntax";
+            var root = $"{Parser}.{_start}Syntax";
+            var node = Parser + ".Node";
+            var kind = Parser + ".Kind";
             var context = _target.Context;
             var input = _target.Input;
             var inputParameter = input == null ? "" : $", {input} input";
@@ -1290,8 +1294,8 @@ namespace MiniDsl
                 """;
             var inputDoc = input == null ? "" : "/// <param name=\"input\">What <see cref=\"Prepare\"/> builds the context with, from outside the text.</param>\n";
             var prepared = context == null ? "" : $"Prepare(root{inputArgument})";
-            var isSection = _sweep == null ? "true" : KindTest(_sweep.Sections, misplaced: false);
-            var holdsSections = _sweep == null ? "true" : KindTest(_sweep.Holders, _sweep.MisplacedHolds);
+            var isSection = _sweep == null ? "true" : KindTest(kind, _sweep.Sections, misplaced: false);
+            var holdsSections = _sweep == null ? "true" : KindTest(kind, _sweep.Holders, _sweep.MisplacedHolds);
             Lines($$"""
                 /// <summary>
                 /// The binding of <paramref name="node"/>, as a switch over the views, with the
@@ -1300,7 +1304,7 @@ namespace MiniDsl
                 /// its parent binds, such as an expression inside a statement, gives Absent, and its
                 /// parent binds it directly, with its problems.
                 /// </summary>
-                private static partial global::MiniDsl.Bound<{{binds}}> Process(Syntax node, Binding binding);
+                private static partial global::MiniDsl.Bound<{{binds}}> Process({{Parser}}.Syntax node, Binding binding);
 
                 {{prepare}}/// <summary>
                 /// One binding of a tree with <see cref="Process"/>. A node binds the first time
@@ -1310,23 +1314,23 @@ namespace MiniDsl
                 /// </summary>
                 public sealed class Binding
                 {
-                    private readonly global::MiniDsl.Sections<Node> _sections = new global::MiniDsl.Sections<Node>();
+                    private readonly global::MiniDsl.Sections<{{node}}> _sections = new global::MiniDsl.Sections<{{node}}>();
 
-                    private readonly global::System.Collections.Generic.Dictionary<Node, global::MiniDsl.Section<Node, {{binds}}>> _byNode =
-                        new global::System.Collections.Generic.Dictionary<Node, global::MiniDsl.Section<Node, {{binds}}>>();
+                    private readonly global::System.Collections.Generic.Dictionary<{{node}}, global::MiniDsl.Section<{{node}}, {{binds}}>> _byNode =
+                        new global::System.Collections.Generic.Dictionary<{{node}}, global::MiniDsl.Section<{{node}}, {{binds}}>>();
 
                     /// <summary>The nodes in the order they were first read, which is the order their problems are reported in: a node's before those of the nodes it reads.</summary>
-                    private readonly global::System.Collections.Generic.List<Node> _read = new global::System.Collections.Generic.List<Node>();
+                    private readonly global::System.Collections.Generic.List<{{node}}> _read = new global::System.Collections.Generic.List<{{node}}>();
 
                     private readonly global::System.Collections.Generic.List<Reference> _references = new global::System.Collections.Generic.List<Reference>();
 
                     {{constructor}}
                 {{contextMember}}
                     /// <summary>The nodes being bound, outermost first: the path of a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Node> Evaluating => _sections.Evaluating;
+                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluating => _sections.Evaluating;
 
                     /// <summary>The nodes bound so far, in the order they finished: each after the nodes it read, outside a cycle.</summary>
-                    public global::System.Collections.Generic.IReadOnlyList<Node> Evaluated => _sections.Evaluated;
+                    public global::System.Collections.Generic.IReadOnlyList<{{node}}> Evaluated => _sections.Evaluated;
 
                     /// <summary>
                     /// Binds the tree under <paramref name="root"/>: the root, and what it reads; with
@@ -1361,7 +1365,7 @@ namespace MiniDsl
                     /// Reads <paramref name="node"/> if it binds on its own, then looks inside it if it
                     /// can hold a node that does, so the nodes bind in tree order.
                     /// </summary>
-                    private void Sweep(Node node)
+                    private void Sweep({{node}} node)
                     {
                         if (IsSection(node.Kind))
                         {
@@ -1372,7 +1376,7 @@ namespace MiniDsl
                         {
                             for (var i = 0; i < node.Children.Count; i++)
                             {
-                                if (node.Children[i] is Node child)
+                                if (node.Children[i] is {{node}} child)
                                 {
                                     Sweep(child);
                                 }
@@ -1381,13 +1385,13 @@ namespace MiniDsl
                     }
 
                     /// <summary>Whether a node of <paramref name="kind"/> binds on its own, so the sweep reads it.</summary>
-                    private static bool IsSection(Kind kind) => {{isSection}};
+                    private static bool IsSection({{kind}} kind) => {{isSection}};
 
                     /// <summary>Whether a node of <paramref name="kind"/> can hold one that binds on its own, so the sweep looks inside it.</summary>
-                    private static bool HoldsSections(Kind kind) => {{holdsSections}};
+                    private static bool HoldsSections({{kind}} kind) => {{holdsSections}};
 
                     /// <summary>Whether <paramref name="node"/> is binding, so reading it now would be a cycle; <see cref="Evaluating"/> gives the path.</summary>
-                    public bool IsEvaluating(Node node) => _byNode.TryGetValue(node, out var section) && section.IsEvaluating;
+                    public bool IsEvaluating({{node}} node) => _byNode.TryGetValue(node, out var section) && section.IsEvaluating;
 
                     /// <summary>
                     /// The binding of <paramref name="node"/>: <see cref="Process"/> binds it now, or it
@@ -1396,12 +1400,12 @@ namespace MiniDsl
                     /// the node binds to, or a union that holds it. Reading a node that is binding
                     /// throws: where the language allows a cycle, check <see cref="IsEvaluating"/> first.
                     /// </summary>
-                    public global::MiniDsl.Bound<T> Read<T>(Node node)
+                    public global::MiniDsl.Bound<T> Read<T>({{node}} node)
                         where T : notnull
                     {
                         if (!_byNode.TryGetValue(node, out var section))
                         {
-                            section = _sections.Add(node, () => Process(Syntax.From(node), this));
+                            section = _sections.Add(node, () => Process({{Parser}}.Syntax.From(node), this));
                             _byNode.Add(node, section);
                             _read.Add(node);
                         }
@@ -1410,12 +1414,12 @@ namespace MiniDsl
                     }
 
                     /// <summary>
-                    /// Reads <paramref name="node"/> as <see cref="Read{T}(Node)"/> does, for a name in the
+                    /// Reads <paramref name="node"/> as <see cref="Read{T}({{node}})"/> does, for a name in the
                     /// text at <paramref name="reference"/> that refers to it, such as a variable's use
                     /// and its declaration. <see cref="Compilation{TResult}.References"/> keeps the pair,
                     /// so an editor can go from the name to the node, and find the names of a node.
                     /// </summary>
-                    public global::MiniDsl.Bound<T> Read<T>(Node node, global::MiniDsl.Span reference)
+                    public global::MiniDsl.Bound<T> Read<T>({{node}} node, global::MiniDsl.Span reference)
                         where T : notnull
                     {
                         _references.Add(new Reference(reference, node));
@@ -1458,34 +1462,26 @@ namespace MiniDsl
         }
 
         /// <summary>A test that a kind is one of <paramref name="productions"/>, or Misplaced: false when there are none.</summary>
-        private static string KindTest(ImmutableArray<string> productions, bool misplaced)
+        private static string KindTest(string kind, ImmutableArray<string> productions, bool misplaced)
         {
-            var kinds = productions.Select(Id).Concat(misplaced ? new[] { "Misplaced" } : Array.Empty<string>()).Select(k => "Kind." + k).ToList();
+            var kinds = productions.Select(Id).Concat(misplaced ? new[] { "Misplaced" } : Array.Empty<string>()).Select(k => kind + "." + k).ToList();
             return kinds.Count == 0 ? "false" : "kind is " + string.Join(" or ", kinds);
         }
 
         // ------------------------------------------------------------ compiler
 
-        /// <summary>What [GeneratedCompiler] adds: the stages' types, the Lex hook, and Compile.</summary>
+        /// <summary>
+        /// What [GeneratedCompiler] writes: the Compilation it gives, Compile, and ExpectedAt from the
+        /// parser, for an editor; with Binds, the binding too.
+        /// </summary>
         private void Compiler()
         {
-            var root = _start + "Syntax";
+            var root = $"{Parser}.{_start}Syntax";
             Lines($$"""
-                /// <summary>
-                /// The last stage of <see cref="Compile{TResult}"/>: turns the tree into
-                /// <typeparamref name="TResult"/>. It runs on every tree, broken or not, so every error
-                /// shows at once. Bind with switches over the views, and <see cref="All"/> for lists.
-                /// </summary>
-                public interface IBinder<TResult>
-                {
-                    /// <summary>The result, or null when the binder reported an error.</summary>
-                    TResult? Bind({{root}} root, global::MiniDsl.Problems problems);
-                }
-
                 /// <summary>A place in the text that names a node: a name, and the node that declares it.</summary>
                 public sealed class Reference
                 {
-                    public Reference(global::MiniDsl.Span span, Node target)
+                    public Reference(global::MiniDsl.Span span, {{Parser}}.Node target)
                     {
                         Span = span;
                         Target = target;
@@ -1495,12 +1491,12 @@ namespace MiniDsl
                     public global::MiniDsl.Span Span { get; }
 
                     /// <summary>The node it names.</summary>
-                    public Node Target { get; }
+                    public {{Parser}}.Node Target { get; }
 
                     public override string ToString() => $"{Span} -> {Target}";
                 }
 
-                /// <summary>What <see cref="Compile{TResult}"/> gives: the tree, the binder's result, and the problems.</summary>
+                /// <summary>What <see cref="Compile(string)"/> gives: the tree, what it bound to, and the problems.</summary>
                 public sealed class Compilation<TResult>
                 {
                     public Compilation({{root}} syntax, TResult? value, global::System.Collections.Generic.IReadOnlyList<global::MiniDsl.Problem> problems, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
@@ -1517,7 +1513,7 @@ namespace MiniDsl
                     /// <summary>The tree, always there, with Error and Misplaced nodes where the text is broken.</summary>
                     public {{root}} Syntax { get; }
 
-                    /// <summary>The binder's result; null when there are errors.</summary>
+                    /// <summary>What the tree bound to; null when there are errors.</summary>
                     public TResult? Value { get; }
 
                     /// <summary>One error per line at most, in the order of their position.</summary>
@@ -1526,16 +1522,20 @@ namespace MiniDsl
                     public bool HasErrors => global::System.Linq.Enumerable.Any(Problems, p => p.IsError);
                 }
 
-                /// <summary>Lexes and parses <paramref name="text"/>, then binds the tree with <paramref name="binder"/>.</summary>
-                public static Compilation<TResult> Compile<TResult>(string text, IBinder<TResult> binder) => Compile(text, binder.Bind);
-
-                /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result: for a language whose binder isn't written yet.</summary>
+                /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result.</summary>
                 public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text, (root, _) => root);
+
+                /// <summary>
+                /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
+                /// that starts at <paramref name="offset"/> or after it, layout aside, as the parser
+                /// gives them: see <see cref="{{Parser}}.ExpectedAt(string, int)"/>.
+                /// </summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => {{Parser}}.ExpectedAt(text, offset);
 
                 private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, global::MiniDsl.Problems, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
                     var problems = new global::MiniDsl.Problems { Stage = global::MiniDsl.Stage.Lexical };
-                    var parse = Parse({{Lexer}}.Lex(text, problems));
+                    var parse = {{Parser}}.Parse(text, problems);
                     foreach (var error in parse.Diagnostics)
                     {
                         problems.Report(new global::MiniDsl.Problem(global::MiniDsl.Stage.Syntax, error.Span, error.Message));
@@ -3125,8 +3125,14 @@ namespace MiniDsl
             _indent++;
         }
 
+        /// <summary>Ends a block, without the blank lines that end the last part written into it.</summary>
         private void Close()
         {
+            while (_out.Length >= 2 && _out[_out.Length - 1] == '\n' && _out[_out.Length - 2] == '\n')
+            {
+                _out.Length--;
+            }
+
             _indent--;
             Line("}");
         }

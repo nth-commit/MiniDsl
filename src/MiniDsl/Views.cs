@@ -41,11 +41,10 @@ namespace MiniDsl
             "Node", "From", "Choice", "Value", "Read", "Equals", "GetHashCode", "GetType", "ToString",
         };
 
-        /// <summary>Types the generator writes into the class: always, or for [GeneratedCompiler].</summary>
+        /// <summary>Types the generator always writes into the parser class.</summary>
         public static readonly ImmutableArray<string> FixedTypes = ImmutableArray.Create(
-            "TokenKind", "Span", "Token", "Kind", "Element", "Leaf", "Node", "Diagnostic", "Result",
-            "ErrorSyntax", "MisplacedSyntax", "Syntax", "Failure", "Parser", "Keywords", "Punctuation",
-            "Stage", "Problem", "Problems", "IBinder", "Compilation");
+            "Kind", "Element", "Leaf", "Node", "Diagnostic", "Result",
+            "ErrorSyntax", "MisplacedSyntax", "Syntax", "Failure", "Parser");
 
         private readonly GrammarFile _file;
         private readonly ImmutableHashSet<string> _terminals;

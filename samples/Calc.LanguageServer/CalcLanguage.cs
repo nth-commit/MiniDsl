@@ -14,7 +14,7 @@ namespace Calc.LanguageServer
     public static class CalcLanguage
     {
         public static DslLanguage Create() =>
-            GeneratedLanguage.Create(typeof(CalcGrammar), "calc", text => CalcGrammar.Compile<BoundProgram>(text, sweep: true)) with
+            GeneratedLanguage.Create(typeof(CalcCompiler), "calc", text => CalcCompiler.Compile<BoundProgram>(text, sweep: true)) with
             {
                 SymbolKindOf = node => node.Kind == "Statement" ? IsLet(node) ? SymbolKind.Variable : SymbolKind.Function : null,
                 Classify = (token, path) => token.Terminal == "Name" && path[^1].Kind == "Statement"
@@ -27,7 +27,7 @@ namespace Calc.LanguageServer
         /// <summary>What each print prints, a line each; or, for a program with problems, each problem and its line, since it can't run.</summary>
         public static RunResult Run(string text)
         {
-            var result = CalcGrammar.Compile<BoundProgram>(text, sweep: true);
+            var result = CalcCompiler.Compile<BoundProgram>(text, sweep: true);
             if (result.Problems.Count == 0 && result.Value is { } program)
             {
                 return new RunResult(string.Join("\n", program.Printed), true);

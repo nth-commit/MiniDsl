@@ -78,14 +78,14 @@ namespace MiniDsl.Tests
         [InlineData("print 1\nlet", 8, "'let' 'print'")]
         public void Expects_the_terminals_the_parser_tests_at_a_token(string text, int offset, string expected)
         {
-            Assert.Equal(expected, string.Join(" ", Calc.CalcGrammar.ExpectedAt(text, offset)));
+            Assert.Equal(expected, string.Join(" ", Calc.CalcCompiler.ExpectedAt(text, offset)));
         }
 
         /// <summary>A name that reads its let is a reference to the let's statement.</summary>
         [Fact]
         public void Keeps_each_name_that_reads_a_let_as_a_reference()
         {
-            var result = Calc.CalcGrammar.Compile<Calc.BoundProgram>("let x = 1\nprint x + x", sweep: true);
+            var result = Calc.CalcCompiler.Compile<Calc.BoundProgram>("let x = 1\nprint x + x", sweep: true);
 
             Assert.Equal(
                 "[16..17) -> Statement [0..9), [20..21) -> Statement [0..9)",

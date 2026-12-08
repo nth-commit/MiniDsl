@@ -60,6 +60,18 @@ namespace MiniDsl.Tests
             }
             """;
 
+        /// <summary>The compiler: Compile and ExpectedAt, and with Binds and Sections, the Process hook and the binding.</summary>
+        private const string CalcCompilerClass = """
+            namespace Demo
+            {
+                [MiniDsl.GeneratedCompiler(typeof(Calc), Binds = typeof(string), Sections = new[] { "Line" })]
+                internal static partial class CalcCompiler
+                {
+                    private static partial global::MiniDsl.Bound<string> Process(Calc.Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Absent;
+                }
+            }
+            """;
+
         /// <summary>The lexer's token types, Matches and the Lex hook.</summary>
         [Fact]
         public Task Calc_lexer() =>
@@ -71,11 +83,16 @@ namespace MiniDsl.Tests
         /// </summary>
         [Fact]
         public Task Calc_parser() =>
-            VerifyGenerated(new[] { CalcLexerClass, CalcClass }, "calc.ebnf", Calc, compiles: true, skip: "CalcLexer.");
+            VerifyGenerated(new[] { CalcLexerClass, CalcClass }, "calc.ebnf", Calc, compiles: true, skip: new[] { "CalcLexer." });
+
+        /// <summary>The compiler of the parser, with what it adds for Binds and Sections.</summary>
+        [Fact]
+        public Task Calc_compiler() =>
+            VerifyGenerated(new[] { CalcLexerClass, CalcClass, CalcCompilerClass }, "calc.ebnf", Calc, compiles: true, skip: new[] { "CalcLexer.", "Calc.", "UnionTypes." });
 
         /// <param name="compiles">Whether the source and the generated code compile on their own, which the test checks.</param>
-        /// <param name="skip">The start of the names of generated files another test keeps.</param>
-        private static Task VerifyGenerated(string[] sources, string grammarName, string grammar, bool compiles, string? skip = null)
+        /// <param name="skip">The starts of the names of generated files other tests keep.</param>
+        private static Task VerifyGenerated(string[] sources, string grammarName, string grammar, bool compiles, string[]? skip = null)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             var compilation = CSharpCompilation.Create(
@@ -97,7 +114,7 @@ namespace MiniDsl.Tests
             }
 
             var targets = result.GeneratedSources
-                .Where(s => skip == null || !s.HintName.StartsWith(skip, System.StringComparison.Ordinal))
+                .Where(s => skip == null || !skip.Any(start => s.HintName.StartsWith(start, System.StringComparison.Ordinal)))
                 .OrderBy(s => s.HintName, System.StringComparer.Ordinal)
                 .Select(s => new Target("cs", s.SourceText.ToString(), Path.GetFileNameWithoutExtension(s.HintName)));
             return Verify(targets).UseDirectory("GeneratedCode");

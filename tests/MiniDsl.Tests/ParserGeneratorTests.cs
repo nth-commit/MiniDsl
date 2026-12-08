@@ -10,7 +10,10 @@ namespace MiniDsl.Tests
     /// <summary>The parser generator on small grammars of its own, over a token type of the test's.</summary>
     public class ParserGeneratorTests
     {
-        /// <summary>A lexer for the grammar, and for every attribute but [GeneratedLexer] a class with it that takes the lexer.</summary>
+        /// <summary>
+        /// A lexer for the grammar; for [GeneratedParser] and [GeneratedCompiler] a parser that takes
+        /// it; and for [GeneratedCompiler] a compiler that takes the parser.
+        /// </summary>
         private const string Source = """
             using MiniDsl;
 
@@ -28,10 +31,18 @@ namespace MiniDsl.Tests
             """;
 
         private const string Parser = """
-            [ATTRIBUTE(typeof(DemoLexer)OPTIONS)]
+            [GeneratedParser(typeof(DemoLexer)LOOKAHEAD)]
                 public static partial class DemoGrammar
                 {
                     HOOKS
+                }
+            """;
+
+        private const string Compiler = """
+
+                [GeneratedCompiler(typeof(DemoGrammar)OPTIONS)]
+                public static partial class DemoCompiler
+                {
                 }
             """;
 
@@ -61,7 +72,6 @@ namespace MiniDsl.Tests
             var (compilation, diagnostics) = Run(
                 "List ::= Name\n",
                 attribute: "GeneratedCompiler",
-                hooks: false,
                 options: ", Binds = typeof(string), Context = typeof(string), Input = typeof(int), Sections = new[] { \"List\" }",
                 extra: """
                     namespace Demo
@@ -75,12 +85,10 @@ namespace MiniDsl.Tests
                         public sealed class Sections<TNode> { }
                         public sealed class Section<TNode, TResult> { }
 
-                        public static partial class DemoGrammar
+                        public static partial class DemoCompiler
                         {
-                            private static partial string? ExpectedLabel(Expectation at) => null;
-                            private static partial string? FoundLabel(DemoLexer.Token token) => null;
-                            private static partial string Prepare(ListSyntax root, int input) => input.ToString();
-                            private static partial global::MiniDsl.Bound<string> Process(Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
+                            private static partial string Prepare(DemoGrammar.ListSyntax root, int input) => input.ToString();
+                            private static partial global::MiniDsl.Bound<string> Process(DemoGrammar.Syntax node, Binding binding) => global::MiniDsl.Bound<string>.Of("x");
                         }
                     }
                     """);
@@ -410,6 +418,73 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
+        public void Reports_a_compiler_whose_parser_isnt_one()
+        {
+            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
+                namespace Demo
+                {
+                    [MiniDsl.GeneratedCompiler(typeof(DemoLexer))]
+                    public static partial class DemoCompiler
+                    {
+                    }
+                }
+                """);
+
+            Assert.Equal(
+                new[] { "PG013: [GeneratedCompiler] takes Demo.DemoLexer, which isn't a [GeneratedParser] class" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        [Fact]
+        public void Reports_a_public_compiler_over_an_internal_parser()
+        {
+            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
+                namespace Demo
+                {
+                    [MiniDsl.GeneratedParser(typeof(DemoLexer))]
+                    internal static partial class DemoGrammar
+                    {
+                    }
+
+                    [MiniDsl.GeneratedCompiler(typeof(DemoGrammar))]
+                    public static partial class DemoCompiler
+                    {
+                    }
+                }
+                """);
+
+            Assert.Equal(
+                new[] { "PG014: DemoCompiler is public, but its parser Demo.DemoGrammar is internal; make the parser public too" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>
+        /// The parser reports its grammar's conflicts, and the compiler that takes it generates
+        /// nothing and says nothing more, so each error shows once.
+        /// </summary>
+        [Fact]
+        public void Reports_a_parsers_errors_once()
+        {
+            var (compilation, diagnostics) = Run("List ::= 'a' 'b' | 'a' 'c'\n", lookahead: 1, attribute: "GeneratedCompiler");
+
+            Assert.Equal(
+                new[] { "PG003: demo.ebnf, looking 1 tokens ahead: List: 'a' 'b' | 'a' 'c': both start 'a'" },
+                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            Assert.DoesNotContain(compilation.SyntaxTrees, t => t.FilePath.EndsWith(".Compiler.g.cs", System.StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void Generates_a_compiler_that_compiles()
+        {
+            var (compilation, diagnostics) = Run("List ::= Name ( NEWLINE Name )*\n", attribute: "GeneratedCompiler");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.NotNull(compilation.GetTypeByMetadataName("Demo.DemoCompiler+Compilation`1"));
+            Assert.Null(compilation.GetTypeByMetadataName("Demo.DemoGrammar+Compilation`1"));
+        }
+
+        [Fact]
         public void Reports_a_class_with_both_attributes()
         {
             var (_, diagnostics) = Run("List ::= Name\n", extra: """
@@ -587,12 +662,14 @@ namespace MiniDsl.Tests
             string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "")
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
+            // The options are the parser's, or with [GeneratedCompiler], the compiler's.
+            var compiles = attribute == "GeneratedCompiler";
             var source = Source
-                .Replace("PARSER", attribute == "GeneratedLexer" ? "" : Parser)
-                .Replace("HOOKS", hooks && attribute == "GeneratedParser" ? Hooks : "")
-                .Replace("ATTRIBUTE", attribute)
+                .Replace("PARSER", attribute == "GeneratedLexer" ? "" : Parser + (compiles ? Compiler : ""))
+                .Replace("HOOKS", hooks ? Hooks : "")
+                .Replace("LOOKAHEAD", (lookahead is { } k ? $", Lookahead = {k}" : "") + (compiles ? "" : options))
                 .Replace("TERMINALS", terminals)
-                .Replace("OPTIONS", (lookahead is { } k ? $", Lookahead = {k}" : "") + options);
+                .Replace("OPTIONS", options);
             var compilation = CSharpCompilation.Create(
                 "Demo",
                 new[] { source, extra }.Where(t => t != null).Select(t => CSharpSyntaxTree.ParseText(t!, parse)),

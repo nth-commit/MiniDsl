@@ -21,7 +21,7 @@ namespace Calc
         /// <paramref name="sweep"/>, a let nothing uses is checked too.
         /// </summary>
         public static string Run(string text, bool sweep) =>
-            CalcGrammar.Compile<BoundProgram>(text, sweep) is var result && result.Value is { } program
+            CalcCompiler.Compile<BoundProgram>(text, sweep) is var result && result.Value is { } program
                 ? string.Join("\n", program.Printed)
                 : string.Join("\n", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}"));
     }

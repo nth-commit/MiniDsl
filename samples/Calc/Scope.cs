@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Linq;
-using static Calc.CalcGrammar;
+using static Calc.CalcParser;
 
 namespace Calc
 {

@@ -1,11 +1,13 @@
 using System.Collections.Immutable;
 using System.Linq;
 using MiniDsl;
+using static Calc.CalcParser;
 
 namespace Calc
 {
     /// <summary>
-    /// Calc's binding: <see cref="Process"/> is a switch over the views, which the generated
+    /// The calculator's compiler, which binds each node of <see cref="CalcParser"/>'s trees to a
+    /// <see cref="BoundNode"/>. <see cref="Process"/> is a switch over the views, which the generated
     /// <see cref="Binding"/> calls once for each node it binds. The program reads each print, and a
     /// print reads the lets it uses, so a let nothing uses doesn't bind unless the compile sweeps.
     /// Sums, products and terms bind inside their statement.
@@ -14,7 +16,8 @@ namespace Calc
     /// The functions are static and keep no state. Errors are values: each comes back in a
     /// <see cref="Bound{T}"/>, and the <see cref="Binding"/> remembers each node's result.
     /// </remarks>
-    public static partial class CalcGrammar
+    [GeneratedCompiler(typeof(CalcParser), Binds = typeof(BoundNode), Context = typeof(Scopes), Sections = new[] { "Program", "Statement" })]
+    public static partial class CalcCompiler
     {
         private static partial Scopes Prepare(ProgramSyntax root) => Scopes.Of(root);
 

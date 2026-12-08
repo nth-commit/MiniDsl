@@ -10,8 +10,8 @@ using Microsoft.CodeAnalysis.Text;
 namespace MiniDsl.Tests
 {
     /// <summary>
-    /// Binding a small calculator with switches over its views and the generated All helper, by
-    /// hand and with [GeneratedCompiler].
+    /// Binding a small calculator with switches over its views: by hand, with the parser's All
+    /// helper, and with a [GeneratedCompiler]'s Process.
     /// </summary>
     public class BindingTests
     {
@@ -77,11 +77,16 @@ namespace MiniDsl.Tests
 
             namespace Demo
             {
-                [GeneratedCompiler(typeof(CalcLexer))]
+                [GeneratedParser(typeof(CalcLexer))]
                 public static partial class Calc
                 {
                     private static partial string? ExpectedLabel(Expectation at) => null;
                     private static partial string? FoundLabel(CalcLexer.Token token) => null;
+                }
+
+                [GeneratedCompiler(typeof(Calc))]
+                public static partial class CalcCompiler
+                {
                 }
 
                 [GeneratedLexer("calc.ebnf", Terminals = new[] { "Name", "Number", "NEWLINE" })]
@@ -121,43 +126,48 @@ namespace MiniDsl.Tests
                         return tokens;
                     }
                 }
+            }
+            """;
 
-                public sealed class Evaluator : Calc.IBinder<string>
+        /// <summary>
+        /// A compiler that binds with Process: a let gives its name and value, a print its value,
+        /// and the program each, joined. x is 40, and any other name is an error.
+        /// </summary>
+        private const string Evaluator = """
+            using System.Linq;
+            using MiniDsl;
+            using static Demo.Calc;
+
+            namespace Demo
+            {
+                public static partial class CalcCompiler
                 {
-                    private readonly IReadOnlyDictionary<string, int> _variables = new Dictionary<string, int> { ["x"] = 40 };
-
-                    public static string Run(string text) => Calc.Compile(text, new Evaluator()) is var result && result.Value is { } value
+                    public static string Run(string text) => Compile<string>(text, sweep: false) is var result && result.Value is { } value
                         ? value
                         : string.Join("\n", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}"));
 
-                    public string? Bind(Calc.ProgramSyntax program, Problems problems) =>
-                        Calc.All(program.Statements, s => Bind(s, problems)) is { } statements ? string.Join("; ", statements) : null;
-
-                    private string? Bind(Calc.StatementSyntax statement, Problems problems) => statement.Choice switch
+                    private static partial Bound<string> Process(Syntax node, Binding binding) => node switch
                     {
-                        Calc.LetStatementSyntax let => Bind(let.Sum, problems) is { } sum && let.Name is { } name ? name.Text + " = " + sum : null,
-                        Calc.PrintStatementSyntax print => Bind(print.Sum, problems)?.ToString(),
-                        null => null,
+                        ProgramSyntax program => Bound.All(program.Statements, s => binding.Read<string>(s.Node)).Select(statements => string.Join("; ", statements)),
+                        StatementSyntax statement => statement.Choice switch
+                        {
+                            LetStatementSyntax assignment => from sum in Sum(assignment.Sum) from name in Bound.From(assignment.Name?.Text) select name + " = " + sum,
+                            PrintStatementSyntax print => Sum(print.Sum).Select(sum => sum.ToString()),
+                            null => Bound<string>.Failed,
+                        },
+                        _ => Bound<string>.Absent,
                     };
 
-                    private int? Bind(Calc.SumSyntax? sum, Problems problems) =>
-                        sum != null && Calc.All(sum.Terms, t => Bind(t, problems)) is { } terms ? terms.Sum() : null;
+                    private static Bound<int> Sum(SumSyntax? sum) =>
+                        sum == null ? Bound<int>.Failed : Bound.All(sum.Terms, Term).Select(terms => terms.Sum());
 
-                    private int? Bind(Calc.TermSyntax term, Problems problems)
+                    private static Bound<int> Term(TermSyntax term) => term.Choice switch
                     {
-                        switch (term.Choice)
-                        {
-                            case Calc.NumberToken number:
-                                return int.Parse(number.Text);
-                            case Calc.NameToken name when _variables.TryGetValue(name.Text, out var value):
-                                return value;
-                            case Calc.NameToken name:
-                                problems.Error(name.Span, "No variable named " + name.Text);
-                                return null;
-                            case null:
-                                return null;
-                        }
-                    }
+                        NumberToken number => Bound<int>.Of(int.Parse(number.Text)),
+                        NameToken { Text: "x" } => Bound<int>.Of(40),
+                        NameToken name => Bound<int>.Error(name.Span, "No variable named " + name.Text),
+                        null => Bound<int>.Failed,
+                    };
                 }
             }
             """;
@@ -338,7 +348,7 @@ namespace MiniDsl.Tests
                     {
                         public static List<string> Run()
                         {
-                            var nodes = Calc.Compile("print 1\nprint 2\nprint 3").Syntax.Statements.Select(s => s.Node).ToList();
+                            var nodes = CalcCompiler.Compile("print 1\nprint 2\nprint 3").Syntax.Statements.Select(s => s.Node).ToList();
                             var sections = new Sections<Calc.Node>();
                             var log = new List<string>();
                             Section<Calc.Node, int>? a = null;
@@ -421,12 +431,13 @@ namespace MiniDsl.Tests
         public void Compile_calls_Process_once_for_each_node()
         {
             var compiler = Compiler.Replace(
-                "[GeneratedCompiler(typeof(CalcLexer))]",
-                "[GeneratedCompiler(typeof(CalcLexer), Binds = typeof(Outer), Context = typeof(Statements))]");
+                "[GeneratedCompiler(typeof(Calc))]",
+                "[GeneratedCompiler(typeof(Calc), Binds = typeof(Outer), Context = typeof(Statements))]");
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
                 using MiniDsl;
+                using static Demo.Calc;
 
                 namespace Demo
                 {
@@ -443,7 +454,7 @@ namespace MiniDsl.Tests
                         public string Describe(Calc.Node node) => node.Kind == Calc.Kind.Statement ? "Statement " + Nodes.IndexOf(node) : node.Kind.ToString();
                     }
 
-                    public static partial class Calc
+                    public static partial class CalcCompiler
                     {
                         public static List<string> Log { get; } = new List<string>();
 
@@ -505,12 +516,12 @@ namespace MiniDsl.Tests
                         {
                             foreach (var sweep in new[] { true, false })
                             {
-                                Calc.Log.Add("sweep " + sweep);
-                                var result = Calc.Compile<string>("print 1\nprint 2\nprint 3", sweep);
-                                Calc.Log.Add("root is " + (result.Value ?? "null") + "; " + string.Join(", ", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}")));
+                                CalcCompiler.Log.Add("sweep " + sweep);
+                                var result = CalcCompiler.Compile<string>("print 1\nprint 2\nprint 3", sweep);
+                                CalcCompiler.Log.Add("root is " + (result.Value ?? "null") + "; " + string.Join(", ", result.Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}")));
                             }
 
-                            return Calc.Log;
+                            return CalcCompiler.Log;
                         }
                     }
                 }
@@ -560,16 +571,17 @@ namespace MiniDsl.Tests
         public void A_sweep_reads_only_the_sections()
         {
             var compiler = Compiler.Replace(
-                "[GeneratedCompiler(typeof(CalcLexer))]",
-                "[GeneratedCompiler(typeof(CalcLexer), Binds = typeof(string), Sections = new[] { \"Statement\" })]");
+                "[GeneratedCompiler(typeof(Calc))]",
+                "[GeneratedCompiler(typeof(Calc), Binds = typeof(string), Sections = new[] { \"Statement\" })]");
             var assembly = Build(compiler, """
                 using System.Collections.Generic;
                 using System.Linq;
                 using MiniDsl;
+                using static Demo.Calc;
 
                 namespace Demo
                 {
-                    public static partial class Calc
+                    public static partial class CalcCompiler
                     {
                         public static List<string> Log { get; } = new List<string>();
 
@@ -594,8 +606,8 @@ namespace MiniDsl.Tests
                     {
                         public static List<string> Run()
                         {
-                            Calc.Compile<string>("print 1\nprint 2 + 3\nprint 4", sweep: true);
-                            return Calc.Log;
+                            CalcCompiler.Compile<string>("print 1\nprint 2 + 3\nprint 4", sweep: true);
+                            return CalcCompiler.Log;
                         }
                     }
                 }
@@ -606,14 +618,15 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// Compile runs Lex, the parser and the binder, and keeps one error per line: a line the
+        /// Compile runs Lex, the parser and Process, and keeps one error per line: a line the
         /// lexer couldn't read gets no syntax error, and a line with a syntax error gets no
         /// semantic error.
         /// </summary>
         [Fact]
         public void Compiles_with_GeneratedCompiler()
         {
-            var run = Build(Compiler).GetType("Demo.Evaluator")!.GetMethod("Run")!;
+            var compiler = Compiler.Replace("[GeneratedCompiler(typeof(Calc))]", "[GeneratedCompiler(typeof(Calc), Binds = typeof(string))]");
+            var run = Build(compiler, Evaluator).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
             string Run(string text) => (string)run.Invoke(null, new object[] { text })!;
 
             Assert.Equal("y = 42; 43", Run("let y = 2 + x\nprint 1 + 2 + x"));

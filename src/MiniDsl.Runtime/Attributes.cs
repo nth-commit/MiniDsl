@@ -34,7 +34,7 @@ namespace MiniDsl
     /// which reads the tokens that lexer makes.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
-    public class GeneratedParserAttribute : Attribute
+    public sealed class GeneratedParserAttribute : Attribute
     {
         public GeneratedParserAttribute(Type lexer)
         {
@@ -53,18 +53,21 @@ namespace MiniDsl
     }
 
     /// <summary>
-    /// Generates what [GeneratedParser] does, and <c>Compile</c>, which runs the whole
-    /// process on a text: the lexer's <c>Lex</c>, the parser, then your <c>IBinder</c>. It
-    /// keeps one error per line: a line the lexer couldn't read gets no syntax errors,
-    /// and a line with a syntax error gets no semantic errors.
+    /// Generates <c>Compile</c> for the grammar of <see cref="Parser"/>, which runs the whole
+    /// process on a text: the lexer's <c>Lex</c>, the parser, then binding with your
+    /// <c>Process</c>. It keeps one error per line: a line the lexer couldn't read gets no
+    /// syntax errors, and a line with a syntax error gets no semantic errors.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
-    public sealed class GeneratedCompilerAttribute : GeneratedParserAttribute
+    public sealed class GeneratedCompilerAttribute : Attribute
     {
-        public GeneratedCompilerAttribute(Type lexer)
-            : base(lexer)
+        public GeneratedCompilerAttribute(Type parser)
         {
+            Parser = parser;
         }
+
+        /// <summary>A [GeneratedParser] class: the compiler binds the trees it parses.</summary>
+        public Type Parser { get; }
 
         /// <summary>
         /// What a node binds to, usually a union with a case for each kind of node that
