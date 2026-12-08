@@ -4,7 +4,8 @@
     The types generated code shares across a language's stages: spans, problems, Bound and
     sections, and the attributes that mark the classes to generate. It depends on nothing
     but the base class library, and targets netstandard2.0, so any project can reference it.
-    The MiniDsl package carries it in lib/netstandard2.0, beside the generator.
+    It is a package of its own: the MiniDsl package depends on it, for the code it generates,
+    and so does MiniDsl.LanguageServer, which reads what a compile gives.
   -->
 
   <PropertyGroup>
@@ -13,7 +14,22 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- Equals, operators and constructors whose meaning is plain go without comments. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <IsPackable>false</IsPackable>
   </PropertyGroup>
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>MiniDsl.Runtime</PackageId>
+    <Authors>nth-commit</Authors>
+    <Description>The types the code MiniDsl generates shares across a language's lexer, parser and compiler: spans, problems, Bound and sections, and the attributes that mark the classes to generate. The MiniDsl package depends on it.</Description>
+    <PackageTags>parser;dsl;minidsl</PackageTags>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/nth-commit/MiniDsl</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Nerdbank.GitVersioning" PrivateAssets="all" />
+  </ItemGroup>
 
 </Project>

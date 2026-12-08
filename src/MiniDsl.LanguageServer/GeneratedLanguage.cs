@@ -8,10 +8,11 @@ using System.Reflection;
 namespace MiniDsl.LanguageServer
 {
     /// <summary>
-    /// Reads what a <c>[GeneratedCompiler]</c> class writes, by reflection: each class has types of
-    /// its own (Node, Token, Problem, Compilation), which share their shape but no interface. The
-    /// server reads them into <see cref="SyntaxNode"/>, <see cref="TextProblem"/> and
-    /// <see cref="TextReference"/>.
+    /// Reads what a <c>[GeneratedCompiler]</c> class writes. Its problems and spans are
+    /// MiniDsl.Runtime's <see cref="Problem"/> and <see cref="Span"/>. Its tree and compilation are
+    /// types of each language's own (Node, Token, Compilation), which share their shape but no
+    /// interface, so the server reads them by reflection. It reads them into
+    /// <see cref="SyntaxNode"/>, <see cref="TextProblem"/> and <see cref="TextReference"/>.
     /// </summary>
     public static class GeneratedLanguage
     {
@@ -20,30 +21,21 @@ namespace MiniDsl.LanguageServer
         /// its <c>Compile&lt;T&gt;(text, …, sweep: true)</c>; the sections and <c>ExpectedAt</c> come
         /// from the class.
         /// </summary>
-        public static DslLanguage Create(Type grammar, string id, Func<string, object> compile)
+        public static DslLanguage Create(Type compiler, string id, Func<string, object> compile)
         {
-            var expectedAt = grammar.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int) })
-                ?? throw new ArgumentException($"{grammar.Name} has no ExpectedAt(string, int): it needs [GeneratedCompiler] from this MiniDsl.", nameof(grammar));
+            if (compiler.GetCustomAttribute<GeneratedCompilerAttribute>() is not { } attribute)
+            {
+                throw new ArgumentException($"{compiler.Name} isn't a [GeneratedCompiler] class.", nameof(compiler));
+            }
+
+            var expectedAt = compiler.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int) })
+                ?? throw new ArgumentException($"{compiler.Name} has no ExpectedAt(string, int): it needs [GeneratedCompiler] from this MiniDsl.", nameof(compiler));
             return new DslLanguage
             {
                 Id = id,
                 Analyze = text => Read(compile(text)),
                 ExpectedAt = (text, offset) => (IReadOnlyList<string>)expectedAt.Invoke(null, new object[] { text, offset })!,
-                Sections = SectionsOf(grammar),
-            };
-        }
-
-        /// <summary>The productions <c>[GeneratedCompiler]</c>'s <c>Sections</c> names; the attribute is internal to each assembly, so it is found by name.</summary>
-        public static ImmutableHashSet<string> SectionsOf(Type grammar)
-        {
-            var attribute = grammar.GetCustomAttributesData().FirstOrDefault(a => a.AttributeType.FullName == "MiniDsl.GeneratedCompilerAttribute");
-            var sections = attribute?.NamedArguments.FirstOrDefault(a => a.MemberName == "Sections").TypedValue.Value;
-            // CoreCLR gives an array argument as typed arguments; Mono, as on WebAssembly, gives the array itself.
-            return sections switch
-            {
-                IEnumerable<CustomAttributeTypedArgument> names => names.Select(n => (string)n.Value!).ToImmutableHashSet(StringComparer.Ordinal),
-                IEnumerable<string> names => names.ToImmutableHashSet(StringComparer.Ordinal),
-                _ => ImmutableHashSet<string>.Empty,
+                Sections = (attribute.Sections ?? Array.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
             };
         }
 
@@ -53,12 +45,9 @@ namespace MiniDsl.LanguageServer
             var nodes = new Dictionary<object, SyntaxNode>(ReferenceEqualityComparer.Instance);
             var view = Get(compilation, "Syntax")!;
             var root = (SyntaxNode)ReadElement(Get(view, "Node")!, nodes);
-            var problems = Items(compilation, "Problems").Select(p => new TextProblem(
-                Get(p, "Stage")!.ToString()!,
-                ReadSpan(Get(p, "Span")!),
-                (string)Get(p, "Message")!,
-                (bool)Get(p, "IsError")!,
-                (string?)Get(p, "Code"))).ToImmutableArray();
+            var problems = ((IReadOnlyList<Problem>)Get(compilation, "Problems")!)
+                .Select(p => new TextProblem(p.Stage.ToString(), ReadSpan(p.Span), p.Message, p.IsError, p.Code))
+                .ToImmutableArray();
             var references = Items(compilation, "References")
                 .Select(r => nodes.TryGetValue(Get(r, "Target")!, out var target) ? new TextReference(ReadSpan(Get(r, "Span")!), target) : null)
                 .OfType<TextReference>()
@@ -80,7 +69,9 @@ namespace MiniDsl.LanguageServer
             return new SyntaxToken(Get(token, "Kind")!.ToString()!, (string?)Get(element, "Terminal"), (string)Get(token, "Text")!, ReadSpan(Get(token, "Span")!));
         }
 
-        private static TextSpan ReadSpan(object span) => new((int)Get(span, "Start")!, (int)Get(span, "Length")!);
+        private static TextSpan ReadSpan(object span) => ReadSpan((Span)span);
+
+        private static TextSpan ReadSpan(Span span) => new(span.Start, span.Length);
 
         private static IEnumerable<object> Items(object owner, string property) =>
             Has(owner, property) ? ((IEnumerable)Get(owner, property)!).Cast<object>() : Enumerable.Empty<object>();

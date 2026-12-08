@@ -2,7 +2,7 @@
 
   <!--
     A Language Server Protocol server for any language MiniDsl compiles. A language host gives it
-    the grammar class and a call to the generated Compile<T>, and runs it over stdio. On each
+    the compiler class and a call to the generated Compile<T>, and runs it over stdio. On each
     change it compiles the whole document again: diagnostics, document symbols, semantic tokens,
     completion, and go to definition and find references from the binder's references.
   -->
@@ -28,6 +28,11 @@
 
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <!-- The server reads what a compile gives with MiniDsl.Runtime's types, such as Problem and Span. -->
+  <ItemGroup>
+    <ProjectReference Include="../MiniDsl.Runtime/MiniDsl.Runtime.csproj" />
   </ItemGroup>
 
   <ItemGroup>

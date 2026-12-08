@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Generates a parser and syntax tree from a W3C EBNF grammar, as a source generator.
-    A class marked [GeneratedParser("x.ebnf")] gets the parser for the
-    grammar in AdditionalFiles named x.ebnf. The generated code depends on the base class
+    Generates a lexer's token types, a parser with a syntax tree, and a compiler from a W3C EBNF
+    grammar, as a source generator. A class marked [GeneratedLexer("x.ebnf")] gets the token types
+    for the grammar in AdditionalFiles named x.ebnf, a class marked [GeneratedParser(typeof(XLexer))]
+    the parser, and a class marked [GeneratedCompiler(typeof(XParser))] Compile. The generated code depends on the base class
     library and MiniDsl.Runtime, the types the stages share. The generator runs inside the
     C# compiler, so it targets netstandard2.0 and carries no dependencies beyond Roslyn.
   -->
@@ -18,8 +19,8 @@
   </PropertyGroup>
 
   <!--
-    The package: the generator as an analyzer, and MiniDsl.Runtime in lib, which a consumer
-    references and runs with. dotnet pack src/MiniDsl puts it in bin/<Configuration>.
+    The package: the generator as an analyzer, with a dependency on the MiniDsl.Runtime package,
+    which a consumer references and runs with. dotnet pack src/MiniDsl puts it in bin/<Configuration>.
   -->
   <PropertyGroup>
     <IsPackable>true</IsPackable>
@@ -33,20 +34,20 @@
     <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <IncludeBuildOutput>false</IncludeBuildOutput>
-    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
     <None Include="$(OutputPath)$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-    <None Include="../MiniDsl.Runtime/$(OutputPath)MiniDsl.Runtime.dll" Pack="true" PackagePath="lib/netstandard2.0" Visible="false" />
-    <None Include="../MiniDsl.Runtime/$(OutputPath)MiniDsl.Runtime.xml" Pack="true" PackagePath="lib/netstandard2.0" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Built first, so its assembly is there to pack; the generator itself doesn't use it. -->
-    <ProjectReference Include="../MiniDsl.Runtime/MiniDsl.Runtime.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <!--
+      The package's one dependency: generated code needs the runtime. The generator itself uses
+      none of its types, but NuGet makes a dependency only of a reference to its assembly.
+    -->
+    <ProjectReference Include="../MiniDsl.Runtime/MiniDsl.Runtime.csproj" />
   </ItemGroup>
 
   <ItemGroup>
