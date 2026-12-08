@@ -29,6 +29,16 @@ namespace MiniDsl
         /// <summary>The attributes in the order of the stages: lexer, parser, compiler.</summary>
         private static readonly string[] AttributeNames = { LexerAttributeName, ParserAttributeName, CompilerAttributeName };
 
+        /// <summary>
+        /// The MiniDsl that is generating, as its package names it. A lexer keeps it, and a parser
+        /// in another assembly takes only a lexer this MiniDsl generated.
+        /// </summary>
+        internal static readonly string Version =
+            typeof(ParserGenerator).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+            ?? typeof(ParserGenerator).Assembly.GetName().Version?.ToString()
+            ?? "unknown";
+
         /// <summary>What each stage's class is, in a message.</summary>
         private static readonly string[] StageNames = { "lexer", "parser", "compiler" };
 
@@ -89,6 +99,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor StageBeforeLessAccessible = new DiagnosticDescriptor(
             "PG014", "Stage before less accessible", "{0} is public, but its {1} {2} is internal; make the {1} public too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor OtherVersion = new DiagnosticDescriptor(
+            "PG015", "Lexer from another MiniDsl", "{0} takes {1}, which {2} generated, but this is MiniDsl {3}; build both with the same MiniDsl", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor TypeClash = new DiagnosticDescriptor(
             "PG006", "Generated types clash", "{0}: more than one generated type would be named {1}; rename a production, or name an option with /*= Name */", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -115,7 +128,11 @@ namespace MiniDsl
             // A parser takes its grammar and terminals from its lexer, and a compiler takes them from
             // its parser. Linking here, from the stage before's own targets, regenerates a stage when
             // the attribute of one before it changes, though its own file doesn't.
-            var linkedParsers = parsers.Combine(lexers.Collect()).Select((pair, _) => pair.Left.Link(pair.Right));
+            // A lexer in another assembly is in the compilation's references, and its attribute and
+            // consts say what a lexer in this one says by its source and the grammar file.
+            var linkedParsers = parsers
+                .Combine(context.CompilationProvider).Select((pair, _) => pair.Left.Resolve(pair.Right))
+                .Combine(lexers.Collect()).Select((pair, _) => pair.Left.Link(pair.Right));
             var linkedCompilers = compilers.Combine(linkedParsers.Collect()).Select((pair, _) => pair.Left.Link(pair.Right));
 
             context.RegisterSourceOutput(lexers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
@@ -176,6 +193,13 @@ namespace MiniDsl
                         StageBeforeLessAccessible, location, target.ClassName, StageNames[target.Stage - 1], target.Previous!.Replace("global::", "")));
                     return;
                 }
+
+                if (target.Stage == 1 && target.Foreign && target.ForeignVersion != Version)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        OtherVersion, location, Display(AttributeNames[1]), target.Previous!.Replace("global::", ""), target.ForeignVersion is { } version ? "MiniDsl " + version : "an earlier MiniDsl", Version));
+                    return;
+                }
             }
 
             if (target.Context != null && target.Binds == null)
@@ -218,8 +242,9 @@ namespace MiniDsl
                 return;
             }
 
+            // A lexer in another assembly keeps its grammar's text; one in this assembly names a file.
             var name = target.Grammar.Replace('\\', '/');
-            var grammar = grammars.FirstOrDefault(g =>
+            var grammar = target.GrammarText is { } kept ? new GrammarText(target.Grammar, kept) : grammars.FirstOrDefault(g =>
             {
                 var path = g.Path.Replace('\\', '/');
                 return path == name || path.EndsWith("/" + name, StringComparison.Ordinal);
@@ -266,7 +291,7 @@ namespace MiniDsl
 
             if (lexes)
             {
-                var tokens = new Emitter(target, file, syntactic, kinds, null, null).Emit();
+                var tokens = new Emitter(target, file, syntactic, kinds, null, null, grammarText: grammar.Text).Emit();
                 context.AddSource($"{target.ClassName}.Tokens.g.cs", SourceText.From(tokens, Encoding.UTF8));
                 return;
             }
@@ -406,7 +431,10 @@ namespace MiniDsl
             string? Previous,
             LinkState PreviousState = LinkState.Missing,
             string PreviousAccessibility = "",
-            string PreviousName = "")
+            string PreviousName = "",
+            bool Foreign = false,
+            string? ForeignVersion = null,
+            string? GrammarText = null)
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -417,7 +445,7 @@ namespace MiniDsl
                 Other != null
                 || IsNested
                 || (Stage > 0 && (PreviousState != LinkState.Found || (Accessibility == "public" && PreviousAccessibility != "public")))
-                || (Stage == 1 && Lookahead < 1);
+                || (Stage == 1 && (Lookahead < 1 || (Foreign && ForeignVersion != Version)));
 
             /// <summary>
             /// The stage with the grammar and terminals of the one before it, from
@@ -426,6 +454,12 @@ namespace MiniDsl
             /// </summary>
             public Target Link(ImmutableArray<Target> before)
             {
+                // A lexer in another assembly is linked already, by Resolve.
+                if (Foreign)
+                {
+                    return this;
+                }
+
                 var previous = before.FirstOrDefault(t => t.FullName == Previous);
                 if (previous is null)
                 {
@@ -441,6 +475,40 @@ namespace MiniDsl
                     Lookahead = previous.Stage == 1 ? previous.Lookahead : Lookahead,
                     PreviousAccessibility = previous.Accessibility,
                     PreviousName = previous.ClassName,
+                    GrammarText = previous.GrammarText,
+                };
+            }
+
+            /// <summary>
+            /// The parser with the grammar and terminals of its lexer, when the lexer is in another
+            /// assembly: from its attribute, and its <c>Grammar</c> and <c>GeneratorVersion</c>
+            /// consts. A lexer in this assembly is <see cref="Link"/>'s.
+            /// </summary>
+            public Target Resolve(Compilation compilation)
+            {
+                if (Stage != 1 || Previous is null
+                    || compilation.GetTypeByMetadataName(Previous.Replace("global::", "")) is not { } lexer
+                    || lexer.Locations.Any(l => l.IsInSource)
+                    || lexer.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == LexerAttributeName) is not { } attribute)
+                {
+                    return this;
+                }
+
+                string? Const(string name) =>
+                    lexer.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault(f => f.IsConst)?.ConstantValue as string;
+
+                var terminals = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Terminals").Value;
+                return this with
+                {
+                    Foreign = true,
+                    ForeignVersion = Const("GeneratorVersion"),
+                    PreviousState = LinkState.Found,
+                    Grammar = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "",
+                    GrammarText = Const("Grammar") ?? "",
+                    Terminals = terminals.IsNull || terminals.Kind != TypedConstantKind.Array ? "" : string.Join("\n", terminals.Values.Select(v => v.Value as string ?? "")),
+                    TokenType = Previous + ".Token",
+                    PreviousAccessibility = lexer.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
+                    PreviousName = lexer.Name,
                 };
             }
 

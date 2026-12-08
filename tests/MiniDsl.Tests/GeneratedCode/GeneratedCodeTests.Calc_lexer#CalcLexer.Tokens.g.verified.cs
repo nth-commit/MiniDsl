@@ -117,5 +117,14 @@ namespace Demo
         /// A parser of this lexer's tokens calls it.
         /// </summary>
         internal static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
+
+        /// <summary>
+        /// The text of the grammar, calc.ebnf. A parser in another assembly reads it from
+        /// here, since that assembly's AdditionalFiles don't have it.
+        /// </summary>
+        public const string Grammar = "File   ::= Line ( NEWLINE Line )*\nLine   ::= Let | Print\nLet    ::= 'let' Name '=' Number\nPrint  ::= 'print' Name";
+
+        /// <summary>The MiniDsl that generated the lexer. A parser in another assembly needs the same one.</summary>
+        public const string GeneratorVersion = "VERSION";
     }
 }

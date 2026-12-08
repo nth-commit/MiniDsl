@@ -324,7 +324,7 @@ namespace MiniDsl.Tests
                 compilation.SyntaxTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).Where(f => f.EndsWith(".g.cs", System.StringComparison.Ordinal)).OrderBy(f => f, System.StringComparer.Ordinal));
             var grammar = compilation.GetTypeByMetadataName("Demo.DemoLexer")!;
             Assert.Equal(
-                new[] { "IsKeyword", "Keywords", "Lex", "Matches", "Punctuation", "Token", "TokenKind" },
+                new[] { "GeneratorVersion", "Grammar", "IsKeyword", "Keywords", "Lex", "Matches", "Punctuation", "Token", "TokenKind" },
                 grammar.GetMembers().Where(m => m.DeclaredAccessibility == Accessibility.Public && !m.IsImplicitlyDeclared && m is not IMethodSymbol { MethodKind: MethodKind.PropertyGet }).Select(m => m.Name).Distinct().OrderBy(n => n, System.StringComparer.Ordinal));
             Assert.Contains("Keywords { get; } = new string[] { \"a\", \"b\" };", Generated(compilation));
         }
@@ -561,9 +561,9 @@ namespace MiniDsl.Tests
             .Select(t => t.ToString()));
 
         /// <summary>
-        /// A grammar's comments land in the generated doc comments and nowhere else: a
+        /// A grammar's comments land in the parser's doc comments and nowhere else in its code: a
         /// production's after it, an option's after the option. A <c>/*: "label" */</c> comment
-        /// is an ordinary comment.
+        /// is an ordinary comment. (The lexer keeps the grammar's text as it is, comments and all.)
         /// </summary>
         [Fact]
         public void Comments_land_in_the_docs_alone()
@@ -584,7 +584,7 @@ namespace MiniDsl.Tests
             const string Terminals = "\"Name\", \"Number\", \"NEWLINE\"";
 
             var (commented, diagnostics) = Run(Grammar, terminals: Terminals);
-            var code = Generated(commented);
+            var code = ParserCode(commented);
 
             Assert.Empty(diagnostics);
             Assert.Contains("/// <remarks>\n        /// One statement per line.\n        /// </remarks>\n        public sealed partial class LineSyntax", code.Replace("\r", ""));
@@ -596,8 +596,11 @@ namespace MiniDsl.Tests
 
             // Without the comments, only the doc comments differ.
             var (plain, _) = Run(Plain, terminals: Terminals);
-            Assert.Equal(WithoutDocs(Generated(plain)), WithoutDocs(code));
+            Assert.Equal(WithoutDocs(ParserCode(plain)), WithoutDocs(code));
         }
+
+        private static string ParserCode(Compilation compilation) =>
+            compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("DemoGrammar.Parser.g.cs", System.StringComparison.Ordinal)).ToString();
 
         private static string WithoutDocs(string code) =>
             string.Join("\n", code.Replace("\r", "").Split('\n').Where(l => !l.TrimStart().StartsWith("///", System.StringComparison.Ordinal)));

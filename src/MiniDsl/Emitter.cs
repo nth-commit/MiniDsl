@@ -70,9 +70,11 @@ namespace MiniDsl
             ImmutableDictionary<string, string> kinds,
             GrammarAnalysis? analysis,
             Views? views,
-            SweepKinds? sweep = null)
+            SweepKinds? sweep = null,
+            string? grammarText = null)
         {
             _target = target;
+            _grammarText = grammarText ?? "";
             _sweep = sweep;
             _file = file;
             _start = file.First!;
@@ -87,6 +89,9 @@ namespace MiniDsl
 
         /// <summary>Where the sweep goes, from Sections; null when the sweep reads every node.</summary>
         private readonly SweepKinds? _sweep;
+
+        /// <summary>The grammar's text, which a lexer keeps for a parser in another assembly.</summary>
+        private readonly string _grammarText;
 
         /// <summary>The lexer's Token: in full in a parser, which is another class.</summary>
         private string Token => _target.TokenType;
@@ -348,6 +353,15 @@ namespace MiniDsl
                 /// A parser of this lexer's tokens calls it.
                 /// </summary>
                 {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::MiniDsl.Problems problems);
+
+                /// <summary>
+                /// The text of the grammar, {{Escape(_target.Grammar)}}. A parser in another assembly reads it from
+                /// here, since that assembly's AdditionalFiles don't have it.
+                /// </summary>
+                public const string Grammar = {{Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(_grammarText, quote: true)}};
+
+                /// <summary>The MiniDsl that generated the lexer. A parser in another assembly needs the same one.</summary>
+                public const string GeneratorVersion = {{Quote(ParserGenerator.Version)}};
                 """);
         }
 

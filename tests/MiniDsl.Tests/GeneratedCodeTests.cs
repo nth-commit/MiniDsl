@@ -117,7 +117,10 @@ namespace MiniDsl.Tests
                 .Where(s => skip == null || !skip.Any(start => s.HintName.StartsWith(start, System.StringComparison.Ordinal)))
                 .OrderBy(s => s.HintName, System.StringComparer.Ordinal)
                 .Select(s => new Target("cs", s.SourceText.ToString(), Path.GetFileNameWithoutExtension(s.HintName)));
-            return Verify(targets).UseDirectory("GeneratedCode");
+            // A lexer keeps the generator's version, which changes with each commit.
+            var version = typeof(MiniDsl.ParserGenerator).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion;
+            return Verify(targets).UseDirectory("GeneratedCode").AddScrubber(code => code.Replace(version, "VERSION"));
         }
 
         private sealed class Text : AdditionalText
