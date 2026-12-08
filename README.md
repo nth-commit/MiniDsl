@@ -165,4 +165,4 @@ Each push to main publishes `1.0.0-beta.N` prereleases of MiniDsl, MiniDsl.Langu
 
 ## License
 
-MiniDsl is licensed under the [GNU General Public License v3.0](LICENSE).
+MiniDsl is licensed under the [MIT License](LICENSE).

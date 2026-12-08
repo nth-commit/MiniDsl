@@ -20,7 +20,7 @@
     <Description>A Language Server Protocol server for any language MiniDsl generates a compiler for: diagnostics, document symbols, semantic tokens, completion, go to definition and find references, with optional slower checks and runs. It runs over stdio, or over whole messages, as in a browser's Web Worker.</Description>
     <PackageTags>lsp;language-server;dsl;parser;minidsl</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/nth-commit/MiniDsl</RepositoryUrl>
     <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>

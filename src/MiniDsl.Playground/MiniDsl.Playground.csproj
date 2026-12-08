@@ -22,7 +22,7 @@
     <Description>A playground for a MiniDsl language: a static site with a Monaco editor, whose language server runs in the browser, in .NET on WebAssembly. A WebAssembly app references it and names its language and examples, and the build writes the site.</Description>
     <PackageTags>lsp;playground;webassembly;monaco;dsl;minidsl</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/nth-commit/MiniDsl</RepositoryUrl>
     <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
