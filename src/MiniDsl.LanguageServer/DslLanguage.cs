@@ -34,8 +34,12 @@ namespace MiniDsl.LanguageServer
         public Func<SyntaxNode, SymbolKind?> SymbolKindOf { get; init; } = _ => null;
 
         /// <summary>
-        /// The semantic token of a token whose parser read it as a named terminal, with the nodes
-        /// that hold it, innermost last; null gives the default for its terminal.
+        /// The semantic token of a keyword or a named terminal, with the nodes that hold it,
+        /// innermost last; null gives the default: <c>keyword</c> for a keyword, and for a named
+        /// terminal a number, a string or a variable by its terminal's name. A host tells the two
+        /// apart by the token's <see cref="SyntaxToken.Kind"/>, which is <c>Keyword</c> for a
+        /// keyword. Punctuation doesn't reach it. A class's type and modifiers must be in the
+        /// server's legend (<see cref="Features.Highlighting.Legend"/>), which lists every standard one.
         /// </summary>
         public Func<SyntaxToken, ImmutableArray<SyntaxNode>, TokenClass?> Classify { get; init; } = (_, _) => null;
 

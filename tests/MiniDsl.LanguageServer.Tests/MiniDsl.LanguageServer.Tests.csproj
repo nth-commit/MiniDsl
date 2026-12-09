@@ -21,9 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Generates the language TypedErrorTests reads. -->
+    <!-- Generates the languages TypedErrorTests and KeywordClassTests read. -->
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <AdditionalFiles Include="names.ebnf" />
+    <AdditionalFiles Include="roles.ebnf" />
   </ItemGroup>
 
   <ItemGroup>
