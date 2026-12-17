@@ -25,6 +25,9 @@ namespace MiniDsl
     {
         /// <summary>The plan for a class that writes Lex itself.</summary>
         public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false, false, ImmutableArray<string>.Empty);
+
+        /// <summary>The plan for a class that doesn't write Lex, when the build has failed: a Lex that only compiles.</summary>
+        public static readonly LexPlan Failed = new LexPlan(ImmutableArray<TerminalPattern>.Empty, "the build failed", false, false, ImmutableArray<string>.Empty);
     }
 
     /// <summary>

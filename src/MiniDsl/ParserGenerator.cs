@@ -208,6 +208,9 @@ namespace MiniDsl
                 return;
             }
 
+            // A parser or lexer with an error still gets what its class's own methods name, once the
+            // grammar is read.
+            var failed = false;
             if (target.Stage > 0)
             {
                 switch (target.PreviousState)
@@ -226,14 +229,14 @@ namespace MiniDsl
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         StageBeforeLessAccessible, location, target.ClassName, StageNames[target.Stage - 1], target.Previous!.Replace("global::", "")));
-                    return;
+                    failed = true;
                 }
 
                 if (target.Stage == 1 && target.Foreign && target.ForeignVersion != Version)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         OtherVersion, location, Display(AttributeNames[1]), target.Previous!.Replace("global::", ""), target.ForeignVersion is { } version ? "MiniDsl " + version : "an earlier MiniDsl", Version));
-                    return;
+                    failed = true;
                 }
             }
 
@@ -258,13 +261,13 @@ namespace MiniDsl
             if (target.Stage == 1 && target.Lookahead < 1)
             {
                 context.ReportDiagnostic(Diagnostic.Create(LookaheadTooShort, location, target.Lookahead));
-                return;
+                failed = true;
             }
 
             if (target.Stage == 1 && target.MaxDepth < 0)
             {
                 context.ReportDiagnostic(Diagnostic.Create(NegativeMaxDepth, location, target.MaxDepth));
-                return;
+                failed = true;
             }
 
             // Each stage reports the errors of what it adds: the lexer those of the terminals and the
@@ -278,10 +281,7 @@ namespace MiniDsl
                 context.ReportDiagnostic(Diagnostic.Create(BadTerminal, location, terminal, message));
             }
 
-            if (errors.Count > 0)
-            {
-                return;
-            }
+            failed |= errors.Count > 0;
 
             // A lexer in another assembly keeps its grammar's text; one in this assembly names a file.
             var name = target.Grammar.Replace('\\', '/');
@@ -297,6 +297,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarNotFound, location, target.Grammar));
                 }
 
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
                 return;
             }
 
@@ -322,11 +323,19 @@ namespace MiniDsl
             }
             catch (GrammarException e)
             {
-                if (lexes)
+                // A bad terminal can leave a production undefined, which isn't a second mistake.
+                if (lexes && !failed)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                return;
+            }
+
+            if (failed)
+            {
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -350,6 +359,8 @@ namespace MiniDsl
 
                 if (bad.Count > 0)
                 {
+                    // The parser doesn't read the brackets, so it needs the lexer's types.
+                    Failed(context, target, file, syntactic, kinds);
                     return;
                 }
 
@@ -388,6 +399,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -399,6 +411,7 @@ namespace MiniDsl
 
             if (conflicts.Length > 0)
             {
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -413,6 +426,7 @@ namespace MiniDsl
             // Without its enum, a choice of operators makes no level, and what that reports isn't the mistake.
             if (views.SharedNames.Length > 0)
             {
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -423,6 +437,7 @@ namespace MiniDsl
 
             if (views.Problems.Length > 0)
             {
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -433,6 +448,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(TypeClash, location, target.Grammar, string.Join(", ", views.Clashes)));
                 }
 
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -469,6 +485,28 @@ namespace MiniDsl
 
             var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep).Emit();
             context.AddSource($"{target.ClassName}.{(parses ? "Parser" : "Compiler")}.g.cs", SourceText.From(source, Encoding.UTF8));
+        }
+
+        /// <summary>What a class is written from when its grammar can't be read: no productions.</summary>
+        private static readonly GrammarFile NoGrammar = new GrammarFile(ImmutableDictionary<string, GrammarNode>.Empty, null);
+
+        /// <summary>
+        /// What a lexer or parser gets when its build has failed. A lexer gets its token types, which
+        /// the parser's own methods name too, and a parser what its class's methods need. A
+        /// compiler gets nothing: its methods name the views, which the parser doesn't have.
+        /// </summary>
+        private static void Failed(SourceProductionContext context, Target target, GrammarFile file, ImmutableArray<string> productions, ImmutableDictionary<string, string> kinds)
+        {
+            if (target.Stage > 1)
+            {
+                return;
+            }
+
+            var emitter = new Emitter(target, file, productions, kinds, null, null, lex: target.WritesLex ? LexPlan.Written : LexPlan.Failed);
+            var lexes = target.Stage == 0;
+            context.AddSource(
+                $"{target.ClassName}.{(lexes ? "Tokens" : "Parser")}.g.cs",
+                SourceText.From(lexes ? emitter.Emit() : emitter.EmitFailed(), Encoding.UTF8));
         }
 
         /// <summary>

@@ -23,12 +23,16 @@ namespace MiniDsl.Tests
                 [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
                 public static partial class DemoLexer
                 {
-                    public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
-                        throw new System.NotImplementedException();
+                    LEX
                 }
 
                 PARSER
             }
+            """;
+
+        private const string Lex = """
+            public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
+                throw new System.NotImplementedException();
             """;
 
         private const string Parser = """
@@ -576,7 +580,7 @@ namespace MiniDsl.Tests
         [Fact]
         public void Reports_a_public_parser_over_an_internal_lexer()
         {
-            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
+            var (compilation, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
                 namespace Demo
                 {
                     [MiniDsl.GeneratedLexer("demo.ebnf", Terminals = new[] { "Name" })]
@@ -589,6 +593,8 @@ namespace MiniDsl.Tests
                     [MiniDsl.GeneratedParser(typeof(InnerLexer))]
                     public static partial class DemoGrammar
                     {
+                        private static partial string? ExpectedLabel(Expectation at) => at switch { Position.List_Name => "name", _ => null };
+                        private static partial string? FoundLabel(InnerLexer.Token token) => null;
                     }
                 }
                 """);
@@ -596,6 +602,7 @@ namespace MiniDsl.Tests
             Assert.Equal(
                 new[] { "PG014: DemoGrammar is public, but its lexer Demo.InnerLexer is internal; make the lexer public too" },
                 diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            Assert.Equal(new string[0], compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
         }
 
         /// <summary>
@@ -900,6 +907,57 @@ namespace MiniDsl.Tests
             Assert.Equal(WithoutDocs(ParserCode(plain)), WithoutDocs(code));
         }
 
+        /// <summary>
+        /// What a build error stops the generator from writing would give C# errors of its own in the
+        /// class's methods, which hide it. So the types those methods name are written all the same.
+        /// </summary>
+        [Theory]
+        [InlineData("PG001", null, "", "")]
+        [InlineData("PG002", "Item ::= ( 'a'\n", "", "")]
+        [InlineData("PG002", "List ::= Item\nItem ::= Missing\n", "", "")]
+        [InlineData("PG002", "List ::= Item\nItem ::= 'a' [a-z]\n", "", "")]
+        [InlineData("PG003", "List ::= Item\nItem ::= Item 'a' | 'b'\n", "", "")]
+        [InlineData("PG005", "List ::= Item\nItem ::= 'a'\n", ", Lookahead = 0", "")]
+        [InlineData("PG006", "List ::= Item\nItem ::= 'a' Error\nError ::= 'b' Name\n", "", "")]
+        [InlineData("PG007", "List ::= Item\nItem ::= 'a'\n", "", "\"Name\", \"Name\"")]
+        [InlineData("PG007", "List ::= Item\nItem ::= 'a' Error\n", "", "\"Name\", \"Error\"")]
+        [InlineData("PG007", "List ::= Item\nItem ::= 'a' Error\nError ::= [a-z]\n", "", "\"Name\", \"Error\"")]
+        [InlineData("PG017", "List ::= Item\nItem ::= 'a'\n", "", "\"Name\" }, Brackets = new[] { \"()\"")]
+        [InlineData("PG021", "List ::= Item\nItem ::= 'a'\n", ", MaxDepth = -1", "")]
+        [InlineData("PG022", "List ::= Item\nItem ::= 'a'\n", ", Operators = new[] { \"Missing\" }", "")]
+        [InlineData("PG023", "List ::= Item\nItem ::= '+' /*= Op */ | '-' /*= Op */\n", "", "")]
+        public void Gives_a_build_error_alone(string id, string? grammar, string options, string terminals)
+        {
+            // The class's methods name places and productions of a grammar the generator can read.
+            var reads = id != "PG001" && id != "PG002" || grammar?.Contains("[a-z]") == true;
+            // Error can't be a terminal, and the grammar that uses it as one can't be read.
+            reads &= grammar?.Contains("'a' Error\n") != true || grammar.Contains("Error ::=");
+            var labels = "at switch { " + (reads ? "Kind.List => \"list\", Position.List_Item => \"item\", " : "") + "DemoLexer.TokenKind.Name => \"name\", _ => null }";
+            foreach (var writesLex in new[] { true, false })
+            {
+                var (compilation, diagnostics) = Run(
+                    grammar == null ? null : grammar + "Name ::= [a-z]+\n",
+                    terminals: terminals.Length > 0 ? terminals : "\"Name\"",
+                    options: options,
+                    hooks: false,
+                    writesLex: writesLex,
+                    extra: $$"""
+                        namespace Demo
+                        {
+                            public static partial class DemoGrammar
+                            {
+                                private static partial string? ExpectedLabel(Expectation at) => {{labels}};
+
+                                private static partial string? FoundLabel(DemoLexer.Token token) => token.Kind == DemoLexer.TokenKind.Name ? token.Text : null;
+                            }
+                        }
+                        """);
+
+                Assert.Equal(new[] { id }, diagnostics.Select(d => d.Id));
+                Assert.Equal(new string[0], compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            }
+        }
+
         private static string ParserCode(Compilation compilation) =>
             compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("DemoGrammar.Parser.g.cs", System.StringComparison.Ordinal)).ToString();
 
@@ -963,12 +1021,13 @@ namespace MiniDsl.Tests
         }
 
         private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Run(
-            string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "", string parserOptions = "")
+            string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "", string parserOptions = "", bool writesLex = true)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             // The options are the parser's, or with [GeneratedCompiler], the compiler's.
             var compiles = attribute == "GeneratedCompiler";
             var source = Source
+                .Replace("LEX", writesLex ? Lex : "")
                 .Replace("PARSER", attribute == "GeneratedLexer" ? "" : Parser + (compiles ? Compiler : ""))
                 .Replace("HOOKS", hooks ? Hooks : "")
                 .Replace("LOOKAHEAD", (lookahead is { } k ? $", Lookahead = {k}" : "") + (compiles ? parserOptions : options))
