@@ -25,7 +25,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>MiniDsl</PackageId>
     <Authors>nth-commit</Authors>
-    <Description>A source generator that turns a W3C EBNF grammar into a predictive LL(k) parser with a syntax tree, typed views of it, and line-by-line error recovery. The generated code needs only the base class library. It uses C# union types, so a consuming project needs the .NET 11 SDK and LangVersion preview.</Description>
+    <Description>A source generator that turns a W3C EBNF grammar into a predictive LL(k) parser with a syntax tree, typed views of it, and line-by-line error recovery. The generated code needs only the base class library. It uses C# union types, so a consuming project needs SDK 10.0.401 or later, and LangVersion preview unless it targets net11.0.</Description>
     <PackageTags>parser;generator;ebnf;source-generator;roslyn</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

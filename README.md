@@ -7,7 +7,7 @@
 MiniDsl is a C# source generator for small languages. From a W3C EBNF grammar it writes a lexer, a predictive parser with a typed syntax tree, and a compiler that binds the tree.
 
 - ⚙️ **Source generator:** MiniDsl runs in the compiler as a Roslyn source generator. The generated code depends only on the BCL, so there is no runtime package.
-- 🩹 **Errors:** the parser recovers from syntax errors line by line, and a compile reports at most one problem per line.
+- 🩹 **Errors:** the parser recovers from syntax errors line by line, and a line with a syntax error gets no semantic errors that follow from it.
 - 💡 **Language server:** MiniDsl.LanguageServer serves any generated compiler over LSP: diagnostics, document symbols, semantic tokens, completion, go to definition and find references.
 - 🌐 **Playground:** MiniDsl.Playground builds a static site with an editor. The language server runs in the browser, in .NET on WebAssembly. Try [Calc's playground](https://nth-commit.github.io/MiniDsl/).
 
@@ -26,7 +26,7 @@ MiniDsl is a C# source generator for small languages. From a W3C EBNF grammar it
    Number    ::= [0-9]+
    ```
 
-2. Reference the package, add the grammar as an `AdditionalFiles` item, and turn on preview language features. The generated tree uses union types, so building needs the .NET 11 SDK.
+2. Reference the package, add the grammar as an `AdditionalFiles` item, and turn on preview language features. The generated tree uses union types, which need SDK 10.0.401 or later. The project can target an older framework, such as `net8.0`. A project that targets `net11.0` doesn't need `LangVersion`.
 
    ```xml
    <PropertyGroup>
@@ -116,7 +116,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - `Process` binds one unit. It reads other units with `binding.Read`, which binds each unit once. Reading a unit that is still binding throws. `binding.IsEvaluating` checks for that first.
 - `BindingUnits` names the productions that bind on their own. Without it, every node is a unit.
 - `Context` is built once by `Prepare`, before anything binds. `Input` is what the caller passes to `Compile` for `Prepare`.
-- `Compile` lexes, parses and binds. A line gets at most one problem: a line with a lexical error gets no syntax error, and a line with a syntax error gets no semantic error.
+- `Compile` lexes, parses and binds. A line with a lexical error gets no syntax error, and a line with either gets no semantic error. A line without them gets every semantic error that binding finds in it.
 - With `sweep: true`, every unit binds. Otherwise, only what the root reads binds.
 - `Error` is the language's own type for what is wrong. With it, each problem also has a typed `Error`. The class writes `LexicalError` and `SyntaxError`, which map the lexer's and the parser's problems, and `Bound<T>.Error` takes the error of a semantic one.
 - `Bound<T>` holds a value or the problems that stopped it. `Bound.All`, `Select` and query syntax combine them.

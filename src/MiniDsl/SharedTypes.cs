@@ -87,8 +87,9 @@ namespace MiniDsl
                 /// <summary>
                 /// Generates <c>Compile</c> for the grammar of <see cref="Parser"/>, which runs the whole
                 /// process on a text: the lexer's <c>Lex</c>, the parser, then binding with your
-                /// <c>Process</c>. It keeps one error per line: a line the lexer couldn't read gets no
-                /// syntax errors, and a line with a syntax error gets no semantic errors.
+                /// <c>Process</c>. A line the lexer couldn't read gets no syntax errors, and a
+                /// line with a syntax error gets no semantic errors. Any other line gets every semantic
+                /// error that binding finds in it.
                 /// </summary>
                 [global::Microsoft.CodeAnalysis.Embedded]
                 [global::System.AttributeUsage(global::System.AttributeTargets.Class, AllowMultiple = false, Inherited = false)]

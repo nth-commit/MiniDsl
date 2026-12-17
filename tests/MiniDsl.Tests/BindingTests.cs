@@ -624,9 +624,8 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// Compile runs Lex, the parser and Process, and keeps one error per line: a line the
-        /// lexer couldn't read gets no syntax error, and a line with a syntax error gets no
-        /// semantic error.
+        /// Compile runs Lex, the parser and Process. A line the lexer couldn't read gets no
+        /// syntax error, and a line with a syntax error gets no semantic error.
         /// </summary>
         [Fact]
         public void Compiles_with_GeneratedCompiler()

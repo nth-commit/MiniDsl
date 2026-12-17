@@ -53,13 +53,22 @@ namespace MiniDsl.Tests
             Assert.Equal("Semantic 8: No variable is named 'a'", Sweep("let y = a", "print 1"));
         }
 
-        /// <summary>One error per line, from the first stage that has one.</summary>
+        /// <summary>A line's errors are those of the first stage that has one.</summary>
         [Fact]
         public void Reports_each_stage()
         {
             Assert.Equal(
                 "Semantic 6: No variable is named 'a'\nSyntax 17: Expected Number or Name, found the end of the line\nLexical 24: Can't read '?'",
                 Run("print a", "print 1 +", "print ? + b"));
+        }
+
+        /// <summary>A line no earlier stage found an error in gets each of its semantic errors.</summary>
+        [Fact]
+        public void Reports_every_semantic_error_of_a_line()
+        {
+            Assert.Equal(
+                "Semantic 6: No variable is named 'a'\nSemantic 10: No variable is named 'b'",
+                Run("print a + b"));
         }
 
         /// <summary>Blank lines, extra spaces and \r are skipped, as an editor's file has them.</summary>
