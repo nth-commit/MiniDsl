@@ -25,17 +25,16 @@ namespace MiniDsl.LanguageServer
         public static DslLanguage Create(Type compiler, string id, Func<string, object> compile)
         {
             // Each assembly has its own [GeneratedCompiler], so the server finds it by name.
-            if (compiler.GetCustomAttributesData().FirstOrDefault(a => a.AttributeType.FullName == CompilerAttribute) is not { } attribute)
+            if (compiler.GetCustomAttributes(inherit: false).FirstOrDefault(a => a.GetType().FullName == CompilerAttribute) is not { } attribute)
             {
                 throw new ArgumentException(
                     $"{compiler.FullName} has no [GeneratedCompiler]: Create takes the compiler class, the one whose Compile<T> the call gives.",
                     nameof(compiler));
             }
 
-            var bindingUnits = attribute.NamedArguments.FirstOrDefault(a => a.MemberName == "BindingUnits").TypedValue.Value
-                is IReadOnlyCollection<CustomAttributeTypedArgument> units
-                ? units.Select(u => (string)u.Value!)
-                : Enumerable.Empty<string>();
+            // Read from the attribute itself: CustomAttributeData gives an array in one form on CoreCLR
+            // and in another on Mono, which runs .NET in a browser and which the tests don't run on.
+            var bindingUnits = (string[]?)Get(attribute, "BindingUnits") ?? Array.Empty<string>();
             var expectedAt = compiler.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int) })
                 ?? throw new ArgumentException($"{compiler.Name} has no ExpectedAt(string, int): it needs [GeneratedCompiler] from this MiniDsl.", nameof(compiler));
             return new DslLanguage
