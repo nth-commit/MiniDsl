@@ -168,6 +168,31 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
+        public void Reports_a_negative_depth()
+        {
+            var (_, diagnostics) = Run("List ::= 'a'\n", options: ", MaxDepth = -1");
+
+            Assert.Equal(new[] { "PG021: MaxDepth is -1; give the number of levels a text can nest, or 0 for no limit" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>The parser counts levels only where a production is read inside itself, and only with a limit.</summary>
+        [Theory]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name\n", "", 0)]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' Item ')'\n", "", 1)]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' List ')' | '[' Item ']'\n", "", 2)]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' Item ')'\n", ", MaxDepth = 0", 0)]
+        public void Counts_levels_where_a_production_is_read_inside_itself(string grammar, string options, int places)
+        {
+            var (compilation, diagnostics) = Run(grammar, options: options);
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            var code = ParserCode(compilation);
+            Assert.Equal(places, code.Split("Nest(Position.").Length - 1);
+            Assert.Equal(places > 0, code.Contains("_nesting"));
+        }
+
+        [Fact]
         public void Parses_an_input_as_the_first_production()
         {
             var (compilation, diagnostics) = Run("Item ::= 'a' Name | 'b'\nList ::= Item ( NEWLINE Item )*\n");

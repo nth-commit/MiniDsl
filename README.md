@@ -110,6 +110,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - Every token of the input is in the tree, in order.
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
+- `MaxDepth` (default 64) is how many levels deep a text can nest. A level is a production read inside itself, such as an expression in brackets in an expression. A text that nests deeper gets a syntax error with `TooDeep` set. Without a limit (0), deep enough text overflows the stack, which ends the process. In a production that ends with itself, such as `List ::= Item List?`, each item is a level, so write `Item+`.
 - `ExpectedAt(tokens, index)` gives the terminals the grammar allows at a token, for completion.
 
 ## Compiler
@@ -153,6 +154,7 @@ Both are on NuGet.
 | PG018 | Warning: `Brackets` or `SkipWhitespace` has no effect, because the class writes `Lex`. |
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
+| PG021 | `MaxDepth` is negative. |
 
 ## Building
 

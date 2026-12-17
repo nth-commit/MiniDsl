@@ -70,6 +70,15 @@ namespace MiniDsl
         /// choice that this many tokens don't decide fails the build (PG003).
         /// </summary>
         public int Lookahead { get; set; } = 4;
+
+        /// <summary>
+        /// How many levels deep a text can nest. A level is a production read inside itself,
+        /// such as an expression in brackets in an expression. A text that nests deeper gets
+        /// a syntax error. Without a limit, 0, deep enough text overflows the stack, which
+        /// ends the process. In a production that ends with itself, such as
+        /// <c>List ::= Item List?</c>, each item is a level.
+        /// </summary>
+        public int MaxDepth { get; set; } = 64;
     }
 
     /// <summary>

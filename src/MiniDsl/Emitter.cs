@@ -51,6 +51,8 @@ namespace MiniDsl
         private int _indent;
         private int _fresh;
 
+        private HashSet<(string From, string To)>? _recursions;
+
         /// <summary>The productions that stand on a line of their own somewhere: where a misplaced line may come from.</summary>
         private readonly HashSet<string> _lineProductions = new HashSet<string>(StringComparer.Ordinal);
 
@@ -932,7 +934,7 @@ namespace MiniDsl
                 /// <summary>A syntax error: "Expected ..., found ...", at a span of the text.</summary>
                 public sealed class Diagnostic
                 {
-                    public Diagnostic({{Shared}}.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
+                    public Diagnostic({{Shared}}.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null, bool tooDeep = false)
                     {
                         Span = span;
                         Message = message;
@@ -942,6 +944,7 @@ namespace MiniDsl
                         Expected = expected;
                         Found = found;
                         Inner = inner;
+                        TooDeep = tooDeep;
                     }
 
                     /// <summary>Where the error is in the input.</summary>
@@ -973,13 +976,19 @@ namespace MiniDsl
                     /// </summary>
                     public Diagnostic? Inner { get; }
 
+                    /// <summary>
+                    /// Whether the text nests deeper than the attribute's MaxDepth here: then nothing
+                    /// was expected, and <see cref="Expected"/> is empty.
+                    /// </summary>
+                    public bool TooDeep { get; }
+
                     /// <summary>The error with what it expected in other words, and what it found.</summary>
                     public Diagnostic Expecting(string expected) =>
-                        new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner) { Path = Path };
+                        new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner, TooDeep) { Path = Path };
 
                     /// <summary>The error with another message, at <paramref name="span"/>.</summary>
                     public Diagnostic With({{Shared}}.Span span, string message) =>
-                        new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner) { Path = Path };
+                        new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner, TooDeep) { Path = Path };
 
                     public override string ToString() => $"{Span}: {Message}";
                 }
@@ -2098,6 +2107,10 @@ namespace MiniDsl
         private void Runtime()
         {
             var named = string.Join(" or ", new[] { GrammarAnalysis.EndOfFile }.Concat(_kinds.Keys.OrderBy(k => k, StringComparer.Ordinal)).Select(Quote));
+            var nests = Recursions.Count > 0;
+            var tooDeep = nests
+                ? "\n\n        /// <summary>Whether the text nests too deep here, so nothing was expected.</summary>\n        public bool TooDeep { get; set; }"
+                : "";
             Lines($$"""
                 /// <summary>A syntax error that abandons the line: what was expected at a token.</summary>
                 private sealed class Failure : global::System.Exception
@@ -2115,7 +2128,7 @@ namespace MiniDsl
                     public Position? At { get; }
 
                     /// <summary>What was expected, in the words of the error's message.</summary>
-                    public string Expected { get; set; }
+                    public string Expected { get; set; }{{tooDeep}}
 
                     /// <summary>
                     /// The productions the failure abandons, innermost first, as it passes out of them:
@@ -2446,7 +2459,7 @@ namespace MiniDsl
                         }
 
                         _attempt = null;
-                        var node = Misplaced(from, depth < 0 ? 0 : depth);
+                        var node = {{(nests ? "failure.TooDeep ? null : " : "")}}Misplaced(from, depth < 0 ? 0 : depth);
                         var misplaced = node != null;
                         var attempt = _attempt;
                         if (node == null)
@@ -2635,7 +2648,7 @@ namespace MiniDsl
                             (span, found) = (token.Span, Describe(token));
                         }
 
-                        return new Diagnostic(span, $"Expected {failure.Expected}, found {found}", node, failure.Index, failure.At, failure.Expected, found, inner);
+                        return new Diagnostic(span, {{(nests ? $"failure.TooDeep ? \"Nested more than {_target.MaxDepth} deep\" : " : "")}}$"Expected {failure.Expected}, found {found}", node, failure.Index, failure.At, failure.Expected, found, inner{{(nests ? ", failure.TooDeep" : "")}});
                     }
 
                     /// <summary>
@@ -2733,6 +2746,7 @@ namespace MiniDsl
                 """);
             _indent++;
             TokenLabels();
+            Nesting();
             foreach (var production in _productions)
             {
                 Production(production);
@@ -2745,6 +2759,71 @@ namespace MiniDsl
             ExpectedMethods();
             _indent--;
             Line("}");
+        }
+
+        /// <summary>
+        /// The references that go back into a production that is being read, from the start
+        /// production on: a text nests a level at each. Every cycle of the grammar has one, so a
+        /// parse that counts them can't go deeper than MaxDepth allows. Empty with no limit.
+        /// </summary>
+        private HashSet<(string From, string To)> Recursions => _recursions ??= FindRecursions();
+
+        private HashSet<(string From, string To)> FindRecursions()
+        {
+            var found = new HashSet<(string, string)>();
+            var open = new HashSet<string>(StringComparer.Ordinal);
+            var done = new HashSet<string>(StringComparer.Ordinal);
+            if (_target.MaxDepth > 0)
+            {
+                Visit(_start);
+            }
+
+            return found;
+
+            void Visit(string production)
+            {
+                open.Add(production);
+                foreach (var reference in Descendants(_file.Productions[production]).Select(n => n.Value).OfType<Reference>().Where(r => !IsTerminal(r.Name)))
+                {
+                    if (open.Contains(reference.Name))
+                    {
+                        found.Add((production, reference.Name));
+                    }
+                    else if (!done.Contains(reference.Name))
+                    {
+                        Visit(reference.Name);
+                    }
+                }
+
+                open.Remove(production);
+                done.Add(production);
+            }
+        }
+
+        /// <summary>The count of the levels the parser is in, and what checks it; nothing when the grammar doesn't nest.</summary>
+        private void Nesting()
+        {
+            if (Recursions.Count == 0)
+            {
+                return;
+            }
+
+            Lines($$"""
+                /// <summary>How many levels deep the parser is.</summary>
+                private int _nesting;
+
+                /// <summary>Goes a level deeper, at <paramref name="at"/>, or fails when the text nests too deep.</summary>
+                private void Nest(Position at)
+                {
+                    if (_nesting >= {{_target.MaxDepth}})
+                    {
+                        throw new Failure(_pos, at, "") { TooDeep = true };
+                    }
+
+                    _nesting++;
+                }
+
+                """);
         }
 
         /// <summary>What a syntax error calls each named terminal, as the grammar words its kind.</summary>
@@ -3183,6 +3262,18 @@ namespace MiniDsl
 
                 case Reference r when IsTerminal(r.Name):
                     Line($"Expect(children, {Quote(r.Name)}, Position.{Place(node)});");
+                    break;
+
+                case Reference r when Recursions.Contains((context.Production, r.Name)):
+                    Line($"Nest(Position.{Place(node)});");
+                    Line("try");
+                    Open();
+                    Line($"Parse_{r.Name}(children, Position.{Place(node)});");
+                    Close();
+                    Line("finally");
+                    Open();
+                    Line("_nesting--;");
+                    Close();
                     break;
 
                 case Reference r:

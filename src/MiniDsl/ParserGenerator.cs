@@ -99,6 +99,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor LookaheadTooShort = new DiagnosticDescriptor(
             "PG005", "Lookahead must be at least 1", "Lookahead is {0}; a parser looks at least one token ahead", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor NegativeMaxDepth = new DiagnosticDescriptor(
+            "PG021", "MaxDepth must not be negative", "MaxDepth is {0}; give the number of levels a text can nest, or 0 for no limit", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor NotTopLevel = new DiagnosticDescriptor(
             "PG004", "Generated class must be top-level", "A [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler] class must be a top-level partial class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -246,6 +249,12 @@ namespace MiniDsl
             if (target.Stage == 1 && target.Lookahead < 1)
             {
                 context.ReportDiagnostic(Diagnostic.Create(LookaheadTooShort, location, target.Lookahead));
+                return;
+            }
+
+            if (target.Stage == 1 && target.MaxDepth < 0)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(NegativeMaxDepth, location, target.MaxDepth));
                 return;
             }
 
@@ -551,7 +560,8 @@ namespace MiniDsl
             bool WritesLex = false,
             string Brackets = "",
             bool SkipWhitespace = true,
-            string? Error = null)
+            string? Error = null,
+            int MaxDepth = 0)
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -562,7 +572,7 @@ namespace MiniDsl
                 Other != null
                 || IsNested
                 || (Stage > 0 && (PreviousState != LinkState.Found || (Accessibility == "public" && PreviousAccessibility != "public")))
-                || (Stage == 1 && (Lookahead < 1 || (Foreign && ForeignVersion != Version)));
+                || (Stage == 1 && (Lookahead < 1 || MaxDepth < 0 || (Foreign && ForeignVersion != Version)));
 
             /// <summary>
             /// The stage with the grammar and terminals of the one before it, from
@@ -647,6 +657,7 @@ namespace MiniDsl
                 var brackets = "";
                 var skipWhitespace = true;
                 var lookahead = 4;
+                var maxDepth = 64;
                 string? binds = null;
                 string? bindContext = null;
                 string? input = null;
@@ -675,6 +686,10 @@ namespace MiniDsl
                     if (argument.Key == "Lookahead" && argument.Value.Value is int k)
                     {
                         lookahead = k;
+                    }
+                    else if (argument.Key == "MaxDepth" && argument.Value.Value is int depth)
+                    {
+                        maxDepth = depth;
                     }
                     else if (argument.Key == "Terminals" && !argument.Value.IsNull)
                     {
@@ -723,7 +738,8 @@ namespace MiniDsl
                     WritesLex: stage == 0 && symbol.GetMembers("Lex").Any(),
                     Brackets: brackets,
                     SkipWhitespace: skipWhitespace,
-                    Error: error);
+                    Error: error,
+                    MaxDepth: maxDepth);
             }
         }
     }

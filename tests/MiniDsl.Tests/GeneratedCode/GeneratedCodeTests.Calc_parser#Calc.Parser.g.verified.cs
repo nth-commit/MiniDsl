@@ -284,7 +284,7 @@ namespace Demo
         /// <summary>A syntax error: "Expected ..., found ...", at a span of the text.</summary>
         public sealed class Diagnostic
         {
-            public Diagnostic(global::Demo.CalcLexer.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null)
+            public Diagnostic(global::Demo.CalcLexer.Span span, string message, Node node, int token, Position? at, string expected, string found, Diagnostic? inner = null, bool tooDeep = false)
             {
                 Span = span;
                 Message = message;
@@ -294,6 +294,7 @@ namespace Demo
                 Expected = expected;
                 Found = found;
                 Inner = inner;
+                TooDeep = tooDeep;
             }
 
             /// <summary>Where the error is in the input.</summary>
@@ -325,13 +326,19 @@ namespace Demo
             /// </summary>
             public Diagnostic? Inner { get; }
 
+            /// <summary>
+            /// Whether the text nests deeper than the attribute's MaxDepth here: then nothing
+            /// was expected, and <see cref="Expected"/> is empty.
+            /// </summary>
+            public bool TooDeep { get; }
+
             /// <summary>The error with what it expected in other words, and what it found.</summary>
             public Diagnostic Expecting(string expected) =>
-                new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner) { Path = Path };
+                new Diagnostic(Span, $"Expected {expected}, found {Found}", Node, Token, At, expected, Found, Inner, TooDeep) { Path = Path };
 
             /// <summary>The error with another message, at <paramref name="span"/>.</summary>
             public Diagnostic With(global::Demo.CalcLexer.Span span, string message) =>
-                new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner) { Path = Path };
+                new Diagnostic(span, message, Node, Token, At, Expected, Found, Inner, TooDeep) { Path = Path };
 
             public override string ToString() => $"{Span}: {Message}";
         }

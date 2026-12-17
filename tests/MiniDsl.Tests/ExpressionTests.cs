@@ -45,7 +45,7 @@ namespace MiniDsl.Tests
 
             namespace Demo
             {
-                [GeneratedLexer("expression.ebnf", Terminals = new[] { "Name", "Number", "Text" })]
+                [GeneratedLexer("expression.ebnf", Terminals = new[] { TERMINALS })]
                 public static partial class ExpressionLexer
                 {
                 }
@@ -74,10 +74,71 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// The language with <paramref name="options"/> on its parser, and a method that parses a
+        /// A text nests as deep as MaxDepth, 64 unless the attribute gives another, and a deeper
+        /// one gets one syntax error, where its first level too many starts. The tree still holds
+        /// every token.
+        /// </summary>
+        [Theory]
+        [InlineData("", 64)]
+        [InlineData(", MaxDepth = 3", 3)]
+        public void Limits_how_deep_a_text_nests(string options, int limit)
+        {
+            var run = Run(options, """
+                var errors = result.Diagnostics.Select(d => $"{d.Span.Start} {d.Message} {d.TooDeep} '{d.Expected}' {d.At}");
+                return string.Join("\n", errors) + (Text(root) == text ? "" : " lost tokens");
+                """);
+
+            foreach (var (open, at) in new[] { ("(", "Group_Expression"), ("f(", "Arguments_OpenParen_Expression") })
+            {
+                string Nested(int levels) => string.Concat(Enumerable.Repeat(open, levels)) + "1" + new string(')', levels);
+
+                Assert.Equal("", run(Nested(limit)));
+                var expected = $"{open.Length * (limit + 1)} Nested more than {limit} deep True '' {at}";
+                Assert.Equal(expected, run(Nested(limit + 1)));
+                Assert.Equal(expected, run(Nested(20000)));
+                // With no closing brackets, the depth is still the one error.
+                Assert.Equal(expected, run(string.Concat(Enumerable.Repeat(open, 20000))));
+            }
+
+            // Long isn't deep.
+            Assert.Equal("", run("(1)" + string.Concat(Enumerable.Repeat("+(1)", 500))));
+        }
+
+        /// <summary>Indented blocks nest too: each line that is too deep gets an error, and the lines after it are read.</summary>
+        [Fact]
+        public void Limits_how_deep_blocks_nest()
+        {
+            var run = Run(
+                ", MaxDepth = 2",
+                """
+                return string.Join("\n", result.Diagnostics.Select(d => $"{d.Span.Start} {d.Message}")) + "\n" + Text(root).Trim();
+                """,
+                "File ::= Item ( NEWLINE Item )*\nItem ::= Name Block?\nBlock ::= INDENT Item ( NEWLINE Item )* DEDENT\nName ::= [a-z0-9]+\n",
+                "\"Name\", \"NEWLINE\", \"INDENT\", \"DEDENT\"");
+
+            Assert.Equal(
+                new[] { "18 Nested more than 2 deep", "37 Nested more than 2 deep" },
+                run("a\n  b\n    c\n      d1\n        e\n      d2\n    c2\n  b2\na2").Split('\n').Take(2));
+        }
+
+        /// <summary>The default limit fits in a small stack, so a text can't end the process.</summary>
+        [Fact]
+        public void The_default_depth_fits_in_a_small_stack()
+        {
+            var run = Run("", "return result.Diagnostics.Count.ToString();");
+            string? count = null;
+            var thread = new Thread(() => count = run(string.Concat(Enumerable.Repeat("f(", 20000))), maxStackSize: 512 * 1024);
+            thread.Start();
+            thread.Join();
+
+            Assert.Equal("1", count);
+        }
+
+        /// <summary>
+        /// The language of <paramref name="grammar"/> with <paramref name="options"/> on its parser, and a method that parses a
         /// text and runs <paramref name="body"/> on it, with the parse's result and its root.
         /// </summary>
-        private static Func<string, string> Run(string options, string body)
+        private static Func<string, string> Run(string options, string body, string grammar = Grammar, string terminals = "\"Name\", \"Number\", \"Text\"")
         {
             var driver = $$"""
                 using System.Collections.Generic;
@@ -94,6 +155,14 @@ namespace MiniDsl.Tests
                             {{body}}
                         }
 
+                        /// <summary>The text of the tokens in the tree.</summary>
+                        private static string Text(ExpressionParser.Element element) => element switch
+                        {
+                            ExpressionParser.Node node => string.Concat(node.Children.Select(Text)),
+                            ExpressionParser.Leaf leaf => leaf.Token.Text,
+                            _ => "",
+                        };
+
                         /// <summary>The first node of the kind, outermost first.</summary>
                         private static ExpressionParser.Node? Find(ExpressionParser.Node node, ExpressionParser.Kind kind) =>
                             node.Kind == kind ? node : node.Children.OfType<ExpressionParser.Node>().Select(child => Find(child, kind)).FirstOrDefault(found => found != null);
@@ -103,12 +172,12 @@ namespace MiniDsl.Tests
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             var compilation = CSharpCompilation.Create(
                 "Expression" + Guid.NewGuid().ToString("N"),
-                new[] { Language.Replace("OPTIONS", options), driver }.Select(source => CSharpSyntaxTree.ParseText(source, parse)),
+                new[] { Language.Replace("OPTIONS", options).Replace("TERMINALS", terminals), driver }.Select(source => CSharpSyntaxTree.ParseText(source, parse)),
                 TestReferences.Platform,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             CSharpGeneratorDriver.Create(
                     new[] { new ParserGenerator().AsSourceGenerator() },
-                    ImmutableArray.Create<AdditionalText>(new GrammarText()),
+                    ImmutableArray.Create<AdditionalText>(new GrammarText(grammar)),
                     parse)
                 .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
@@ -119,11 +188,11 @@ namespace MiniDsl.Tests
             return Assembly.Load(stream.ToArray()).GetType("Demo.Driver")!.GetMethod("Run")!.CreateDelegate<Func<string, string>>();
         }
 
-        private sealed class GrammarText : AdditionalText
+        private sealed class GrammarText(string text) : AdditionalText
         {
             public override string Path => "/repo/expression.ebnf";
 
-            public override SourceText GetText(CancellationToken cancellationToken = default) => SourceText.From(Grammar);
+            public override SourceText GetText(CancellationToken cancellationToken = default) => SourceText.From(text);
         }
     }
 }
