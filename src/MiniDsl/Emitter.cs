@@ -2175,11 +2175,11 @@ namespace MiniDsl
             var named = string.Join(" or ", new[] { GrammarAnalysis.EndOfFile }.Concat(_kinds.Keys.OrderBy(k => k, StringComparer.Ordinal)).Select(Quote));
             var nests = Recursions.Count > 0;
             var tooDeep = nests
-                ? "\n\n        /// <summary>Whether the text nests too deep here, so nothing was expected.</summary>\n        public bool TooDeep { get; set; }"
+                ? "\n\n    /// <summary>Whether the text nests too deep here, so nothing was expected.</summary>\n    public bool TooDeep { get; set; }"
                 : "";
             var levels = _productions.Where(p => _views.LevelOf(p) != null).Select(p => "Kind." + Id(p)).ToList();
             var skipLevel = levels.Count > 0
-                ? $"\n                    if (children.Count == 1 && frame.Kind is {string.Join(" or ", levels)})\n                    {{\n                        // A level that read only the next makes no node.\n                        continue;\n                    }}\n"
+                ? $"\n\n                if (children.Count == 1 && frame.Kind is {string.Join(" or ", levels)})\n                {{\n                    // A level that read only the next makes no node.\n                    continue;\n                }}"
                 : "";
             Lines($$"""
                 /// <summary>A syntax error that abandons the line: what was expected at a token.</summary>
