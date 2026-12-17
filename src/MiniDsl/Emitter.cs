@@ -2352,18 +2352,19 @@ namespace MiniDsl
                     /// <summary>A node of the tokens from <paramref name="from"/> on; its span leaves out layout.</summary>
                     private Node Make(Kind kind, global::System.Collections.Generic.List<Element> children, int from)
                     {
-                        int? start = null;
-                        var end = 0;
-                        for (var i = from; i < _pos; i++)
+                        var first = from;
+                        while (first < _pos && IsLayout(_tokens[first]))
                         {
-                            if (!IsLayout(_tokens[i]))
-                            {
-                                start ??= _tokens[i].Span.Start;
-                                end = _tokens[i].Span.End;
-                            }
+                            first++;
                         }
 
-                        return new Node(kind, children, start is { } s ? {{Shared}}.Span.FromBounds(s, end) : new {{Shared}}.Span(EndOfPrevious(from), 0));
+                        var last = _pos - 1;
+                        while (last > first && IsLayout(_tokens[last]))
+                        {
+                            last--;
+                        }
+
+                        return new Node(kind, children, first < _pos ? {{Shared}}.Span.FromBounds(_tokens[first].Span.Start, _tokens[last].Span.End) : new {{Shared}}.Span(EndOfPrevious(from), 0));
                     }
 
                     /// <summary>
