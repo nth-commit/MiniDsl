@@ -53,6 +53,7 @@ namespace MiniDsl
         private readonly GrammarFile _file;
         private readonly ImmutableHashSet<string> _terminals;
         private readonly List<string> _problems = new List<string>();
+        private readonly List<string> _sharedNames = new List<string>();
         private readonly Dictionary<string, OperatorLevels> _levels = new Dictionary<string, OperatorLevels>(StringComparer.Ordinal);
         private readonly Dictionary<string, ImmutableArray<Keyword>?> _keywords = new Dictionary<string, ImmutableArray<Keyword>?>(StringComparer.Ordinal);
 
@@ -100,6 +101,7 @@ namespace MiniDsl
             Shapes = shapes.ToImmutable();
             Clashes = FindClashes(reserved);
             Problems = _problems.ToImmutableArray();
+            SharedNames = _sharedNames.ToImmutableArray();
         }
 
         /// <summary>The levels under each production Operators names.</summary>
@@ -110,6 +112,9 @@ namespace MiniDsl
 
         /// <summary>What is wrong with the productions Operators names; the generator writes nothing then.</summary>
         public ImmutableArray<string> Problems { get; }
+
+        /// <summary>The options that share a name with another of their choice; the generator writes nothing then.</summary>
+        public ImmutableArray<string> SharedNames { get; }
 
         /// <summary>The class of a view of a node of <paramref name="production"/>; null for a level that never makes a node.</summary>
         public string? ViewType(string production) =>
@@ -221,12 +226,14 @@ namespace MiniDsl
             }
 
             var result = new List<Keyword>();
+            var own = new string?[alternatives.Options.Length];
             for (var i = 0; i < alternatives.Options.Length; i++)
             {
                 var option = alternatives.Options[i];
                 if (Literals(option) is { } words)
                 {
-                    result.Add(new Keyword(NameOf(alternatives, i) ?? Positions.MemberName(words), words));
+                    own[i] = NameOf(alternatives, i) ?? Positions.MemberName(words);
+                    result.Add(new Keyword(own[i]!, words));
                 }
                 else if (option.Value is Reference reference
                     && !_terminals.Contains(reference.Name)
@@ -241,6 +248,8 @@ namespace MiniDsl
                 }
             }
 
+            // Options of another choice can have the names of these: the two are a union then.
+            ReportSharedNames(production, alternatives, own);
             if (result.Select(k => k.Name).Distinct(StringComparer.Ordinal).Count() != result.Count
                 || result.Select(k => string.Join(" ", k.Words)).Distinct(StringComparer.Ordinal).Count() != result.Count)
             {
@@ -250,6 +259,29 @@ namespace MiniDsl
             var keywords = result.ToImmutableArray();
             _keywords[production] = keywords;
             return keywords;
+        }
+
+        /// <summary>
+        /// Reports a name written on an option of a choice in <paramref name="production"/> that
+        /// another option of it has too, as the choice can have no enum or union then. Names the
+        /// grammar doesn't write, as both <c>'up'</c> and <c>'Up'</c> would get, aren't reported,
+        /// nor is the same option twice, which is a conflict of the grammar.
+        /// </summary>
+        /// <param name="names">The name each option would have; null for one that needs none.</param>
+        private void ReportSharedNames(string production, Alternatives alternatives, IReadOnlyList<string?> names)
+        {
+            var options = names
+                .Select((name, i) => (Name: name, Written: NameOf(alternatives, i) != null, Text: GrammarAnalysis.Render(alternatives.Options[i])))
+                .Where(o => o.Name != null);
+            foreach (var group in options.GroupBy(o => o.Name, StringComparer.Ordinal).Where(g => g.Any(o => o.Written)))
+            {
+                var texts = group.Select(o => o.Text).Distinct(StringComparer.Ordinal).ToList();
+                var problem = $"{string.Join(" and ", texts)} in {production} would both be named {group.Key}";
+                if (texts.Count > 1 && !_sharedNames.Contains(problem))
+                {
+                    _sharedNames.Add(problem);
+                }
+            }
         }
 
         /// <summary>
@@ -285,6 +317,12 @@ namespace MiniDsl
 
             if (keywords.Select(k => k.Name).Distinct(StringComparer.Ordinal).Count() != keywords.Count)
             {
+                // Options that keywords start can be cases still, which then report it.
+                if (punctuation)
+                {
+                    ReportSharedNames(production, alternatives, keywords.Select(k => k.Name).ToList());
+                }
+
                 return null;
             }
 
@@ -385,6 +423,7 @@ namespace MiniDsl
 
             if (names.Where(n => n != null).Distinct(StringComparer.Ordinal).Count() != names.Count(n => n != null))
             {
+                ReportSharedNames(production, alternatives, names);
                 return null;
             }
 
@@ -472,7 +511,7 @@ namespace MiniDsl
             }
 
             KindGroup? kind = null;
-            if (KindOf(node) is { } group && taken.Add("Kind"))
+            if (KindOf(production, node) is { } group && taken.Add("Kind"))
             {
                 kind = new KindGroup(owner + "Kind", group);
             }
@@ -539,9 +578,9 @@ namespace MiniDsl
         /// literal among the node's tokens, so punctuation that stands elsewhere in the
         /// expression too, as the comma does in <c>( ',' | ';' )? Name ',' Name</c>, gets none.
         /// </summary>
-        private ImmutableArray<Keyword>? KindOf(GrammarNode node)
+        private ImmutableArray<Keyword>? KindOf(string production, GrammarNode node)
         {
-            var groups = Groups(node).ToLookup(group => group.All(keyword => keyword.Words.All(Emitter.IsKeyword)));
+            var groups = Groups(production, node).ToLookup(group => group.All(keyword => keyword.Words.All(Emitter.IsKeyword)));
             if (groups[true].Any())
             {
                 return groups[true].Count() == 1 ? groups[true].First() : null;
@@ -563,7 +602,7 @@ namespace MiniDsl
             node.Value is Literal literal ? new[] { literal.Text } : node.Children.SelectMany(Quoted);
 
         /// <summary>The choices of literals in an expression, outside its repeats: <c>( 'forbid' | 'require' )</c>.</summary>
-        private IEnumerable<ImmutableArray<Keyword>> Groups(GrammarNode node)
+        private IEnumerable<ImmutableArray<Keyword>> Groups(string production, GrammarNode node)
         {
             switch (node)
             {
@@ -580,6 +619,11 @@ namespace MiniDsl
                         keywords.Add(new Keyword(NameOf(alternatives, i) ?? Positions.MemberName(words), words));
                     }
 
+                    if (keywords != null)
+                    {
+                        ReportSharedNames(production, alternatives, keywords.Select(k => k.Name).ToList());
+                    }
+
                     if (keywords != null && keywords.Select(k => k.Name).Distinct(StringComparer.Ordinal).Count() == keywords.Count)
                     {
                         yield return keywords.ToImmutableArray();
@@ -588,7 +632,7 @@ namespace MiniDsl
                     {
                         foreach (var option in alternatives.Options)
                         {
-                            foreach (var group in Groups(option))
+                            foreach (var group in Groups(production, option))
                             {
                                 yield return group;
                             }
@@ -599,7 +643,7 @@ namespace MiniDsl
                 case Sequence sequence:
                     foreach (var item in sequence.Items)
                     {
-                        foreach (var group in Groups(item))
+                        foreach (var group in Groups(production, item))
                         {
                             yield return group;
                         }
@@ -607,7 +651,7 @@ namespace MiniDsl
 
                     break;
                 case Optional optional:
-                    foreach (var group in Groups(optional.Item))
+                    foreach (var group in Groups(production, optional.Item))
                     {
                         yield return group;
                     }

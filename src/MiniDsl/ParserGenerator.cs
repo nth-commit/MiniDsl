@@ -108,6 +108,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor BadOperators = new DiagnosticDescriptor(
             "PG022", "Operators names a production without levels of operators", "{0}: Operators: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor SharedOptionName = new DiagnosticDescriptor(
+            "PG023", "Two options of a choice have one name", "{0}: {1}; give each its own name with /*= Name */", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor NotTopLevel = new DiagnosticDescriptor(
             "PG004", "Generated class must be top-level", "A [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler] class must be a top-level partial class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -402,6 +405,17 @@ namespace MiniDsl
             var lines = new Emitter(target, file, syntactic, kinds, analysis, null).Lines();
             // The views are the parser's, so they reserve its name.
             var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines, target.Operators.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList());
+            foreach (var shared in views.SharedNames.Where(_ => parses))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(SharedOptionName, location, target.Grammar, shared));
+            }
+
+            // Without its enum, a choice of operators makes no level, and what that reports isn't the mistake.
+            if (views.SharedNames.Length > 0)
+            {
+                return;
+            }
+
             foreach (var problem in views.Problems.Where(_ => parses))
             {
                 context.ReportDiagnostic(Diagnostic.Create(BadOperators, location, target.Grammar, problem));

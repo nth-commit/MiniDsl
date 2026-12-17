@@ -191,6 +191,7 @@ Both are on NuGet.
 | PG020 | Warning: a literal holds a backslash escape. |
 | PG021 | `MaxDepth` is negative. |
 | PG022 | `Operators` names a production that can't have levels of operators, or adds a type whose name is taken. |
+| PG023 | Two options of a choice have the same name. |
 
 ## Building
 

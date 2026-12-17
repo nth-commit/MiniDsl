@@ -332,6 +332,44 @@ namespace MiniDsl.Tests
             Assert.Equal(new[] { "PG022: demo.ebnf: Operators: " + expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
+        /// <summary>Two options of a choice with one name are reported, wherever the choice is: it would have no enum or union.</summary>
+        [Theory]
+        [InlineData("Item ::= '+' /*= Op */ | '-' /*= Op */", "'+' and '-' in Item would both be named Op")]
+        [InlineData("Item ::= '+' | '-' /*= Plus */", "'+' and '-' in Item would both be named Plus")]
+        [InlineData("Item ::= 'a' Name /*= Op */ | 'b' '(' Name ')' /*= Op */", "'a' Name and 'b' '(' Name ')' in Item would both be named Op")]
+        [InlineData("Item ::= Name ( 'up' /*= Op */ | 'down' /*= Op */ )", "'up' and 'down' in Item would both be named Op")]
+        [InlineData("Item ::= '+' Name /*= Op */ | '-' Name /*= Op */ | '*' Name", "'+' Name and '-' Name in Item would both be named Op")]
+        public void Reports_two_options_with_one_name(string item, string expected)
+        {
+            var (_, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\n" + item + "\n");
+
+            Assert.Equal(new[] { $"PG023: demo.ebnf: {expected}; give each its own name with /*= Name */" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>A name the grammar doesn't write, or one that another choice has too, is no mistake.</summary>
+        [Theory]
+        [InlineData("Item ::= 'up' | 'Up'")]
+        [InlineData("Item ::= A | B\nA ::= 'x' /*= Same */ | 'y'\nB ::= 'z' /*= Same */ | 'w'")]
+        [InlineData("Item ::= A | 'z' /*= Same */\nA ::= 'x' /*= Same */ | 'y'")]
+        public void Reads_options_whose_names_can_be_alike(string item)
+        {
+            var (compilation, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\n" + item + "\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+        }
+
+        /// <summary>An operator with a shared name is the mistake, and what follows from it for the levels isn't reported.</summary>
+        [Fact]
+        public void Reports_two_operators_with_one_name_once()
+        {
+            var (_, diagnostics) = Run(
+                "List ::= Expression\nExpression ::= Primary ( Op Primary )*\nOp ::= '+' /*= Add */ | '-' /*= Add */\nPrimary ::= Name\n",
+                options: ", Operators = new[] { \"Expression\" }");
+
+            Assert.Equal(new[] { "PG023: demo.ebnf: '+' and '-' in Op would both be named Add; give each its own name with /*= Name */" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
         /// <summary>A property says it can be null for a part the text leaves out, only where the grammar lets it.</summary>
         [Fact]
         public void Says_when_a_part_can_be_left_out()
