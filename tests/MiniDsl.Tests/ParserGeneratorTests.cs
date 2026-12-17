@@ -291,6 +291,87 @@ namespace MiniDsl.Tests
             Assert.Equal("IReadOnlyList<ListLine>", Property(compilation, "ListSyntax", "Lines"));
         }
 
+        private const string Levels = "Sum ::= Product ( '+' Product )*\nProduct ::= Unary ( '*' Unary )*\nUnary ::= '-' Unary | Primary\nPrimary ::= Name | '(' Expression ')'\n";
+
+        /// <summary>
+        /// The levels under a production Operators names share a view, and one that isn't only
+        /// operators between operands has its own. A level that only reads the next has none.
+        /// </summary>
+        [Fact]
+        public void Gives_levels_of_operators_one_view()
+        {
+            var (compilation, diagnostics) = Run("List ::= Expression ( NEWLINE Expression )*\nExpression ::= Sum\n" + Levels, options: ", Operators = new[] { \"Expression\" }");
+            string[] Views(string union) => Cases(compilation, "Demo.DemoGrammar+" + union).ToArray();
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(new[] { "ExpressionOperationSyntax", "UnarySyntax", "PrimarySyntax" }, Views("ExpressionChoice"));
+            Assert.Equal(new[] { "Plus", "Asterisk" }, Members(compilation, "ExpressionOperator"));
+            Assert.Equal("ExpressionChoice?", Property(compilation, "ExpressionSyntax", "Choice"));
+            Assert.Equal("ExpressionChoice?", Property(compilation, "UnarySyntax", "Unary"));
+            Assert.Null(compilation.GetTypeByMetadataName("Demo.DemoGrammar+SumSyntax"));
+            Assert.Equal(
+                new[] { "ErrorSyntax", "MisplacedSyntax", "ExpressionSyntax", "ListSyntax", "PrimarySyntax", "ExpressionOperationSyntax", "UnarySyntax" },
+                Views("Syntax"));
+        }
+
+        [Theory]
+        [InlineData("List ::= Expression\nExpression ::= Sum\n", "Missing", "'Missing' isn't a production the grammar parses")]
+        [InlineData("List ::= Expression\nExpression ::= Sum\n", "Primary", "Primary isn't a level of operators, which reads one production, alone or with operators and operands around it, as in Primary ::= Y ( '+' Y )*")]
+        [InlineData("List ::= Expression\nExpression ::= Sum ( '?' Sum ':' Sum )?\n", "Expression", "Expression reads more than operators between operands, so it needs a view of its own; add a production above it, as in AnyExpression ::= Expression, and name that")]
+        [InlineData("List ::= Expression ( NEWLINE Sum )*\nExpression ::= Sum\n", "Expression", "List reads Sum on a line of its own, and Sum is a level under Expression; read Expression there")]
+        [InlineData("List ::= Expression\nExpression ::= Sum ( '-' Sum /*= Plus */ | '%' Sum )?\n", "Expression", "'-' and '+' would both be ExpressionOperator.Plus; name one with /*= Name */")]
+        [InlineData("List ::= Expression Other\nOther ::= ':' Sum\nExpression ::= Sum\n", "Expression\", \"Other", "Other isn't a level of operators, which reads one production, alone or with operators and operands around it, as in Other ::= Y ( '+' Y )*")]
+        [InlineData("List ::= Expression Other\nOther ::= Sum ( ';' Sum )*\nExpression ::= Sum\n", "Expression\", \"Other", "Sum is a level under both Expression and Other")]
+        [InlineData("List ::= Expression Tail\nTail ::= ':' ( '=' Sum | '<' Product )\nExpression ::= Sum\n", "Expression", "Tail reads Product and Sum where either can stand, and the tree doesn't tell them apart; read Expression for one, or name the options they are in with /*= Name */")]
+        public void Reports_operators_it_cannot_give_levels(string grammar, string names, string expected)
+        {
+            var (_, diagnostics) = Run(grammar + Levels, options: $", Operators = new[] {{ \"{names}\" }}");
+
+            Assert.Equal(new[] { "PG022: demo.ebnf: Operators: " + expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>A level can't bind on its own, and without BindingUnits a unit has the view the levels share.</summary>
+        [Theory]
+        [InlineData(", BindingUnits = new[] { \"List\", \"Expression\" }", null)]
+        [InlineData("", null)]
+        [InlineData(", BindingUnits = new[] { \"List\", \"Sum\" }", "PG012: BindingUnits names 'Sum', a level under Expression, which a text has no node of unless it uses its operators; name Expression")]
+        public void Compiles_levels_of_operators(string units, string? expected)
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Expression ( NEWLINE Expression )*\nExpression ::= Sum\n" + Levels,
+                attribute: "GeneratedCompiler",
+                options: ", Binds = typeof(string)" + units,
+                parserOptions: ", Operators = new[] { \"Expression\" }",
+                extra: """
+                    namespace Demo
+                    {
+                        public static partial class DemoCompiler
+                        {
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => Bound<string>.Absent;
+                        }
+                    }
+                    """);
+
+            Assert.Equal(expected == null ? new string[0] : new[] { expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            if (expected == null)
+            {
+                Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            }
+        }
+
+        /// <summary>Options that differ only in the punctuation they start with are one view, with a Kind.</summary>
+        [Fact]
+        public void Gives_options_that_differ_in_leading_punctuation_a_kind()
+        {
+            var (compilation, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\nItem ::= '+' Name | '-' Name\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(new[] { "Plus", "Minus" }, Members(compilation, "ItemKind"));
+            Assert.Equal("NameToken?", Property(compilation, "ItemSyntax", "Name"));
+        }
+
         [Fact]
         public void Gives_a_choice_of_keywords_an_enum()
         {
@@ -820,7 +901,7 @@ namespace MiniDsl.Tests
         }
 
         private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Run(
-            string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "")
+            string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "", string parserOptions = "")
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             // The options are the parser's, or with [GeneratedCompiler], the compiler's.
@@ -828,7 +909,7 @@ namespace MiniDsl.Tests
             var source = Source
                 .Replace("PARSER", attribute == "GeneratedLexer" ? "" : Parser + (compiles ? Compiler : ""))
                 .Replace("HOOKS", hooks ? Hooks : "")
-                .Replace("LOOKAHEAD", (lookahead is { } k ? $", Lookahead = {k}" : "") + (compiles ? "" : options))
+                .Replace("LOOKAHEAD", (lookahead is { } k ? $", Lookahead = {k}" : "") + (compiles ? parserOptions : options))
                 .Replace("TERMINALS", terminals)
                 .Replace("OPTIONS", options);
             var compilation = CSharpCompilation.Create(

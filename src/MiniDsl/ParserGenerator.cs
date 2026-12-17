@@ -72,6 +72,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor UnknownBindingUnit = new DiagnosticDescriptor(
             "PG012", "Unknown binding unit", "BindingUnits names '{0}', which isn't a production {1} parses", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor LevelAsBindingUnit = new DiagnosticDescriptor(
+            "PG012", "BindingUnits names a level of operators", "BindingUnits names '{0}', a level under {1}, which a text has no node of unless it uses its operators; name {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor RootNotAUnit = new DiagnosticDescriptor(
             "PG016", "Root isn't a binding unit", "BindingUnits leaves out {0}, the production a compile binds first; name it too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -101,6 +104,9 @@ namespace MiniDsl
 
         private static readonly DiagnosticDescriptor NegativeMaxDepth = new DiagnosticDescriptor(
             "PG021", "MaxDepth must not be negative", "MaxDepth is {0}; give the number of levels a text can nest, or 0 for no limit", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor BadOperators = new DiagnosticDescriptor(
+            "PG022", "Operators names a production without levels of operators", "{0}: Operators: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor NotTopLevel = new DiagnosticDescriptor(
             "PG004", "Generated class must be top-level", "A [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler] class must be a top-level partial class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -395,7 +401,17 @@ namespace MiniDsl
 
             var lines = new Emitter(target, file, syntactic, kinds, analysis, null).Lines();
             // The views are the parser's, so they reserve its name.
-            var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines);
+            var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines, target.Operators.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList());
+            foreach (var problem in views.Problems.Where(_ => parses))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(BadOperators, location, target.Grammar, problem));
+            }
+
+            if (views.Problems.Length > 0)
+            {
+                return;
+            }
+
             if (views.Clashes.Length > 0)
             {
                 if (parses)
@@ -416,7 +432,14 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(UnknownBindingUnit, location, unit, target.Grammar));
                 }
 
-                if (unknown.Length > 0)
+                // A level isn't always in the tree, so it can't bind on its own.
+                var levels = units.Where(u => views.LevelOf(u) != null).OrderBy(u => u, StringComparer.Ordinal).ToImmutableArray();
+                foreach (var level in levels)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(LevelAsBindingUnit, location, level, views.LevelOf(level)!.Top));
+                }
+
+                if (unknown.Length > 0 || levels.Length > 0)
                 {
                     return;
                 }
@@ -561,7 +584,8 @@ namespace MiniDsl
             string Brackets = "",
             bool SkipWhitespace = true,
             string? Error = null,
-            int MaxDepth = 0)
+            int MaxDepth = 0,
+            string Operators = "")
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -577,7 +601,7 @@ namespace MiniDsl
             /// <summary>
             /// The stage with the grammar and terminals of the one before it, from
             /// <paramref name="before"/>: the one whose full name is <see cref="Previous"/>. A
-            /// compiler takes its parser's token type and lookahead too.
+            /// compiler takes its parser's token type, lookahead and operators too.
             /// </summary>
             public Target Link(ImmutableArray<Target> before)
             {
@@ -600,6 +624,7 @@ namespace MiniDsl
                     Terminals = previous.Terminals,
                     TokenType = previous.Stage == 0 ? previous.FullName + ".Token" : previous.TokenType,
                     Lookahead = previous.Stage == 1 ? previous.Lookahead : Lookahead,
+                    Operators = previous.Stage == 1 ? previous.Operators : Operators,
                     PreviousAccessibility = previous.Accessibility,
                     PreviousName = previous.ClassName,
                     GrammarText = previous.GrammarText,
@@ -658,6 +683,7 @@ namespace MiniDsl
                 var skipWhitespace = true;
                 var lookahead = 4;
                 var maxDepth = 64;
+                var operators = "";
                 string? binds = null;
                 string? bindContext = null;
                 string? input = null;
@@ -690,6 +716,10 @@ namespace MiniDsl
                     else if (argument.Key == "MaxDepth" && argument.Value.Value is int depth)
                     {
                         maxDepth = depth;
+                    }
+                    else if (argument.Key == "Operators" && !argument.Value.IsNull)
+                    {
+                        operators = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
                     else if (argument.Key == "Terminals" && !argument.Value.IsNull)
                     {
@@ -739,7 +769,8 @@ namespace MiniDsl
                     Brackets: brackets,
                     SkipWhitespace: skipWhitespace,
                     Error: error,
-                    MaxDepth: maxDepth);
+                    MaxDepth: maxDepth,
+                    Operators: operators);
             }
         }
     }

@@ -24,6 +24,10 @@ namespace MiniDsl
     /// A production whose productions stand on lines of their own
     /// (<c>Block ::= INDENT Line ( NEWLINE Line )* DEDENT</c>) also gets its <see cref="LineList"/>.
     /// </item>
+    /// <item>
+    /// The levels of precedence under a production Operators names are <see cref="OperatorLevels"/>:
+    /// the production is a <see cref="TopShape"/>, and its levels of operators a <see cref="LevelShape"/>.
+    /// </item>
     /// </list>
     /// </summary>
     internal sealed class Views
@@ -48,18 +52,43 @@ namespace MiniDsl
 
         private readonly GrammarFile _file;
         private readonly ImmutableHashSet<string> _terminals;
+        private readonly List<string> _problems = new List<string>();
+        private readonly Dictionary<string, OperatorLevels> _levels = new Dictionary<string, OperatorLevels>(StringComparer.Ordinal);
         private readonly Dictionary<string, ImmutableArray<Keyword>?> _keywords = new Dictionary<string, ImmutableArray<Keyword>?>(StringComparer.Ordinal);
 
         /// <summary>The productions that stand on lines of their own in each production.</summary>
         private readonly IReadOnlyDictionary<string, LineTargets> _lines;
 
-        private Views(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines)
+        private Views(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines, IReadOnlyList<string> operators)
         {
             _file = file;
             _terminals = terminals;
             _lines = lines;
             Productions = productions;
             Tokens = terminals.Where(t => t is not (Newline or Indent or Dedent)).OrderBy(t => t, StringComparer.Ordinal).ToImmutableArray();
+
+            Levels = OperatorLevels.Find(operators, file, productions, name => terminals.Contains(name) ? null : KeywordsOf(name), _problems);
+            foreach (var levels in Levels)
+            {
+                foreach (var level in levels.Levels)
+                {
+                    _levels[level] = levels;
+                }
+            }
+
+            // Recovery puts what is wrong with a line in the line's node, which a level may not have.
+            foreach (var (production, level) in lines.OrderBy(l => l.Key, StringComparer.Ordinal).SelectMany(l => l.Value.Targets.Select(t => (l.Key, t))))
+            {
+                if (LevelOf(level) is { } levels)
+                {
+                    _problems.Add($"{production} reads {level} on a line of its own, and {level} is a level under {levels.Top}; read {levels.Top} there");
+                }
+            }
+
+            if (LevelOf(file.First!) is { } above)
+            {
+                _problems.Add($"{file.First} is the start production, and a level under {above.Top}; put another production first");
+            }
 
             var reserved = new HashSet<string>(FixedTypes, StringComparer.Ordinal) { className };
             var shapes = ImmutableDictionary.CreateBuilder<string, Shape>(StringComparer.Ordinal);
@@ -70,7 +99,23 @@ namespace MiniDsl
 
             Shapes = shapes.ToImmutable();
             Clashes = FindClashes(reserved);
+            Problems = _problems.ToImmutableArray();
         }
+
+        /// <summary>The levels under each production Operators names.</summary>
+        public ImmutableArray<OperatorLevels> Levels { get; }
+
+        /// <summary>The levels a production is one of, below the top; null when it isn't one.</summary>
+        public OperatorLevels? LevelOf(string production) => _levels.TryGetValue(production, out var levels) ? levels : null;
+
+        /// <summary>What is wrong with the productions Operators names; the generator writes nothing then.</summary>
+        public ImmutableArray<string> Problems { get; }
+
+        /// <summary>The class of a view of a node of <paramref name="production"/>; null for a level that never makes a node.</summary>
+        public string? ViewType(string production) =>
+            Shapes[production] is LevelShape level
+                ? level.Levels.Aliases.Contains(production) ? null : level.Levels.Operation
+                : production + "Syntax";
 
         /// <summary>The syntactic productions, in ordinal order.</summary>
         public ImmutableArray<string> Productions { get; }
@@ -85,8 +130,9 @@ namespace MiniDsl
         public ImmutableArray<string> Clashes { get; }
 
         /// <param name="lines">The productions that stand on lines of their own in each production, as the parser reads them.</param>
-        public static Views Build(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines) =>
-            new Views(file, productions, terminals, className, lines);
+        /// <param name="operators">The productions Operators names.</param>
+        public static Views Build(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines, IReadOnlyList<string> operators) =>
+            new Views(file, productions, terminals, className, lines, operators);
 
         /// <summary>The class a terminal's tokens get: <c>Identifier</c> gives <c>IdentifierToken</c>.</summary>
         public static string TokenType(string terminal) => Emitter.KindName(terminal) + "Token";
@@ -106,9 +152,10 @@ namespace MiniDsl
             return result.ToString();
         }
 
-        /// <summary>The type a field of <paramref name="name"/> holds: a token, an enum, or a view.</summary>
+        /// <summary>The type a field of <paramref name="name"/> holds: a token, an enum, a view, or for a level the union of what can stand there.</summary>
         public string FieldType(string name) =>
             _terminals.Contains(name) ? TokenType(name)
+            : LevelOf(name) is { } levels ? levels.Union
             : Shapes[name] is KeywordShape keywords ? keywords.Enum
             : name + "Syntax";
 
@@ -116,7 +163,18 @@ namespace MiniDsl
 
         private Shape ShapeOf(string production, HashSet<string> reserved)
         {
-            var body = _file.Productions[production];
+            if (Levels.FirstOrDefault(l => l.Top == production) is { } top)
+            {
+                return new TopShape(top);
+            }
+
+            var level = LevelOf(production);
+            if (level != null && !level.Others.Contains(production))
+            {
+                return new LevelShape(level);
+            }
+
+            var body = level != null ? OperatorLevels.Body(_file, production) : _file.Productions[production];
             if (KeywordsOf(production) is { } keywords)
             {
                 return new KeywordShape(reserved.Contains(production) ? production + "Keyword" : production, keywords);
@@ -124,7 +182,7 @@ namespace MiniDsl
 
             if (body.Value is Alternatives alternatives)
             {
-                if (SharedRemainder(production, alternatives) is { } shape)
+                if (SharedRemainder(production, alternatives, punctuation: false) is { } shape)
                 {
                     return shape;
                 }
@@ -132,6 +190,11 @@ namespace MiniDsl
                 if (Cases(production, alternatives) is { } cases)
                 {
                     return new CaseShape(production + "Choice", cases);
+                }
+
+                if (SharedRemainder(production, alternatives, punctuation: true) is { } punctuated)
+                {
+                    return punctuated;
                 }
             }
 
@@ -192,16 +255,18 @@ namespace MiniDsl
         /// <summary>
         /// A choice whose options are the same after their leading keywords:
         /// <c>Locate ::= 'in' OrExpr Locate? | 'at' OrExpr Locate?</c>. Its view holds the
-        /// keywords as a Kind and the rest as fields.
+        /// keywords as a Kind and the rest as fields. With <paramref name="punctuation"/>, any
+        /// literal can lead: <c>Unary ::= '-' Path | '!' Path</c>. A leading literal that stands in
+        /// the rest too has no Kind, which looks for it among the node's tokens.
         /// </summary>
-        private Shape? SharedRemainder(string production, Alternatives alternatives)
+        private Shape? SharedRemainder(string production, Alternatives alternatives, bool punctuation)
         {
             string? rest = null;
             var keywords = new List<Keyword>();
             for (var i = 0; i < alternatives.Options.Length; i++)
             {
                 var items = Items(alternatives.Options[i]);
-                var leading = items.TakeWhile(item => item.Value is Literal literal && Emitter.IsKeyword(literal.Text)).Count();
+                var leading = items.TakeWhile(item => item.Value is Literal literal && (punctuation || Emitter.IsKeyword(literal.Text))).Count();
                 if (leading == 0 || leading == items.Length)
                 {
                     return null;
@@ -215,7 +280,7 @@ namespace MiniDsl
 
                 rest = remainder;
                 var words = items.Take(leading).Select(item => ((Literal)item.Value!).Text).ToImmutableArray();
-                keywords.Add(new Keyword(NameOf(alternatives, i) ?? Pascal(words), words));
+                keywords.Add(new Keyword(NameOf(alternatives, i) ?? Positions.MemberName(words), words));
             }
 
             if (keywords.Select(k => k.Name).Distinct(StringComparer.Ordinal).Count() != keywords.Count)
@@ -224,6 +289,11 @@ namespace MiniDsl
             }
 
             var first = new Sequence(Items(alternatives.Options[0]).Skip(keywords[0].Words.Length).ToImmutableArray());
+            if (punctuation && Quoted(first).Any(q => keywords.Any(k => k.Words.Contains(q))))
+            {
+                return null;
+            }
+
             var fields = Fields(production, first, production);
             return fields with { Kind = new KindGroup(production + "Kind", keywords.ToImmutableArray()), Node = _file.Productions[production] };
         }
@@ -381,6 +451,7 @@ namespace MiniDsl
                 lineList = new LineList(production + "Line", lines.Targets, lines.AtStart);
             }
 
+            var places = Places(production, node, order);
             var fields = ImmutableArray.CreateBuilder<Field>();
             foreach (var name in order)
             {
@@ -397,7 +468,7 @@ namespace MiniDsl
                     continue;
                 }
 
-                fields.Add(new Field(Free(field, taken), name, many));
+                fields.Add(new Field(Free(field, taken), name, many, places != null && places.TryGetValue(name, out var place) ? place : null));
             }
 
             KindGroup? kind = null;
@@ -417,6 +488,37 @@ namespace MiniDsl
             }
 
             return new FieldShape(production + "Syntax", fields.ToImmutable(), kind, flags.ToImmutable()) { Lines = lineList, Node = node };
+        }
+
+        /// <summary>
+        /// Where each level and operand <paramref name="node"/> reads stands among the operands of
+        /// the view's node; null when it reads no level, and each field finds its nodes by kind.
+        /// </summary>
+        private Dictionary<string, OperandPlace>? Places(string production, GrammarNode node, List<string> names)
+        {
+            var read = names.Select(LevelOf).Where(l => l != null).Distinct().ToList();
+            if (read.Count == 0)
+            {
+                return null;
+            }
+
+            if (read.Count > 1)
+            {
+                _problems.Add($"{production} reads levels under both {read[0]!.Top} and {read[1]!.Top}; read one of those in place of its level");
+                return null;
+            }
+
+            var levels = read[0]!;
+            var places = OperatorLevels.Places(node, name => LevelOf(name) == levels || name == levels.Operand);
+            foreach (var pair in places)
+            {
+                foreach (var other in places.Where(o => string.CompareOrdinal(pair.Key, o.Key) < 0 && pair.Value.Low <= o.Value.High && o.Value.Low <= pair.Value.High))
+                {
+                    _problems.Add($"{production} reads {pair.Key} and {other.Key} where either can stand, and the tree doesn't tell them apart; read {levels.Top} for one, or name the options they are in with /*= Name */");
+                }
+            }
+
+            return places.ToDictionary(p => p.Key, p => new OperandPlace(levels, p.Value.Low, p.Value.High), StringComparer.Ordinal);
         }
 
         /// <summary>A property name not yet taken: <paramref name="name"/>, or it with "Part" after it.</summary>
@@ -552,9 +654,21 @@ namespace MiniDsl
             names.AddRange(Tokens.Select(TokenType));
             foreach (var production in Productions)
             {
-                names.Add(production + "Syntax");
+                if (Shapes[production] is not LevelShape)
+                {
+                    names.Add(production + "Syntax");
+                }
+
                 switch (Shapes[production])
                 {
+                    case TopShape { Levels: var levels }:
+                        names.Add(levels.Union);
+                        if (levels.Operations.Length > 0)
+                        {
+                            names.AddRange(new[] { levels.Operation, levels.Part, levels.Enum });
+                        }
+
+                        break;
                     case KeywordShape keywords:
                         names.Add(keywords.Enum);
                         break;
@@ -658,7 +772,13 @@ namespace MiniDsl
     }
 
     /// <summary>What a production's view holds.</summary>
-    internal union Shape(KeywordShape, CaseShape, FieldShape);
+    internal union Shape(KeywordShape, CaseShape, FieldShape, TopShape, LevelShape);
+
+    /// <summary>A production Operators names: a Choice on the view, of what its levels read.</summary>
+    internal sealed record TopShape(OperatorLevels Levels);
+
+    /// <summary>A level of operators, which shares a view with the others, or one that never makes a node.</summary>
+    internal sealed record LevelShape(OperatorLevels Levels);
 
     /// <summary>A choice of literals: an enum named <paramref name="Enum"/>, and a Value on the view.</summary>
     internal sealed record KeywordShape(string Enum, ImmutableArray<Keyword> Keywords);
@@ -699,7 +819,11 @@ namespace MiniDsl
     internal sealed record LineList(string Union, ImmutableArray<string> Targets, bool AtStart);
 
     /// <summary>A property named <paramref name="Name"/> for the production or terminal <paramref name="Target"/>; a list when <paramref name="Many"/>.</summary>
-    internal sealed record Field(string Name, string Target, bool Many);
+    /// <param name="Place">Where it stands among the node's operands, in a view that reads a level of operators.</param>
+    internal sealed record Field(string Name, string Target, bool Many, OperandPlace? Place = null);
+
+    /// <summary>The operands of a node from index <paramref name="Low"/> to <paramref name="High"/>, which is int.MaxValue for all that follow.</summary>
+    internal sealed record OperandPlace(OperatorLevels Levels, int Low, int High);
 
     /// <summary>A Kind property, of an enum named <paramref name="Enum"/>, for a choice of literals inside an expression.</summary>
     internal sealed record KindGroup(string Enum, ImmutableArray<Keyword> Keywords);

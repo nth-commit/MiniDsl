@@ -28,7 +28,7 @@ namespace MiniDsl
     /// indented under it, and keeps an <c>Error</c> node in its place.
     /// </para>
     /// </remarks>
-    internal sealed class Emitter
+    internal sealed partial class Emitter
     {
         private const string Newline = "NEWLINE";
         private const string Indent = "INDENT";
@@ -742,6 +742,13 @@ namespace MiniDsl
             Line("Misplaced,");
             foreach (var production in _productions)
             {
+                if (_views.LevelOf(production) is { } levels)
+                {
+                    Line(levels.Aliases.Contains(production)
+                        ? "/// <summary>A level that only reads the next, so it makes no node.</summary>"
+                        : "/// <summary>A level of precedence. It makes a node only where it reads more than the next level.</summary>");
+                }
+
                 Line($"{Id(production)},");
             }
 
@@ -1202,6 +1209,12 @@ namespace MiniDsl
                     case FieldShape fields:
                         FieldView(production, fields, $"A {production} node: <c>{text}</c>", from: true, RemarksOf(production, optionViews: false));
                         break;
+                    case TopShape top:
+                        OperatorViews(top.Levels, text);
+                        break;
+                    case LevelShape:
+                        // The view of the top's operations is its view.
+                        break;
                 }
             }
 
@@ -1374,9 +1387,12 @@ namespace MiniDsl
             foreach (var option in shape.Cases.OrderByDescending(c => c.Test.Length))
             {
                 var test = string.Join(" && ", option.Test.Select((t, i) =>
-                    t.StartsWith("'", StringComparison.Ordinal) || IsTerminal(t) ? $"Node.HasLeaf({i}, {Quote(t)})" : $"Node.HasNode({i}, {Q}Kind.{Id(t)})"));
+                    t.StartsWith("'", StringComparison.Ordinal) || IsTerminal(t) ? $"Node.HasLeaf({i}, {Quote(t)})"
+                    : _views.LevelOf(t) is { } levels ? $"{Q}{levels.Union}.IsOperand(Node, {i})"
+                    : $"Node.HasNode({i}, {Q}Kind.{Id(t)})"));
                 var value = option.View is { } view ? $"new {Q}{view.Type}(Node)"
                     : IsTerminal(option.Target!) ? $"new {Q}{MiniDsl.Views.TokenType(option.Target!)}(({Q}Leaf)Node.Children[0])"
+                    : _views.LevelOf(option.Target!) is { } level ? $"{Q}{level.Union}.From(({Q}Node)Node.Children[0])!.Value"
                     : _views.Shapes[option.Target!] is KeywordShape ? $"{Q}{option.Target}Syntax.Read(({Q}Node)Node.Children[0])"
                     : $"new {Q}{option.Target}Syntax(({Q}Node)Node.Children[0])";
                 Line($"if ({(test.Length == 0 ? "true" : test)})");
@@ -1524,23 +1540,30 @@ namespace MiniDsl
         private void FieldProperty(Field field)
         {
             var type = Q + _views.FieldType(field.Target);
-            const string List = "global::System.Collections.Generic.IReadOnlyList";
-            const string Linq = "global::System.Linq.Enumerable";
+            if (field.Place is { } place)
+            {
+                OperandProperty(field, place);
+                return;
+            }
+
             if (IsTerminal(field.Target))
             {
                 Line(field.Many
-                    ? $"public {List}<{type}> {Id(field.Name)} => {Linq}.ToList({Linq}.Select(Node.FindAll({Quote(field.Target)}), leaf => new {type}(leaf)));"
+                    ? $"public {ReadOnlyList}<{type}> {Id(field.Name)} => {Linq}.ToList({Linq}.Select(Node.FindAll({Quote(field.Target)}), leaf => new {type}(leaf)));"
                     : $"public {type}? {Id(field.Name)} => Node.Find({Quote(field.Target)}) is {{ }} leaf ? new {type}(leaf) : null;");
                 return;
             }
 
             var make = _views.Shapes[field.Target] is KeywordShape ? $"{Q}{field.Target}Syntax.Read(n)" : $"new {type}(n)";
             Line(field.Many
-                ? $"public {List}<{type}> {Id(field.Name)} => {Linq}.ToList({Linq}.Select(Node.Nodes({Q}Kind.{Id(field.Target)}), n => {make}));"
+                ? $"public {ReadOnlyList}<{type}> {Id(field.Name)} => {Linq}.ToList({Linq}.Select(Node.Nodes({Q}Kind.{Id(field.Target)}), n => {make}));"
                 : $"public {type}? {Id(field.Name)} => Node.First({Q}Kind.{Id(field.Target)}) is {{ }} n ? {make} : null;");
         }
 
         private static string Words(Keyword keyword) => string.Join(" ", keyword.Words.Select(w => $"'{w}'"));
+
+        /// <summary>The class of the view of a node of <paramref name="kind"/>; null for a kind no node has.</summary>
+        private string? ViewOf(string kind) => kind is "Error" or "Misplaced" ? kind + "Syntax" : _views.ViewType(kind);
 
         /// <summary>
         /// Views of the Error and Misplaced nodes the parser makes, and a union
@@ -1548,7 +1571,7 @@ namespace MiniDsl
         /// </summary>
         private void SyntaxUnion()
         {
-            var views = new[] { "Error", "Misplaced" }.Concat(_productions).Select(p => p + "Syntax").ToList();
+            var views = new[] { "Error", "Misplaced" }.Concat(_productions).Select(p => (Kind: p, View: ViewOf(p))).Where(v => v.View != null).ToList();
             Lines($$"""
                 /// <summary>
                 /// An Error node: where the parser stopped reading a line, with the tokens it skipped.
@@ -1586,7 +1609,7 @@ namespace MiniDsl
                 }
 
                 /// <summary>The view of any node: one per production, and Error and Misplaced.</summary>
-                public union Syntax({{string.Join(", ", views)}})
+                public union Syntax({{string.Join(", ", views.Select(v => v.View).Distinct())}})
                 {
                     /// <summary>The view of <paramref name="node"/>, by its kind.</summary>
                     public static Syntax From(Node node)
@@ -1595,9 +1618,8 @@ namespace MiniDsl
                         {
                 """);
             _indent += 3;
-            foreach (var view in views)
+            foreach (var (kind, view) in views)
             {
-                var kind = view.Substring(0, view.Length - "Syntax".Length);
                 Line($"case Kind.{Id(kind)}: return new Syntax(new {view}(node));");
             }
 
@@ -1647,7 +1669,7 @@ namespace MiniDsl
                 """;
             var inputDoc = input == null ? "" : "/// <param name=\"input\">What <see cref=\"Prepare\"/> builds the context with, from outside the text.</param>\n";
             var prepared = context == null ? "" : $"Prepare(root{inputArgument})";
-            var unitCases = string.Join("\n", Units.Select(u => $"            case {kind}.{Id(u)}: return new BindingUnit(new {Parser}.{u}Syntax(node));"));
+            var unitCases = string.Join("\n", Units.Select(u => $"            case {kind}.{Id(u)}: return new BindingUnit(new {Parser}.{ViewOf(u)}(node));"));
             var isUnit = _sweep == null ? "true" : KindTest(kind, _sweep.Units, misplaced: false);
             var holdsUnits = _sweep == null ? "true" : KindTest(kind, _sweep.Holders, _sweep.MisplacedHolds);
             var nested = _sweep == null
@@ -2060,7 +2082,7 @@ namespace MiniDsl
         /// </summary>
         private IReadOnlyList<string> Units =>
             _sweep == null
-                ? new[] { "Error", "Misplaced" }.Concat(_productions).ToList()
+                ? new[] { "Error", "Misplaced" }.Concat(_productions).Where(p => ViewOf(p) != null).ToList()
                 : _productions.Where(p => _sweep.Units.Contains(p)).ToList();
 
         /// <summary>
@@ -2082,16 +2104,16 @@ namespace MiniDsl
                 /// A node that binds on its own. {{uses}} {{which}}
                 /// Its view converts to it.
                 /// </summary>
-                public union BindingUnit({{string.Join(", ", units.Select(u => $"{Parser}.{u}Syntax"))}})
+                public union BindingUnit({{string.Join(", ", units.Select(ViewOf).Distinct().Select(v => $"{Parser}.{v}"))}})
                 {
                     /// <summary>The unit's node.</summary>
                     public {{Parser}}.Node Node => Value switch
                     {
                 """);
             _indent += 2;
-            foreach (var unit in units)
+            foreach (var view in units.Select(ViewOf).Distinct())
             {
-                Line($"{Parser}.{unit}Syntax unit => unit.Node,");
+                Line($"{Parser}.{view} unit => unit.Node,");
             }
 
             Line("_ => throw new global::System.InvalidOperationException(\"A default BindingUnit has no node\"),");
@@ -2110,6 +2132,10 @@ namespace MiniDsl
             var nests = Recursions.Count > 0;
             var tooDeep = nests
                 ? "\n\n        /// <summary>Whether the text nests too deep here, so nothing was expected.</summary>\n        public bool TooDeep { get; set; }"
+                : "";
+            var levels = _productions.Where(p => _views.LevelOf(p) != null).Select(p => "Kind." + Id(p)).ToList();
+            var skipLevel = levels.Count > 0
+                ? $"\n                    if (children.Count == 1 && frame.Kind is {string.Join(" or ", levels)})\n                    {{\n                        // A level that read only the next makes no node.\n                        continue;\n                    }}\n"
                 : "";
             Lines($$"""
                 /// <summary>A syntax error that abandons the line: what was expected at a token.</summary>
@@ -2556,7 +2582,7 @@ namespace MiniDsl
                             var children = new global::System.Collections.Generic.List<Element>(frame.Children);
                             if (node != null)
                             {
-                                children.Add(node);
+                                children.Add(node);{{skipLevel}}
                             }
                             else if (children.Count > 0)
                             {
@@ -3140,7 +3166,11 @@ namespace MiniDsl
             Line("throw;");
             Close();
             Line();
-            Line($"into.Add(Make(Kind.{Id(production)}, children, from));");
+            // A level that read only the next leaves what that read in its place. The views aren't
+            // there yet when Lines reads the productions, and what it looks for doesn't need them.
+            Line(_views?.LevelOf(production) != null
+                ? $"into.Add(children.Count == 1 ? children[0] : Make(Kind.{Id(production)}, children, from));"
+                : $"into.Add(Make(Kind.{Id(production)}, children, from));");
             Close();
             Line();
         }

@@ -91,6 +91,16 @@ namespace MiniDsl
                     /// <c>List ::= Item List?</c>, each item is a level.
                     /// </summary>
                     public int MaxDepth { get; set; } = 64;
+
+                    /// <summary>
+                    /// The productions with levels of precedence under them, such as <c>"Expression"</c>
+                    /// in a grammar that has a production for each level. A level that reads no operator
+                    /// then makes no node, and the levels of operators share a view: the Choice of an
+                    /// ExpressionSyntax is an ExpressionOperationSyntax, with its operands and an
+                    /// ExpressionOperator between each two, or what the last level reads. A level that
+                    /// is more than operators between operands has its own view in the Choice.
+                    /// </summary>
+                    public string[] Operators { get; set; } = new string[0];
                 }
 
                 /// <summary>

@@ -111,7 +111,42 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
 - `MaxDepth` (default 64) is how many levels deep a text can nest. A level is a production read inside itself, such as an expression in brackets in an expression. A text that nests deeper gets a syntax error with `TooDeep` set. Without a limit (0), deep enough text overflows the stack, which ends the process. In a production that ends with itself, such as `List ::= Item List?`, each item is a level, so write `Item+`.
+- `Operators` names the productions with levels of precedence under them. See [Operators](#operators).
 - `ExpectedAt(tokens, index)` gives the terminals the grammar allows at a token, for completion.
+
+### Operators
+
+A grammar gives operators their precedence with a production for each level:
+
+```ebnf
+Expression ::= Sum ( '==' Sum )?
+Sum        ::= Product ( ( '+' | '-' ) Product )*
+Product    ::= Unary ( '*' Unary )*
+Unary      ::= '-' Unary | Primary
+Primary    ::= Number | Name | '(' Expression ')' /*= Group */
+```
+
+By default, `1` is a node of each level. With `Operators`, a level that reads no operator makes no node, and the levels share a view:
+
+```csharp
+[GeneratedParser(typeof(ExprLexer), Operators = new[] { "Expression" })]
+public static partial class ExprParser { ... }
+
+static string Show(ExpressionChoice? expression) => expression switch
+{
+    ExpressionOperationSyntax operation => Show(operation.First)
+        + string.Concat(operation.Rest.Select(part => $" {part.Operator} {Show(part.Operand)}")),
+    UnarySyntax unary => "-" + Show(unary.Unary),
+    PrimarySyntax primary => ...,
+    null => "?", // the parser stopped before it
+};
+```
+
+- The levels go from the named production down to the first one that isn't a level, here `Primary`. A level reads one production, alone or with more around it.
+- A run of operators of one level is one operation: `a + b - c` has `a` as `First`, and `+ b` and `- c` in `Rest`.
+- `ExpressionOperator` has the operators of every level. `OperatorSpan` is where one is in the text.
+- A level that is more than operators between operands, such as `Unary`, or `Test ::= Sum ( 'between' Sum 'and' Sum )?`, has its own view. A level it reads is an `ExpressionChoice`.
+- The named production always has a node, and its `Choice` is what it holds.
 
 ## Compiler
 
@@ -145,7 +180,7 @@ Both are on NuGet.
 | PG009 | `Context` needs `Binds`. |
 | PG010 | `Input` needs `Context`. |
 | PG011 | `BindingUnits` needs `Binds`. |
-| PG012 | `BindingUnits` names something that isn't a production. |
+| PG012 | `BindingUnits` names something that isn't a production, or a level under a production in `Operators`. |
 | PG013 | The type a stage takes isn't the stage before. |
 | PG014 | The stage before is less accessible. |
 | PG015 | The lexer comes from another version of MiniDsl. |
@@ -155,6 +190,7 @@ Both are on NuGet.
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
 | PG021 | `MaxDepth` is negative. |
+| PG022 | `Operators` names a production that can't have levels of operators. |
 
 ## Building
 
