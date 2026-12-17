@@ -39,6 +39,9 @@ namespace MiniDsl
         /// <summary>The enum of the operators.</summary>
         public string Enum => Top + "Operator";
 
+        /// <summary>The types these levels add to the parser class, besides the views of productions.</summary>
+        public ImmutableArray<string> Types => Operations.Length > 0 ? ImmutableArray.Create(Union, Operation, Part, Enum) : ImmutableArray.Create(Union);
+
         /// <summary>The levels with a view of their own: those that read something other than operators between operands.</summary>
         public ImmutableArray<string> Others => Levels.Where(l => !Operations.Contains(l) && !Aliases.Contains(l)).ToImmutableArray();
 

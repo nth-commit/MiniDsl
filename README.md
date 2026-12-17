@@ -190,7 +190,7 @@ Both are on NuGet.
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
 | PG021 | `MaxDepth` is negative. |
-| PG022 | `Operators` names a production that can't have levels of operators. |
+| PG022 | `Operators` names a production that can't have levels of operators, or adds a type whose name is taken. |
 
 ## Building
 

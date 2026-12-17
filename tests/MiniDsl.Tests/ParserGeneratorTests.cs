@@ -316,6 +316,7 @@ namespace MiniDsl.Tests
         }
 
         [Theory]
+        [InlineData("List ::= Expression\nExpression ::= Sum ( SumOperator Sum )*\nSumOperator ::= '%' | '-'\n", "Expression\", \"Sum", "the operators of Sum get a type named SumOperator, and the parser class has another of that name; rename the production SumOperator")]
         [InlineData("List ::= Expression\nExpression ::= Sum\n", "Missing", "'Missing' isn't a production the grammar parses")]
         [InlineData("List ::= Expression\nExpression ::= Sum\n", "Primary", "Primary isn't a level of operators, which reads one production, alone or with operators and operands around it, as in Primary ::= Y ( '+' Y )*")]
         [InlineData("List ::= Expression\nExpression ::= Sum ( '?' Sum ':' Sum )?\n", "Expression", "Expression reads more than operators between operands, so it needs a view of its own; add a production above it, as in AnyExpression ::= Expression, and name that")]

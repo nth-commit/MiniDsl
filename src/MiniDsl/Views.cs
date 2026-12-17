@@ -651,6 +651,7 @@ namespace MiniDsl
         private ImmutableArray<string> FindClashes(HashSet<string> reserved)
         {
             var names = new List<string>();
+            var generated = new List<(string Top, string Type)>();
             names.AddRange(Tokens.Select(TokenType));
             foreach (var production in Productions)
             {
@@ -662,12 +663,7 @@ namespace MiniDsl
                 switch (Shapes[production])
                 {
                     case TopShape { Levels: var levels }:
-                        names.Add(levels.Union);
-                        if (levels.Operations.Length > 0)
-                        {
-                            names.AddRange(new[] { levels.Operation, levels.Part, levels.Enum });
-                        }
-
+                        generated.AddRange(levels.Types.Select(type => (levels.Top, type)));
                         break;
                     case KeywordShape keywords:
                         names.Add(keywords.Enum);
@@ -689,6 +685,15 @@ namespace MiniDsl
                         }
 
                         break;
+                }
+            }
+
+            // A type Operators adds has a name the grammar doesn't show, so its clash says where it comes from.
+            foreach (var (top, type) in generated)
+            {
+                if (names.Contains(type) || reserved.Contains(type) || generated.Any(g => g.Top != top && g.Type == type))
+                {
+                    _problems.Add($"the operators of {top} get a type named {type}, and the parser class has another of that name; rename {(Productions.Contains(type) ? "the production " + type : "a production")}");
                 }
             }
 
