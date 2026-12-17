@@ -958,6 +958,37 @@ namespace MiniDsl.Tests
             }
         }
 
+        /// <summary>A compiler whose BindingUnits are wrong still has what its class's methods name.</summary>
+        [Theory]
+        [InlineData("PG012", "\"List\", \"Missing\"")]
+        [InlineData("PG012", "\"List\", \"Sum\"")]
+        [InlineData("PG016", "\"Expression\"")]
+        public void Gives_an_error_in_the_binding_units_alone(string id, string units)
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Expression ( NEWLINE Expression )*\nExpression ::= Sum\n" + Levels,
+                attribute: "GeneratedCompiler",
+                options: ", Binds = typeof(string), BindingUnits = new[] { " + units + " }",
+                parserOptions: ", Operators = new[] { \"Expression\" }",
+                extra: """
+                    namespace Demo
+                    {
+                        public static partial class DemoCompiler
+                        {
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
+                            {
+                                DemoGrammar.ListSyntax list => Bound<string>.Absent,
+                                DemoGrammar.ExpressionSyntax expression => Bound<string>.Absent,
+                                _ => Bound<string>.Absent,
+                            };
+                        }
+                    }
+                    """);
+
+            Assert.Equal(new[] { id }, diagnostics.Select(d => d.Id));
+            Assert.Equal(new string[0], compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+        }
+
         private static string ParserCode(Compilation compilation) =>
             compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("DemoGrammar.Parser.g.cs", System.StringComparison.Ordinal)).ToString();
 

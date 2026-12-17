@@ -469,18 +469,16 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(LevelAsBindingUnit, location, level, views.LevelOf(level)!.Top));
                 }
 
-                if (unknown.Length > 0 || levels.Length > 0)
-                {
-                    return;
-                }
-
-                if (!units.Contains(start))
+                var wrong = unknown.Length > 0 || levels.Length > 0;
+                if (!wrong && !units.Contains(start))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(RootNotAUnit, location, start));
-                    return;
+                    wrong = true;
                 }
 
-                sweep = SweepKinds.Of(units, file, syntactic, lines);
+                // With wrong units, every node is one, as without BindingUnits: the class's own
+                // methods then have the types they name, and C# reports nothing about them.
+                sweep = wrong ? null : SweepKinds.Of(units, file, syntactic, lines);
             }
 
             var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep).Emit();
