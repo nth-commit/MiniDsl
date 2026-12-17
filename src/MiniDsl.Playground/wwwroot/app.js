@@ -622,6 +622,7 @@ function defineTheme() {
     rules: [
       { token: 'comment', foreground: '6A9955' },
       { token: 'keyword', foreground: 'C586C0' },
+      { token: 'modifier', foreground: '569CD6' },
       { token: 'operator', foreground: 'D4D4D4' },
       { token: 'number', foreground: 'B5CEA8' },
       { token: 'string', foreground: 'CE9178' },
