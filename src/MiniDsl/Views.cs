@@ -295,7 +295,7 @@ namespace MiniDsl
             }
 
             var fields = Fields(production, first, production);
-            return fields with { Kind = new KindGroup(production + "Kind", keywords.ToImmutableArray()), Node = _file.Productions[production] };
+            return fields with { Kind = new KindGroup(production + "Kind", keywords.ToImmutableArray()), Node = alternatives };
         }
 
         /// <summary>

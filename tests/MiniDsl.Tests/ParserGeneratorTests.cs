@@ -332,6 +332,29 @@ namespace MiniDsl.Tests
             Assert.Equal(new[] { "PG022: demo.ebnf: Operators: " + expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
+        /// <summary>A property says it can be null for a part the text leaves out, only where the grammar lets it.</summary>
+        [Fact]
+        public void Says_when_a_part_can_be_left_out()
+        {
+            var (compilation, _) = Run("List ::= Item ( NEWLINE Item )*\nItem ::= Sign? Name\nSign ::= '+' | '-'\n");
+            var code = ParserCode(compilation);
+
+            Assert.Contains("The Sign at the ^ in <c>Item ::= Sign? ^ Name</c>. Null when the text leaves it out, or the parser stopped before it.", code);
+            Assert.Contains("The Name at the ^ in <c>Item ::= Sign? Name ^</c>. Null when the parser stopped before it.", code);
+        }
+
+        /// <summary>A level that reads only the next makes no node, so a node of it has every part its other options need.</summary>
+        [Fact]
+        public void Says_a_level_that_has_a_node_has_its_operand()
+        {
+            var (compilation, _) = Run(
+                "List ::= Expression\nExpression ::= Unary\nUnary ::= '-' Unary | '!' Unary | Primary\nPrimary ::= Name\n",
+                options: ", Operators = new[] { \"Expression\" }");
+
+            var summary = ParserCode(compilation).Split('\n').Single(l => l.Contains("The Unary at the ^"));
+            Assert.Contains("Null when the parser stopped before it.", summary);
+        }
+
         /// <summary>A level can't bind on its own, and without BindingUnits a unit has the view the levels share.</summary>
         [Theory]
         [InlineData(", BindingUnits = new[] { \"List\", \"Expression\" }", null)]

@@ -1526,8 +1526,18 @@ namespace MiniDsl
             var quote = Escape(Positions.Quote(production, _file.Productions[production], n => n.Value is { } value && items.Contains(value)));
             Line(field.Many
                 ? $"/// <summary>Each {field.Target} at a ^ in <c>{quote}</c>, in order.</summary>"
-                : $"/// <summary>The {field.Target} at the ^ in <c>{quote}</c>. Null when the parser stopped before it.</summary>");
+                : $"/// <summary>The {field.Target} at the ^ in <c>{quote}</c>. Null when {(Requires(shape.Node, field.Target) ? "" : "the text leaves it out, or ")}the parser stopped before it.</summary>");
         }
+
+        /// <summary>Whether every text <paramref name="node"/> reads has a <paramref name="target"/> in it.</summary>
+        private static bool Requires(GrammarNode node, string target) => node.Value switch
+        {
+            Reference r => r.Name == target,
+            Sequence s => s.Items.Any(i => Requires(i, target)),
+            Alternatives a => a.Options.All(o => Requires(o, target)),
+            Repeat { AtLeastOnce: true } r => Requires(r.Item, target),
+            _ => false,
+        };
 
         private static IEnumerable<GrammarNode> Descendants(GrammarNode node) =>
             new[] { node }.Concat(node.Children.SelectMany(Descendants));
