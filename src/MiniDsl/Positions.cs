@@ -120,6 +120,16 @@ namespace MiniDsl
             _ => null,
         };
 
+        /// <summary>
+        /// The name an enum gives literals one after another: <c>'site' 'type'</c> is SiteType, and
+        /// <c>'&lt;='</c> is LessThanEquals.
+        /// </summary>
+        public static string MemberName(IEnumerable<string> literals)
+        {
+            var name = string.Concat(literals.Select(LiteralName));
+            return name.Length == 0 ? "Empty" : char.IsDigit(name[0]) ? "_" + name : name;
+        }
+
         private static string LiteralName(string text) => Emitter.IsKeyword(text) ? Pascal(text) : PunctuationName(text);
 
         /// <summary><c>upper_snake</c> is <c>UpperSnake</c>; <c>NEWLINE</c>'s kind <c>Newline</c> stays.</summary>
@@ -134,6 +144,7 @@ namespace MiniDsl
             return result.Length > 0 ? result.ToString() : "Underscore";
         }
 
+        /// <summary>Punctuation by its characters, with the names C#'s own SyntaxKind has for them.</summary>
         private static string PunctuationName(string text)
         {
             var result = new StringBuilder();
@@ -154,12 +165,12 @@ namespace MiniDsl
                     ':' => "Colon",
                     ';' => "Semicolon",
                     '=' => "Equals",
-                    '*' => "Star",
+                    '*' => "Asterisk",
                     '+' => "Plus",
                     '-' => "Minus",
                     '/' => "Slash",
                     '\\' => "Backslash",
-                    '!' => "Bang",
+                    '!' => "Exclamation",
                     '?' => "Question",
                     '@' => "At",
                     '#' => "Hash",
@@ -170,9 +181,11 @@ namespace MiniDsl
                     '|' => "Bar",
                     '~' => "Tilde",
                     '`' => "Backtick",
-                    '"' => "Quote",
-                    '\'' => "Apostrophe",
-                    _ => char.IsLetterOrDigit(c) ? c.ToString() : "Symbol",
+                    '"' => "DoubleQuote",
+                    '\'' => "SingleQuote",
+                    '_' => "Underscore",
+                    ' ' => "Space",
+                    _ => char.IsLetterOrDigit(c) ? c.ToString() : $"U{(int)c:X4}",
                 });
             }
 

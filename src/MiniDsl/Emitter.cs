@@ -1307,16 +1307,21 @@ namespace MiniDsl
             }
         }
 
-        /// <summary>A choice of keywords: the view's Value, and the enum.</summary>
+        /// <summary>What the docs call the literals of a choice: keywords, or literals when one is punctuation.</summary>
+        private static string Noun(ImmutableArray<Keyword> choice) =>
+            choice.All(keyword => keyword.Words.All(IsKeyword)) ? "keyword" : "literal";
+
+        /// <summary>A choice of literals: the view's Value, and the enum.</summary>
         private void KeywordView(string production, KeywordShape shape, string text)
         {
             var type = Q + shape.Enum;
+            var noun = Noun(shape.Keywords);
             ViewHeader(production + "Syntax", production, $"A {production} node: <c>{text}</c>", production, CommentOf(production));
             Line();
-            Line("/// <summary>The keyword the node holds.</summary>");
+            Line($"/// <summary>The {noun} the node holds.</summary>");
             Line($"public {type} Value => Read(Node);");
             Line();
-            Line($"/// <summary>The keyword a {production} node holds.</summary>");
+            Line($"/// <summary>The {noun} a {production} node holds.</summary>");
             Line($"public static {type} Read({Q}Node node)");
             Open();
             Line("switch (node.Words())");
@@ -1326,12 +1331,12 @@ namespace MiniDsl
                 Line($"case {Quote(string.Join(" ", keyword.Words))}: return {type}.{keyword.Name};");
             }
 
-            Line($"default: throw new global::System.InvalidOperationException({Quote($"A {production} node holds no keyword of {production}: ")} + node.Words());");
+            Line($"default: throw new global::System.InvalidOperationException({Quote($"A {production} node holds no {noun} of {production}: ")} + node.Words());");
             Close();
             Close();
             Close();
             Line();
-            Line($"/// <summary>The keywords of {production}: <c>{text}</c></summary>");
+            Line($"/// <summary>The {noun}s of {production}: <c>{text}</c></summary>");
             Line($"public enum {shape.Enum}");
             Open();
             foreach (var keyword in shape.Keywords)
@@ -1400,7 +1405,7 @@ namespace MiniDsl
             if (shape.Kind is { } kind)
             {
                 Line();
-                Line("/// <summary>The keyword of the choice in the node.</summary>");
+                Line($"/// <summary>The {Noun(kind.Keywords)} of the choice in the node.</summary>");
                 Line($"public {Q}{kind.Enum}? Kind =>");
                 _indent++;
 
@@ -1437,7 +1442,7 @@ namespace MiniDsl
 
             if (shape.Kind is { } group)
             {
-                Line($"/// <summary>The keywords of the choice in a {production} node: <c>{Escape(string.Join(" | ", group.Keywords.Select(Words)))}</c></summary>");
+                Line($"/// <summary>The {Noun(group.Keywords)}s of the choice in a {production} node: <c>{Escape(string.Join(" | ", group.Keywords.Select(Words)))}</c></summary>");
                 Line($"public enum {group.Enum}");
                 Open();
                 foreach (var keyword in group.Keywords)

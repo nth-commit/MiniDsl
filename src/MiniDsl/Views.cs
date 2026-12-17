@@ -10,7 +10,7 @@ namespace MiniDsl
     /// The typed tree a grammar gets: what each production's view holds, and the names of the
     /// types the generator writes for it. The shape of a production decides it:
     /// <list type="bullet">
-    /// <item>A choice of keywords (<c>Severity ::= 'error' | 'warning'</c>) is a <see cref="KeywordShape"/>: an enum.</item>
+    /// <item>A choice of quoted literals (<c>Severity ::= 'error' | 'warning'</c>, <c>Sign ::= '+' | '-'</c>) is a <see cref="KeywordShape"/>: an enum.</item>
     /// <item>
     /// A choice whose options can each be named is a <see cref="CaseShape"/>: a union with a case
     /// per option. An option that is one production or terminal is that view, enum or token.
@@ -139,9 +139,9 @@ namespace MiniDsl
         }
 
         /// <summary>
-        /// The keywords a production is a choice of, with those of the keyword choices it names
+        /// The literals a production is a choice of, with those of the choices of literals it names
         /// as options: <c>Modifier ::= Accessibility | 'static'</c> holds Accessibility's keywords
-        /// and 'static'. Null for a production that isn't a choice of keywords.
+        /// and 'static'. Null for a production that isn't a choice of literals.
         /// </summary>
         private ImmutableArray<Keyword>? KeywordsOf(string production)
         {
@@ -150,7 +150,7 @@ namespace MiniDsl
                 return known;
             }
 
-            // A production that refers to itself is no choice of keywords.
+            // A production that refers to itself is no choice of literals.
             _keywords[production] = null;
             if (_file.Productions[production].Value is not Alternatives alternatives)
             {
@@ -161,9 +161,9 @@ namespace MiniDsl
             for (var i = 0; i < alternatives.Options.Length; i++)
             {
                 var option = alternatives.Options[i];
-                if (Words(option) is { } words)
+                if (Literals(option) is { } words)
                 {
-                    result.Add(new Keyword(NameOf(alternatives, i) ?? Pascal(words), words));
+                    result.Add(new Keyword(NameOf(alternatives, i) ?? Positions.MemberName(words), words));
                 }
                 else if (option.Value is Reference reference
                     && !_terminals.Contains(reference.Name)
@@ -363,7 +363,7 @@ namespace MiniDsl
 
         /// <summary>
         /// A view's properties: one for each production and terminal the expression reads, a Kind
-        /// for a choice of keywords in it, and a bool for each optional keyword. With
+        /// for a choice of literals in it, and a bool for each optional keyword. With
         /// <paramref name="lines"/>, a Lines list of the node's lines, which takes the place of
         /// a field named Lines for a production that stands on them.
         /// </summary>
@@ -401,10 +401,9 @@ namespace MiniDsl
             }
 
             KindGroup? kind = null;
-            var groups = Groups(node).ToList();
-            if (groups.Count == 1 && taken.Add("Kind"))
+            if (KindOf(node) is { } group && taken.Add("Kind"))
             {
-                kind = new KindGroup(owner + "Kind", groups[0]);
+                kind = new KindGroup(owner + "Kind", group);
             }
 
             var flags = ImmutableArray.CreateBuilder<Flag>();
@@ -432,7 +431,36 @@ namespace MiniDsl
             return result;
         }
 
-        /// <summary>The choices of keywords in an expression, outside its repeats: <c>( 'forbid' | 'require' )</c>.</summary>
+        /// <summary>
+        /// The choice of literals a view's Kind tells: the only choice of keywords in the
+        /// expression, or with none, the only choice that has punctuation. Kind looks for the
+        /// literal among the node's tokens, so punctuation that stands elsewhere in the
+        /// expression too, as the comma does in <c>( ',' | ';' )? Name ',' Name</c>, gets none.
+        /// </summary>
+        private ImmutableArray<Keyword>? KindOf(GrammarNode node)
+        {
+            var groups = Groups(node).ToLookup(group => group.All(keyword => keyword.Words.All(Emitter.IsKeyword)));
+            if (groups[true].Any())
+            {
+                return groups[true].Count() == 1 ? groups[true].First() : null;
+            }
+
+            if (groups[false].Count() != 1)
+            {
+                return null;
+            }
+
+            var only = groups[false].First();
+            var quoted = Quoted(node).ToList();
+            return only.SelectMany(keyword => keyword.Words).GroupBy(word => word, StringComparer.Ordinal).All(word => quoted.Count(q => q == word.Key) == word.Count())
+                ? only
+                : null;
+        }
+
+        private static IEnumerable<string> Quoted(GrammarNode node) =>
+            node.Value is Literal literal ? new[] { literal.Text } : node.Children.SelectMany(Quoted);
+
+        /// <summary>The choices of literals in an expression, outside its repeats: <c>( 'forbid' | 'require' )</c>.</summary>
         private IEnumerable<ImmutableArray<Keyword>> Groups(GrammarNode node)
         {
             switch (node)
@@ -441,13 +469,13 @@ namespace MiniDsl
                     var keywords = new List<Keyword>();
                     for (var i = 0; i < alternatives.Options.Length; i++)
                     {
-                        if (Words(alternatives.Options[i]) is not { } words)
+                        if (Literals(alternatives.Options[i]) is not { } words)
                         {
                             keywords = null;
                             break;
                         }
 
-                        keywords.Add(new Keyword(NameOf(alternatives, i) ?? Pascal(words), words));
+                        keywords.Add(new Keyword(NameOf(alternatives, i) ?? Positions.MemberName(words), words));
                     }
 
                     if (keywords != null && keywords.Select(k => k.Name).Distinct(StringComparer.Ordinal).Count() == keywords.Count)
@@ -492,13 +520,13 @@ namespace MiniDsl
             .Where(k => k != null)
             .Select(k => k!);
 
-        /// <summary>The keywords an option is, one after another; null when it holds anything else.</summary>
-        private static ImmutableArray<string>? Words(GrammarNode option)
+        /// <summary>The literals an option is, one after another; null when it holds anything else.</summary>
+        private static ImmutableArray<string>? Literals(GrammarNode option)
         {
             var words = ImmutableArray.CreateBuilder<string>();
             foreach (var item in Items(option))
             {
-                if (item.Value is not Literal literal || !Emitter.IsKeyword(literal.Text))
+                if (item.Value is not Literal literal)
                 {
                     return null;
                 }
@@ -632,7 +660,7 @@ namespace MiniDsl
     /// <summary>What a production's view holds.</summary>
     internal union Shape(KeywordShape, CaseShape, FieldShape);
 
-    /// <summary>A choice of keywords: an enum named <paramref name="Enum"/>, and a Value on the view.</summary>
+    /// <summary>A choice of literals: an enum named <paramref name="Enum"/>, and a Value on the view.</summary>
     internal sealed record KeywordShape(string Enum, ImmutableArray<Keyword> Keywords);
 
     /// <summary>A choice of named options: a union named <paramref name="Union"/>, and a Choice on the view.</summary>
@@ -673,12 +701,12 @@ namespace MiniDsl
     /// <summary>A property named <paramref name="Name"/> for the production or terminal <paramref name="Target"/>; a list when <paramref name="Many"/>.</summary>
     internal sealed record Field(string Name, string Target, bool Many);
 
-    /// <summary>A Kind property, of an enum named <paramref name="Enum"/>, for a choice of keywords inside an expression.</summary>
+    /// <summary>A Kind property, of an enum named <paramref name="Enum"/>, for a choice of literals inside an expression.</summary>
     internal sealed record KindGroup(string Enum, ImmutableArray<Keyword> Keywords);
 
     /// <summary>A bool property: whether the node holds the keyword <paramref name="Terminal"/>.</summary>
     internal sealed record Flag(string Name, string Terminal);
 
-    /// <summary>An enum member named <paramref name="Name"/> for a keyword or keywords one after another.</summary>
+    /// <summary>An enum member named <paramref name="Name"/> for a keyword or other literal, or literals one after another.</summary>
     internal sealed record Keyword(string Name, ImmutableArray<string> Words);
 }

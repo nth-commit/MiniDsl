@@ -279,6 +279,42 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
+        public void Gives_a_choice_of_punctuation_an_enum()
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Name ( Op Name )* Sign?\n"
+                + "Op ::= '==' | '!=' | '<=' | '<' | '&&' | '||' | '??' | '*' | '/' | 'and' | '- -' | '\u2192' | '2x' | Sign\n"
+                + "Sign ::= '+' | '-' /*= Negate */\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(
+                new[] { "EqualsEquals", "ExclamationEquals", "LessThanEquals", "LessThan", "AmpersandAmpersand", "BarBar", "QuestionQuestion", "Asterisk", "Slash", "And", "MinusSpaceMinus", "U2192", "_2x", "Plus", "Negate" },
+                Members(compilation, "Op"));
+            Assert.Equal("Op", Property(compilation, "OpSyntax", "Value"));
+            Assert.Equal("IReadOnlyList<Op>", Property(compilation, "ListSyntax", "Ops"));
+            Assert.Equal("Sign?", Property(compilation, "ListSyntax", "Sign"));
+        }
+
+        /// <summary>
+        /// Punctuation chosen inside a production is the view's Kind, unless it stands elsewhere
+        /// in the production too, or keywords are chosen there, whose Kind it is.
+        /// </summary>
+        [Theory]
+        [InlineData("( '+' | '-' )? Name", "Plus Minus")]
+        [InlineData("( ',' | ';' )? Name ',' Name", null)]
+        [InlineData("( '[' | '(' ) Name ( ']' | ')' )", null)]
+        [InlineData("( '+' | '-' ) Name ( 'up' | 'down' )", "Up Down")]
+        public void Gives_punctuation_inside_a_production_a_kind(string item, string? members)
+        {
+            var (compilation, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\nItem ::= " + item + "\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(members, compilation.GetTypeByMetadataName("Demo.DemoGrammar+ItemKind") == null ? null : string.Join(" ", Members(compilation, "ItemKind")));
+        }
+
+        [Fact]
         public void Names_options_by_their_leading_keywords()
         {
             var (compilation, diagnostics) = Run(

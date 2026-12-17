@@ -104,7 +104,8 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 ## Parser
 
 - Each production `X` gets a view, `XSyntax`, with a property for each part it reads.
-- A choice of keywords becomes an enum. A choice of named options becomes a union, in `Choice`.
+- A choice of quoted literals becomes an enum: `Sign ::= '+' | '-'` gives `Plus` and `Minus`. Punctuation has the names C#'s `SyntaxKind` gives it, and `/*= Name */` after an option gives another.
+- A choice of named options becomes a union, in `Choice`.
 - What can occur more than once is an `IReadOnlyList`.
 - Every token of the input is in the tree, in order.
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
