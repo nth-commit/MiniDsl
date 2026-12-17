@@ -16,14 +16,15 @@ MiniDsl is a C# source generator for small languages. From a W3C EBNF grammar it
 1. Write the grammar, `calc.ebnf`:
 
    ```ebnf
-   Program   ::= Statement ( NEWLINE Statement )*
-   Statement ::= 'let' Name '=' Sum | 'print' Sum
-   Sum       ::= Product ( '+' Product )*
-   Product   ::= Term ( '*' Term )*
-   Term      ::= Number | Name
+   Program    ::= Statement ( NEWLINE Statement )*
+   Statement  ::= 'let' Name '=' Expression | 'print' Expression
+   Expression ::= Product ( ( '+' | '-' ) Product )*
+   Product    ::= Unary ( ( '*' | '/' ) Unary )*
+   Unary      ::= '-' Unary | Primary
+   Primary    ::= Number | Name | '(' Expression ')' /*= Group */
 
-   Name      ::= [A-Za-z] [A-Za-z0-9]*
-   Number    ::= [0-9]+
+   Name       ::= [A-Za-z] [A-Za-z0-9]*
+   Number     ::= [0-9]+
    ```
 
 2. Reference the package, add the grammar as an `AdditionalFiles` item, and turn on preview language features. The generated tree uses union types, which need SDK 10.0.401 or later. The project can target an older framework, such as `net8.0`. A project that targets `net11.0` doesn't need `LangVersion`.
@@ -46,10 +47,10 @@ MiniDsl is a C# source generator for small languages. From a W3C EBNF grammar it
    public static partial class CalcLexer { }
    ```
 
-4. Add a parser for the lexer. It words syntax errors with two methods; null keeps the generator's words.
+4. Add a parser for the lexer. It words syntax errors with two methods; null keeps the generator's words. `Operators` gives the levels of `Expression` [one view](#operators).
 
    ```csharp
-   [GeneratedParser(typeof(CalcLexer))]
+   [GeneratedParser(typeof(CalcLexer), Operators = new[] { "Expression" })]
    public static partial class CalcParser
    {
        private static partial string? ExpectedLabel(Expectation at) => null;
@@ -116,22 +117,18 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 ### Operators
 
-A grammar gives operators their precedence with a production for each level:
+A grammar gives operators their precedence with a production for each level, as Calc's does with `Expression`, `Product` and `Unary`:
 
 ```ebnf
-Expression ::= Sum ( '==' Sum )?
-Sum        ::= Product ( ( '+' | '-' ) Product )*
-Product    ::= Unary ( '*' Unary )*
+Expression ::= Product ( ( '+' | '-' ) Product )*
+Product    ::= Unary ( ( '*' | '/' ) Unary )*
 Unary      ::= '-' Unary | Primary
 Primary    ::= Number | Name | '(' Expression ')' /*= Group */
 ```
 
-By default, `1` is a node of each level. With `Operators`, a level that reads no operator makes no node, and the levels share a view:
+By default, `1` is a node of each level. With `Operators = new[] { "Expression" }`, a level that reads no operator makes no node, and the levels share a view:
 
 ```csharp
-[GeneratedParser(typeof(ExprLexer), Operators = new[] { "Expression" })]
-public static partial class ExprParser { ... }
-
 static string Show(ExpressionChoice? expression) => expression switch
 {
     ExpressionOperationSyntax operation => Show(operation.First)

@@ -25,6 +25,44 @@ namespace MiniDsl.Tests
             Assert.Equal("11\n10", Run("print 1 + 2 * 3 + 4", "print 2 * 3 + 4"));
         }
 
+        /// <summary>Operators of one level apply from the left, and brackets come first.</summary>
+        [Theory]
+        [InlineData("8 - 3 - 2", "3")]
+        [InlineData("8 - (3 - 2)", "7")]
+        [InlineData("24 / 4 * 2", "12")]
+        [InlineData("7 / 2", "3")]
+        [InlineData("(1 + 2) * 3", "9")]
+        [InlineData("-2 * 3 - -4", "-2")]
+        [InlineData("--5", "5")]
+        [InlineData("-(1 + 2)", "-3")]
+        [InlineData("-2147483647 - 1", "-2147483648")]
+        public void Calculates(string expression, string expected)
+        {
+            Assert.Equal(expected, Run("print " + expression));
+        }
+
+        /// <summary>What an operator can't do is reported at the operator, and what one operand can't at that operand.</summary>
+        [Theory]
+        [InlineData("1 / (2 - 2)", "Semantic 8: Can't divide by zero")]
+        [InlineData("2147483647 + 1", "Semantic 17: 2147483648 isn't a number Calc can hold")]
+        [InlineData("(-2147483647 - 1) / -1", "Semantic 24: 2147483648 isn't a number Calc can hold")]
+        [InlineData("-(-2147483647 - 1)", "Semantic 6: 2147483648 isn't a number Calc can hold")]
+        [InlineData("1 / 0 + 2 / 0", "Semantic 8: Can't divide by zero\nSemantic 16: Can't divide by zero")]
+        public void Reports_what_it_cannot_calculate(string expression, string expected)
+        {
+            Assert.Equal(expected, Run("print " + expression));
+        }
+
+        /// <summary>Brackets can nest 64 deep; deeper, a line gets a syntax error.</summary>
+        [Fact]
+        public void Reports_brackets_that_nest_too_deep()
+        {
+            string Nested(int depth) => "print " + new string('(', depth) + "1" + new string(')', depth);
+
+            Assert.Equal("1", Run(Nested(64)));
+            Assert.Equal("Syntax 71: Nested more than 64 deep", Run(Nested(65)));
+        }
+
         /// <summary>A let sees the lets above it, the last of a name winning: `let x = x + 1` uses the x above.</summary>
         [Fact]
         public void A_let_sees_the_lets_above_it()
@@ -58,7 +96,7 @@ namespace MiniDsl.Tests
         public void Reports_each_stage()
         {
             Assert.Equal(
-                "Semantic 6: No variable is named 'a'\nSyntax 17: Expected Number or Name, found the end of the line\nLexical 24: Can't read '?'",
+                "Semantic 6: No variable is named 'a'\nSyntax 17: Expected '-', Number, Name or '(', found the end of the line\nLexical 24: Can't read '?'",
                 Run("print a", "print 1 +", "print ? + b"));
         }
 
@@ -81,9 +119,10 @@ namespace MiniDsl.Tests
         /// <summary>What the grammar lets stand at a token: the terminals the parser tests there, as the grammar writes them.</summary>
         [Theory]
         [InlineData("x", 0, "'let' 'print'")]
-        [InlineData("let x = y", 8, "Number Name")]
-        [InlineData("print 1 x", 8, "'*' '+' NEWLINE")]
-        [InlineData("print 1 * x", 10, "Number Name")]
+        [InlineData("let x = y", 8, "'-' '(' Name Number")]
+        [InlineData("print 1 x", 8, "'*' '/' '+' '-' NEWLINE")]
+        [InlineData("print 1 * x", 10, "'-' '(' Name Number")]
+        [InlineData("print (1 x", 9, "'*' '/' '+' '-' ')'")]
         [InlineData("print 1\nlet", 8, "'let' 'print'")]
         public void Expects_the_terminals_the_parser_tests_at_a_token(string text, int offset, string expected)
         {

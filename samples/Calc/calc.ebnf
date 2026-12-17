@@ -1,8 +1,9 @@
-Program   ::= Statement ( NEWLINE Statement )*
-Statement ::= 'let' Name '=' Sum | 'print' Sum
-Sum       ::= Product ( '+' Product )*
-Product   ::= Term ( '*' Term )*
-Term      ::= Number | Name
+Program    ::= Statement ( NEWLINE Statement )*
+Statement  ::= 'let' Name '=' Expression | 'print' Expression
+Expression ::= Product ( ( '+' | '-' ) Product )*
+Product    ::= Unary ( ( '*' | '/' ) Unary )*
+Unary      ::= '-' Unary | Primary
+Primary    ::= Number | Name | '(' Expression ')' /*= Group */
 
-Name      ::= [A-Za-z] [A-Za-z0-9]*
-Number    ::= [0-9]+
+Name       ::= [A-Za-z] [A-Za-z0-9]*
+Number     ::= [0-9]+

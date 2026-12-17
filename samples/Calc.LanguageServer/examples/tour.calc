@@ -2,5 +2,9 @@ let width = 40
 let height = 2
 let area = width * height
 print area
-let perimeter = 2 * width + 2 * height
+let perimeter = 2 * (width + height)
 print perimeter
+let border = 1
+let inside = (width - 2 * border) * (height - 2 * border)
+print area - inside
+print -perimeter / 4
