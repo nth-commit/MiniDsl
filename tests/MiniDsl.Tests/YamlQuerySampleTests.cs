@@ -96,15 +96,37 @@ namespace MiniDsl.Tests
                     """));
         }
 
-        /// <summary>A quoted key's token covers its quotes, so the field starts where the key does.</summary>
+        /// <summary>
+        /// A quoted key's token is the key's text, and its extent takes in the quotes, so the field
+        /// starts where the key does while the key's highlight leaves the quotes out.
+        /// </summary>
         [Fact]
-        public void Gives_a_quoted_key_its_quotes()
+        public void Gives_a_quoted_key_its_quotes_as_extent()
         {
             var text = "from: orders\nfields:\n  \"change\": orders.total\n";
             var token = YamlQuery.QueryLexer.Lex(text, new YamlQuery.QueryLexer.Problems()).Single(t => t.Text == "change");
-            Assert.Equal(text.IndexOf('"'), token.Span.Start);
-            Assert.Equal("\"change\"".Length, token.Span.Length);
+            Assert.Equal(text.IndexOf('"') + 1, token.Span.Start);
+            Assert.Equal("change".Length, token.Span.Length);
+            Assert.Equal(text.IndexOf('"'), token.Extent.Start);
+            Assert.Equal("\"change\"".Length, token.Extent.Length);
         }
+
+        /// <summary>
+        /// A field whose quoted value ends in text the lexer can't read still ends at the closing
+        /// quote, while the error stays on the unread text.
+        /// </summary>
+        [Fact]
+        public void Ends_a_field_with_a_broken_quoted_value_at_its_closing_quote()
+        {
+            var text = "from: orders\nfields:\n  esc: \"abs(\\u0063urrent) ?\"\n";
+            var result = YamlQuery.QueryCompiler.Compile<YamlQuery.BoundQuery>(text, sweep: true);
+            var field = Nodes(result.Syntax.Node).Single(n => n.Kind == YamlQuery.QueryParser.Kind.Field);
+            Assert.Equal(text.LastIndexOf('"') + 1, field.Span.End);
+            Assert.Equal(text.IndexOf('?'), Assert.Single(result.Problems).Span.Start);
+        }
+
+        private static System.Collections.Generic.IEnumerable<YamlQuery.QueryParser.Node> Nodes(YamlQuery.QueryParser.Node node) =>
+            node.Children.OfType<YamlQuery.QueryParser.Node>().SelectMany(child => Nodes(child).Prepend(child));
 
         [Fact]
         public void Reports_YAML_that_SharpYaml_cant_read()

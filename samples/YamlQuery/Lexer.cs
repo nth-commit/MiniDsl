@@ -111,8 +111,8 @@ namespace YamlQuery
         /// reads in its value. A value whose text is in the YAML as it stands, such as a plain or
         /// quoted scalar without escapes, is read in place. A value that isn't, such as a block or
         /// one with escapes, is read on its own, and each token and problem is moved to where its
-        /// characters are in the YAML. A quoted scalar that is one token, such as a quoted key,
-        /// gets the scalar's span, quotes and all, so its node starts where the scalar does.
+        /// characters are in the YAML. In a quoted scalar, the first and last tokens' extents take
+        /// in the quotes, so the nodes that hold them cover the whole scalar.
         /// </summary>
         private static void Scalar(string text, Scalar scalar, bool isKey, List<Token> tokens, Problems problems)
         {
@@ -145,12 +145,19 @@ namespace YamlQuery
                 }
             }
 
-            if (quoted && read.Count == 1 && read[0].Kind != TokenKind.Error && read[0].Text == value)
+            // A quoted scalar's nodes cover its quotes: its first token's extent starts at the
+            // opening quote, and its last one's ends at the closing quote. Highlights and errors
+            // keep the tokens' own spans.
+            var list = read.ToList();
+            if (quoted && list.Count > 0)
             {
-                read = new[] { new Token(read[0].Kind, read[0].Text, whole) };
+                var first = list[0];
+                list[0] = first.WithExtent(Span.FromBounds(whole.Start, first.Extent.End));
+                var last = list[^1];
+                list[^1] = last.WithExtent(Span.FromBounds(last.Extent.Start, whole.End));
             }
 
-            tokens.AddRange(read);
+            tokens.AddRange(list);
         }
 
         /// <summary>

@@ -263,16 +263,28 @@ namespace MiniDsl
             Lines($$"""
                 }
 
-                /// <summary>A token of the input: what it is, its text, and where it is.</summary>
+                /// <summary>
+                /// A token of the input: what it is, its text, where it is, and how much of the input
+                /// it stands for in the nodes that hold it.
+                /// </summary>
                 public readonly partial struct Token : global::System.IEquatable<Token>
                 {
                     private readonly string? _text;
+                    private readonly {{Shared}}.Span? _extent;
 
                     public Token(TokenKind kind, string text, {{Shared}}.Span span)
                     {
                         Kind = kind;
                         _text = text;
                         Span = span;
+                        _extent = null;
+                    }
+
+                    /// <summary>A token whose nodes cover <paramref name="extent"/>, which holds <paramref name="span"/>.</summary>
+                    public Token(TokenKind kind, string text, {{Shared}}.Span span, {{Shared}}.Span extent)
+                        : this(kind, text, span)
+                    {
+                        _extent = extent;
                     }
 
                     public TokenKind Kind { get; }
@@ -280,8 +292,19 @@ namespace MiniDsl
                     /// <summary>The token's text. A keyword or punctuation token matches a quoted literal with this text. Empty in a default Token.</summary>
                     public string Text => _text ?? "";
 
-                    /// <summary>Where the token is in the input.</summary>
+                    /// <summary>Where the token is in the input. A highlight or an error at the token covers this.</summary>
                     public {{Shared}}.Span Span { get; }
+
+                    /// <summary>
+                    /// The input the token stands for in a node: a node runs from its first token's
+                    /// extent to its last one's. It is <see cref="Span"/> unless a lexer gives it
+                    /// more, such as the quotes around text that another format holds, so a node
+                    /// covers the quotes while the token's highlight doesn't.
+                    /// </summary>
+                    public {{Shared}}.Span Extent => _extent ?? Span;
+
+                    /// <summary>The token, standing for <paramref name="extent"/> in its nodes.</summary>
+                    public Token WithExtent({{Shared}}.Span extent) => new Token(Kind, Text, Span, extent);
 
                     /// <summary>Whether the token is of <paramref name="kind"/> and reads <paramref name="text"/>.</summary>
                     public bool Is(TokenKind kind, string text) => Kind == kind && Text == text;
@@ -293,7 +316,7 @@ namespace MiniDsl
                     public bool IsPunctuation(string text) => Is(TokenKind.Punctuation, text);
 
                     public bool Equals(Token other) =>
-                        Kind == other.Kind && Span == other.Span && string.Equals(Text, other.Text);
+                        Kind == other.Kind && Span == other.Span && Extent == other.Extent && string.Equals(Text, other.Text);
 
                     public override bool Equals(object? obj) => obj is Token other && Equals(other);
 
@@ -309,7 +332,7 @@ namespace MiniDsl
 
                     public static bool operator !=(Token left, Token right) => !left.Equals(right);
 
-                    public override string ToString() => $"{Kind} '{Text}' {Span}";
+                    public override string ToString() => Extent == Span ? $"{Kind} '{Text}' {Span}" : $"{Kind} '{Text}' {Span} in {Extent}";
                 }
 
                 /// <summary>The words the grammar quotes, in ordinal order. A lexer reads these as keywords.</summary>
@@ -1182,7 +1205,7 @@ namespace MiniDsl
                     var read = new global::System.Collections.Generic.List<{{Token}}>(tokens);
                     if (index >= 0 && index < read.Count - 1)
                     {
-                        read[index] = new {{Token}}({{TokenKind}}.Error, read[index].Text, read[index].Span);
+                        read[index] = new {{Token}}({{TokenKind}}.Error, read[index].Text, read[index].Span, read[index].Extent);
                     }
 
                     var parser = new Parser(read, index);
@@ -2480,14 +2503,14 @@ namespace MiniDsl
                         {
                             if (!IsLayout(_tokens[i]))
                             {
-                                return _tokens[i].Span.End;
+                                return _tokens[i].Extent.End;
                             }
                         }
 
                         return 0;
                     }
 
-                    /// <summary>A node of the tokens from <paramref name="from"/> on; its span leaves out layout.</summary>
+                    /// <summary>A node of the tokens from <paramref name="from"/> on: from the first token's extent to the last one's, layout aside.</summary>
                     private Node Make(Kind kind, global::System.Collections.Generic.List<Element> children, int from)
                     {
                         int? start = null;
@@ -2496,8 +2519,8 @@ namespace MiniDsl
                         {
                             if (!IsLayout(_tokens[i]))
                             {
-                                start ??= _tokens[i].Span.Start;
-                                end = _tokens[i].Span.End;
+                                start ??= _tokens[i].Extent.Start;
+                                end = _tokens[i].Extent.End;
                             }
                         }
 

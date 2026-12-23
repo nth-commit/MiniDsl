@@ -754,7 +754,7 @@ namespace MiniDsl.Tests
             var token = compilation.GetTypeByMetadataName("Demo.DemoLexer+Token")!;
             Assert.True(token.IsReadOnly && token.IsValueType);
             Assert.Equal(
-                new[] { "Kind", "Text", "Span" },
+                new[] { "Kind", "Text", "Span", "Extent" },
                 token.GetMembers().OfType<IPropertySymbol>().Select(p => p.Name));
         }
 

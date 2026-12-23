@@ -396,7 +396,7 @@ namespace Demo
             var read = new global::System.Collections.Generic.List<global::Demo.CalcLexer.Token>(tokens);
             if (index >= 0 && index < read.Count - 1)
             {
-                read[index] = new global::Demo.CalcLexer.Token(global::Demo.CalcLexer.TokenKind.Error, read[index].Text, read[index].Span);
+                read[index] = new global::Demo.CalcLexer.Token(global::Demo.CalcLexer.TokenKind.Error, read[index].Text, read[index].Span, read[index].Extent);
             }
 
             var parser = new Parser(read, index);
@@ -928,14 +928,14 @@ namespace Demo
                 {
                     if (!IsLayout(_tokens[i]))
                     {
-                        return _tokens[i].Span.End;
+                        return _tokens[i].Extent.End;
                     }
                 }
 
                 return 0;
             }
 
-            /// <summary>A node of the tokens from <paramref name="from"/> on; its span leaves out layout.</summary>
+            /// <summary>A node of the tokens from <paramref name="from"/> on: from the first token's extent to the last one's, layout aside.</summary>
             private Node Make(Kind kind, global::System.Collections.Generic.List<Element> children, int from)
             {
                 int? start = null;
@@ -944,8 +944,8 @@ namespace Demo
                 {
                     if (!IsLayout(_tokens[i]))
                     {
-                        start ??= _tokens[i].Span.Start;
-                        end = _tokens[i].Span.End;
+                        start ??= _tokens[i].Extent.Start;
+                        end = _tokens[i].Extent.End;
                     }
                 }
 

@@ -101,6 +101,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - `Lex` skips spaces, tabs and line breaks between tokens. With `SkipWhitespace = false` it skips nothing, for a language where whitespace is part of the text, such as a template. That doesn't work with `NEWLINE`, `INDENT`, `DEDENT` or `Brackets`.
 - `Lex` reports one error per line. The class can implement `WordUnreadable` to reword the error for text it can't read, or to move its span.
 - The lexer holds the types every stage shares: `Span`, `Problem`, `Problems` and `Stage`. `Span` and `Token` are partial, so a language can add conversions to them.
+- A token has a `Span`, where a highlight or an error at it goes, and an `Extent`, the input it stands for in a node. The extent is the span unless a `Lex` gives more with `WithExtent`, such as the quotes around an expression in YAML. A node runs from its first token's extent to its last one's.
 
 ## Parser
 
