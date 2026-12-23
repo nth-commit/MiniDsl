@@ -3,11 +3,11 @@ using System.Linq;
 namespace MiniDsl.Tests
 {
     /// <summary>
-    /// The YAML query in samples/YamlQuery: SharpYaml reads the YAML, a written Lex turns its
+    /// The YAML query in samples/YamlPlus: SharpYaml reads the YAML, a written Lex turns its
     /// events into tokens, and LexRange reads the expressions in the scalars. A field can use the
     /// fields above it, and positions are the YAML's own.
     /// </summary>
-    public class YamlQuerySampleTests
+    public class YamlPlusSampleTests
     {
         [Fact]
         public void Binds_fields_that_use_the_fields_above()
@@ -104,7 +104,7 @@ namespace MiniDsl.Tests
         public void Gives_a_quoted_key_its_quotes_as_extent()
         {
             var text = "from: orders\nfields:\n  \"change\": orders.total\n";
-            var token = YamlQuery.QueryLexer.Lex(text, new YamlQuery.QueryLexer.Problems()).Single(t => t.Text == "change");
+            var token = YamlPlus.QueryLexer.Lex(text, new YamlPlus.QueryLexer.Problems()).Single(t => t.Text == "change");
             Assert.Equal(text.IndexOf('"') + 1, token.Span.Start);
             Assert.Equal("change".Length, token.Span.Length);
             Assert.Equal(text.IndexOf('"'), token.Extent.Start);
@@ -119,14 +119,14 @@ namespace MiniDsl.Tests
         public void Ends_a_field_with_a_broken_quoted_value_at_its_closing_quote()
         {
             var text = "from: orders\nfields:\n  esc: \"abs(\\u0063urrent) ?\"\n";
-            var result = YamlQuery.QueryCompiler.Compile<YamlQuery.BoundQuery>(text, sweep: true);
-            var field = Nodes(result.Syntax.Node).Single(n => n.Kind == YamlQuery.QueryParser.Kind.Field);
+            var result = YamlPlus.QueryCompiler.Compile<YamlPlus.BoundQuery>(text, sweep: true);
+            var field = Nodes(result.Syntax.Node).Single(n => n.Kind == YamlPlus.QueryParser.Kind.Field);
             Assert.Equal(text.LastIndexOf('"') + 1, field.Span.End);
             Assert.Equal(text.IndexOf('?'), Assert.Single(result.Problems).Span.Start);
         }
 
-        private static System.Collections.Generic.IEnumerable<YamlQuery.QueryParser.Node> Nodes(YamlQuery.QueryParser.Node node) =>
-            node.Children.OfType<YamlQuery.QueryParser.Node>().SelectMany(child => Nodes(child).Prepend(child));
+        private static System.Collections.Generic.IEnumerable<YamlPlus.QueryParser.Node> Nodes(YamlPlus.QueryParser.Node node) =>
+            node.Children.OfType<YamlPlus.QueryParser.Node>().SelectMany(child => Nodes(child).Prepend(child));
 
         [Fact]
         public void Reports_YAML_that_SharpYaml_cant_read()
@@ -142,6 +142,6 @@ namespace MiniDsl.Tests
             Assert.StartsWith("  2:1 Syntax:", Run("from: orders\nselect: 1\n"));
         }
 
-        private static string Run(string text) => YamlQuery.Program.Run(text);
+        private static string Run(string text) => YamlPlus.Program.Run(text);
     }
 }

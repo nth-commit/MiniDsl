@@ -4,15 +4,15 @@ using System.Threading.Tasks;
 using MiniDsl.LanguageServer;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
-namespace YamlQuery.LanguageServer
+namespace YamlPlus.LanguageServer
 {
     /// <summary>
-    /// The YAML query for the language server: the generated compiler, read by
+    /// YamlPlus for the language server: the generated compiler, read by
     /// <see cref="GeneratedLanguage"/>, with what only the query knows. A field declares a name, a
     /// section is a part of the query, a name can be a field above the cursor or the source, and a
     /// run gives the query's fields and their types.
     /// </summary>
-    public static class YamlQueryLanguage
+    public static class YamlPlusLanguage
     {
         public static DslLanguage Create() =>
             GeneratedLanguage.Create(typeof(QueryCompiler), "yaml", text => QueryCompiler.Compile<BoundQuery>(text, sweep: true)) with

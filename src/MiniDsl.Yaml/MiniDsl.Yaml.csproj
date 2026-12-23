@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    YAML for a MiniDsl language: SharpYaml reads the YAML, and YamlLexer gives its structure as
+    the tokens of an indented language, with each scalar read by the language's own LexRange.
+    A language's Lex calls it, so its grammar describes the YAML's shape and the expressions in it.
+  -->
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <RootNamespace>MiniDsl.Yaml</RootNamespace>
+  </PropertyGroup>
+
+  <!-- The package: the runtime a language's Lex calls. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>MiniDsl.Yaml</PackageId>
+    <Authors>nth-commit</Authors>
+    <Description>YAML for a MiniDsl language. SharpYaml reads the YAML, and YamlLexer gives its mappings and sequences as indented blocks, its keys as the grammar's keywords, and its scalars as the tokens the language's LexRange reads, with positions in the YAML. A grammar then types the YAML's structure and the expressions its values hold.</Description>
+    <PackageTags>yaml;dsl;parser;lexer;minidsl</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/nth-commit/MiniDsl</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/nth-commit/MiniDsl</PackageProjectUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SharpYaml" />
+    <PackageReference Include="Nerdbank.GitVersioning" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MiniDsl.Yaml.Tests" />
+  </ItemGroup>
+
+</Project>

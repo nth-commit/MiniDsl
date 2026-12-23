@@ -2,9 +2,9 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using MiniDsl;
-using static YamlQuery.QueryParser;
+using static YamlPlus.QueryParser;
 
-namespace YamlQuery
+namespace YamlPlus
 {
     /// <summary>
     /// The query's compiler. The query and each field bind on their own. A field reads the fields

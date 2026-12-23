@@ -1,17 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    A query language in YAML: SharpYaml reads the YAML, a Lex written over its events gives
-    MiniDsl tokens, and LexRange reads the expressions inside scalars. Fields defined in
-    `fields` can be used by later fields and by `where`. Give it a file per argument.
+    YamlPlus, a query language in YAML: MiniDsl.Yaml reads the YAML and gives its structure as
+    tokens, and LexRange reads the expressions inside scalars. Fields defined in `fields` can be
+    used by later fields and by `where`. Give it a file per argument.
   -->
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>YamlQuery</RootNamespace>
+    <RootNamespace>YamlPlus</RootNamespace>
     <IsPackable>false</IsPackable>
-    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,7 +18,7 @@
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />
     <AdditionalFiles Include="query.ebnf" />
-    <PackageReference Include="SharpYaml" />
+    <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
   </ItemGroup>
 
 </Project>

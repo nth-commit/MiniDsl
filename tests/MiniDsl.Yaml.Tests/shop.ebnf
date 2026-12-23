@@ -1,0 +1,10 @@
+/* A shop in YAML, for the tests that read whole trees: YamlLexer gives the structure, and the shop's own terminals read each value. */
+Shop   ::= Entry ( NEWLINE Entry )*
+Entry  ::= 'name' Word
+         | 'items' INDENT Item ( NEWLINE Item )* DEDENT
+         | 'tags' INDENT Word ( NEWLINE Word )* DEDENT
+Item   ::= Word Price
+Price  ::= Number ( '+' Number )*
+
+Word   ::= [a-z]+
+Number ::= [0-9]+

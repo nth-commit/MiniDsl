@@ -1,6 +1,6 @@
 using MiniDsl;
 
-namespace YamlQuery
+namespace YamlPlus
 {
     /// <summary>The query's parser, for <see cref="QueryLexer"/>'s grammar.</summary>
     [GeneratedParser(typeof(QueryLexer))]

@@ -49,10 +49,10 @@ jobs:
         with:
           global-json-file: global.json
           dotnet-version: 10.0.x
-      # MiniDsl, the generator; MiniDsl.LanguageServer; and MiniDsl.Playground, which depends on the server.
+      # MiniDsl, the generator; MiniDsl.LanguageServer; MiniDsl.Playground, which depends on the server; and MiniDsl.Yaml.
       - name: Pack
         run: |
-          for project in MiniDsl MiniDsl.LanguageServer MiniDsl.Playground; do
+          for project in MiniDsl MiniDsl.LanguageServer MiniDsl.Playground MiniDsl.Yaml; do
             dotnet pack "src/$project" -c Release -o ./nupkg
           done
       - name: Upload

@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace YamlQuery
+namespace YamlPlus
 {
     /// <summary>The type of an expression's value.</summary>
     public enum ValueType

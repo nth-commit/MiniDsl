@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 
-namespace YamlQuery
+namespace YamlPlus
 {
     public static class Program
     {

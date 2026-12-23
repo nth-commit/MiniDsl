@@ -3,10 +3,12 @@
     <Project Path="src/MiniDsl/MiniDsl.csproj" />
     <Project Path="src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
     <Project Path="src/MiniDsl.Playground/MiniDsl.Playground.csproj" />
+    <Project Path="src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MiniDsl.Tests/MiniDsl.Tests.csproj" />
     <Project Path="tests/MiniDsl.LanguageServer.Tests/MiniDsl.LanguageServer.Tests.csproj" />
+    <Project Path="tests/MiniDsl.Yaml.Tests/MiniDsl.Yaml.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/MiniDsl.LspProbe/MiniDsl.LspProbe.csproj" />
@@ -15,8 +17,8 @@
     <Project Path="samples/Calc/Calc.csproj" />
     <Project Path="samples/Calc.LanguageServer/Calc.LanguageServer.csproj" />
     <Project Path="samples/Calc.Playground/Calc.Playground.csproj" />
-    <Project Path="samples/YamlQuery/YamlQuery.csproj" />
-    <Project Path="samples/YamlQuery.LanguageServer/YamlQuery.LanguageServer.csproj" />
-    <Project Path="samples/YamlQuery.Playground/YamlQuery.Playground.csproj" />
+    <Project Path="samples/YamlPlus/YamlPlus.csproj" />
+    <Project Path="samples/YamlPlus.LanguageServer/YamlPlus.LanguageServer.csproj" />
+    <Project Path="samples/YamlPlus.Playground/YamlPlus.Playground.csproj" />
   </Folder>
 </Solution>
