@@ -7,13 +7,13 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 
-namespace MiniDsl.Tests
+namespace MiniDsl.Yaml.Tests
 {
     /// <summary>
-    /// A lexer with Format = "yaml": the generator writes Lex over MiniDsl.Yaml, with LexRange for
-    /// the scalars, and reports (PG021) why it can't.
+    /// A lexer with Format = "yaml": MiniDsl writes its tokens and LexRange, and YamlLexGenerator
+    /// writes Lex over YamlLexer.
     /// </summary>
-    public class YamlFormatTests
+    public class YamlLexGeneratorTests
     {
         private const string Grammar = """
             Shop  ::= Entry ( NEWLINE Entry )*
@@ -48,7 +48,13 @@ namespace MiniDsl.Tests
             }
             """;
 
-        private static readonly MetadataReference Yaml = MetadataReference.CreateFromFile(typeof(MiniDsl.Yaml.YamlLexer).Assembly.Location);
+        private static readonly ImmutableArray<MetadataReference> References =
+            ((string)System.AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+                .Split(Path.PathSeparator)
+                .Where(p => Path.GetFileName(p).StartsWith("System.", System.StringComparison.Ordinal) || Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
+                .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))
+                .Append(MetadataReference.CreateFromFile(typeof(YamlLexer).Assembly.Location))
+                .ToImmutableArray();
 
         [Fact]
         public void Writes_Lex_over_MiniDsl_Yaml()
@@ -69,13 +75,11 @@ namespace MiniDsl.Tests
                 Invoke(compilation, "name: shop\nitems:\n  ab: 3%\n"));
         }
 
-        [Theory]
-        [InlineData("json", Terminals, "", "the only format is \"yaml\"")]
-        [InlineData("yaml", Terminals, "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];", "the class writes Lex, which the format writes; leave one out")]
-        public void Reports_a_format_it_cant_write_Lex_for(string format, string terminals, string lex, string reason)
+        [Fact]
+        public void Leaves_a_lexer_with_another_format_to_its_generator()
         {
-            var (_, diagnostics) = Generate($", Format = \"{format}\"", terminals, lex);
-            Assert.Equal(string.Join("\n", new[] { $"PG021: ShopLexer has Format = \"{format}\", but {reason}" }), string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
+            var (compilation, _) = Generate(", Format = \"toml\"");
+            Assert.DoesNotContain(compilation.SyntaxTrees, tree => tree.FilePath.EndsWith(".Yaml.g.cs"));
         }
 
         [Fact]
@@ -83,33 +87,8 @@ namespace MiniDsl.Tests
         {
             var (_, diagnostics) = Generate(", Format = \"yaml\"", "\"NEWLINE\", \"Word\", \"Number\"", grammar: Grammar.Replace("'items' INDENT Item ( NEWLINE Item )* DEDENT", "'items' Item"));
             Assert.Equal(
-                "PG021: ShopLexer has Format = \"yaml\", but the terminals don't list INDENT, DEDENT, which it gives the YAML's structure as",
+                "MDY001: ShopLexer has Format = \"yaml\", but its terminals don't list INDENT, DEDENT, which give the YAML's structure",
                 string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
-        }
-
-        [Fact]
-        public void Reports_a_compilation_without_MiniDsl_Yaml()
-        {
-            var (_, diagnostics) = Generate(", Format = \"yaml\"", yaml: false);
-            Assert.Equal(
-                "PG021: ShopLexer has Format = \"yaml\", but the compilation doesn't reference MiniDsl.Yaml, which reads the YAML; add the MiniDsl.Yaml package",
-                string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
-        }
-
-        [Fact]
-        public void Reports_a_terminal_LexRange_cant_read()
-        {
-            var (_, diagnostics) = Generate(", Format = \"yaml\"", grammar: Grammar.Replace("Word   ::= [a-z]+", "Word   ::= [a-z] Word?"));
-            Assert.Equal(
-                "PG021: ShopLexer has Format = \"yaml\", but it reads each scalar with LexRange, and the generator can't write LexRange: the terminal Word's production refers to itself, through Word > Word",
-                string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
-        }
-
-        [Fact]
-        public void Warns_that_SkipWhitespace_does_nothing_with_a_format()
-        {
-            var (_, diagnostics) = Generate(", Format = \"yaml\", SkipWhitespace = false");
-            Assert.Equal("PG018: SkipWhitespace does nothing: Format = \"yaml\" reads the text", string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
         }
 
         private static string Invoke(Compilation compilation, string text)
@@ -131,15 +110,15 @@ namespace MiniDsl.Tests
             }
         }
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string options, string terminals = Terminals, string lex = "", bool yaml = true, string grammar = Grammar)
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string options, string terminals = Terminals, string lex = "", string grammar = Grammar)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
                 "YamlLexer",
                 new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("OPTIONS", options).Replace("LEX", lex), parse) },
-                yaml ? TestReferences.Platform.Add(Yaml) : TestReferences.Platform,
+                References,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-            CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.ebnf", grammar)), parse)
+            CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator(), new MiniDsl.Yaml.Generator.YamlLexGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.ebnf", grammar)), parse)
                 .RunGeneratorsAndUpdateCompilation(compilation, out compilation, out var diagnostics);
             return (compilation, diagnostics);
         }

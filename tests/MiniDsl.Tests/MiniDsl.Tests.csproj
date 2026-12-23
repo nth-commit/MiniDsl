@@ -22,7 +22,6 @@
     <!-- The calculator sample, built with the generator, run as a program. -->
     <ProjectReference Include="../../samples/Calc/Calc.csproj" />
     <ProjectReference Include="../../samples/YamlPlus/YamlPlus.csproj" />
-    <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
   </ItemGroup>
 
   <ItemGroup>

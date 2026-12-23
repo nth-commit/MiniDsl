@@ -385,12 +385,7 @@ namespace MiniDsl
             _indent--;
             Line("}");
             Line();
-            if (_lex.Yaml)
-            {
-                YamlLex();
-                RangeLex();
-            }
-            else if (_lex.Unwritten == null && !_lex.Written)
+            if (_lex.Unwritten == null && !_lex.Written)
             {
                 GeneratedLex();
             }
@@ -718,70 +713,6 @@ namespace MiniDsl
                     }
 
                     return length;
-                }
-
-                """);
-        }
-
-        /// <summary>
-        /// Lex for Format = "yaml": MiniDsl.Yaml's YamlLexer reads the YAML, and an adapter gives it
-        /// this lexer's tokens, keywords, LexRange and problems.
-        /// </summary>
-        private void YamlLex()
-        {
-            const string yaml = "global::MiniDsl.Yaml";
-            Lines($$"""
-                /// <summary>
-                /// The tokens of <paramref name="text"/>, YAML, ending with an EndOfFile token: what
-                /// MiniDsl.Yaml's YamlLexer gives. A mapping or a sequence inside another is a block,
-                /// INDENT to DEDENT, with NEWLINE between its entries. A key the grammar quotes is that
-                /// keyword. Each other scalar is what <see cref="LexRange"/> reads in its value, with
-                /// spans in the YAML. YAML that can't be read is reported in <paramref name="problems"/>.
-                /// </summary>
-                {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, {{Shared}}.Problems problems) =>
-                    {{yaml}}.YamlLexer.Lex(text, new YamlTokens(problems));
-
-                /// <summary>This lexer's tokens, keywords, LexRange and problems, for YamlLexer.</summary>
-                private sealed class YamlTokens : {{yaml}}.IYamlTokens<Token>
-                {
-                    private readonly {{Shared}}.Problems _problems;
-
-                    public YamlTokens({{Shared}}.Problems problems) => _problems = problems;
-
-                    public Token Layout({{yaml}}.YamlLayout layout, {{yaml}}.YamlSpan span) => new Token(layout switch
-                    {
-                        {{yaml}}.YamlLayout.Newline => TokenKind.Newline,
-                        {{yaml}}.YamlLayout.Indent => TokenKind.Indent,
-                        {{yaml}}.YamlLayout.Dedent => TokenKind.Dedent,
-                        {{yaml}}.YamlLayout.Error => TokenKind.Error,
-                        _ => TokenKind.EndOfFile,
-                    }, layout == {{yaml}}.YamlLayout.Newline ? "\n" : "", Of(span));
-
-                    public bool IsKeyword(string text) => KeywordSet.Contains(text);
-
-                    public Token Keyword(string text, {{yaml}}.YamlSpan span) => new Token(TokenKind.Keyword, text, Of(span));
-
-                    public global::System.Collections.Generic.IReadOnlyList<Token> LexRange(string text, int start, int length, global::System.Collections.Generic.IList<{{yaml}}.YamlProblem> problems)
-                    {
-                        var own = new {{Shared}}.Problems { Stage = _problems.Stage };
-                        var tokens = {{_target.ClassName}}.LexRange(text, start, length, own);
-                        foreach (var problem in own.Reported)
-                        {
-                            problems.Add(new {{yaml}}.YamlProblem(new {{yaml}}.YamlSpan(problem.Span.Start, problem.Span.Length), problem.Message));
-                        }
-
-                        return tokens;
-                    }
-
-                    public {{yaml}}.YamlSpan SpanOf(Token token) => new {{yaml}}.YamlSpan(token.Span.Start, token.Span.Length);
-
-                    public {{yaml}}.YamlSpan ExtentOf(Token token) => new {{yaml}}.YamlSpan(token.Extent.Start, token.Extent.Length);
-
-                    public Token Moved(Token token, {{yaml}}.YamlSpan span, {{yaml}}.YamlSpan extent) => new Token(token.Kind, token.Text, Of(span), Of(extent));
-
-                    public void Error({{yaml}}.YamlSpan span, string message) => _problems.Error(Of(span), message);
-
-                    private static {{Shared}}.Span Of({{yaml}}.YamlSpan span) => new {{Shared}}.Span(span.Start, span.Length);
                 }
 
                 """);

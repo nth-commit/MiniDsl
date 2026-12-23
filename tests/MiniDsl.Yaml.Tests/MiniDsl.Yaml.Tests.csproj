@@ -10,15 +10,21 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
+    <!-- The generators' tests compile the code MiniDsl writes, which uses union types. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="5.9.0-1.26381.105" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
+    <!-- The generator writes ShopLexer's Lex, and YamlLexGeneratorTests run it on lexers of their own. -->
+    <ProjectReference Include="../../src/MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="true" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- A generated lexer and parser over YamlLexer, for the tests that read whole trees. -->
-    <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- A generated lexer and parser over YamlLexer, for the tests that read whole trees; YamlLexGeneratorTests run MiniDsl too. -->
+    <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
     <AdditionalFiles Include="shop.ebnf" />
   </ItemGroup>
 

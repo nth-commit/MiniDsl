@@ -14,7 +14,7 @@ Expr    ::= ...
 Name    ::= [a-z_] [a-z_0-9]*
 ```
 
-The lexer sets `Format = "yaml"`, and the generator writes its `Lex` over `YamlLexer`:
+The lexer sets `Format = "yaml"`. MiniDsl then writes the lexer's tokens and `LexRange`, and the package's generator writes its `Lex` over `YamlLexer`:
 
 ```csharp
 [GeneratedLexer("query.ebnf", Format = "yaml", Terminals = new[] { "NEWLINE", "INDENT", "DEDENT", "Name", "Number" })]
@@ -23,7 +23,7 @@ public static partial class QueryLexer
 }
 ```
 
-The generator reports PG021 when it can't write that `Lex`: the class writes its own, the terminals leave out `NEWLINE`, `INDENT` or `DEDENT`, the project doesn't reference MiniDsl.Yaml, or `LexRange` can't read a terminal.
+The package's generator reports MDY001 when the terminals leave out `NEWLINE`, `INDENT` or `DEDENT`. MiniDsl reports PG021 when the class writes its own `Lex`, or when `LexRange` can't read a terminal.
 
 A lexer for another token type can call `YamlLexer.Lex(text, tokens)` itself, with an `IYamlTokens<TToken>` that makes its tokens, reads its scalars and reports its problems.
 

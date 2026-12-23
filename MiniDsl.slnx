@@ -4,6 +4,7 @@
     <Project Path="src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
     <Project Path="src/MiniDsl.Playground/MiniDsl.Playground.csproj" />
     <Project Path="src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
+    <Project Path="src/MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MiniDsl.Tests/MiniDsl.Tests.csproj" />

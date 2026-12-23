@@ -85,7 +85,7 @@ namespace MiniDsl
             "PG019", "Lex unwritten", "{0} doesn't write Lex, and the generator can't: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor BadFormat = new DiagnosticDescriptor(
-            "PG021", "Format can't be read", "{0} has Format = \"{1}\", but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG021", "Format can't be used", "{0} has Format = \"{1}\", but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor EscapedLiteral = new DiagnosticDescriptor(
             "PG020", "Backslash in a literal", "{0} quotes {1}, which holds {2}: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\\'.", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
@@ -353,18 +353,10 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, reads, "SkipWhitespace"));
                 }
 
-                // With Format = "yaml", the generator writes Lex over MiniDsl.Yaml, when it can.
-                if (target.Format != null)
+                // With a Format, another generator, such as MiniDsl.Yaml's, writes Lex over LexRange.
+                if (target.Format != null && FormatProblem(target, lex) is { } reason)
                 {
-                    var reason = FormatProblem(target, listed, lex);
-                    if (reason != null)
-                    {
-                        context.ReportDiagnostic(Diagnostic.Create(BadFormat, location, target.ClassName, target.Format, reason));
-                    }
-                    else
-                    {
-                        lex = lex with { Yaml = true };
-                    }
+                    context.ReportDiagnostic(Diagnostic.Create(BadFormat, location, target.ClassName, target.Format, reason));
                 }
 
                 // The class must write Lex, and C# says only that it hasn't (CS8795); this says why the generator can't.
@@ -502,33 +494,20 @@ namespace MiniDsl
             return kinds.ToImmutable();
         }
 
-        /// <summary>Why the generator can't write Lex for the class's Format; null when it can.</summary>
-        private static string? FormatProblem(Target target, IReadOnlyList<string> terminals, LexPlan lex)
+        /// <summary>
+        /// Why a format's generator can't write Lex for the class: null when it can. Lex reads the
+        /// format's own text and calls LexRange for the language inside it.
+        /// </summary>
+        private static string? FormatProblem(Target target, LexPlan lex)
         {
-            if (!string.Equals(target.Format, "yaml", StringComparison.Ordinal))
-            {
-                return "the only format is \"yaml\"";
-            }
-
             if (target.WritesLex)
             {
-                return "the class writes Lex, which the format writes; leave one out";
-            }
-
-            var missing = new[] { "NEWLINE", "INDENT", "DEDENT" }.Where(t => !terminals.Contains(t)).ToList();
-            if (missing.Count > 0)
-            {
-                return $"the terminals don't list {string.Join(", ", missing)}, which it gives the YAML's structure as";
-            }
-
-            if (!target.HasYaml)
-            {
-                return "the compilation doesn't reference MiniDsl.Yaml, which reads the YAML; add the MiniDsl.Yaml package";
+                return "the class writes Lex, which the format's generator writes; leave one out";
             }
 
             if (lex.Unwritten != null)
             {
-                return $"it reads each scalar with LexRange, and the generator can't write LexRange: {lex.Unwritten}";
+                return $"the format's Lex reads with LexRange, and the generator can't write LexRange: {lex.Unwritten}";
             }
 
             return null;
@@ -603,8 +582,7 @@ namespace MiniDsl
             string Brackets = "",
             bool SkipWhitespace = true,
             string? Error = null,
-            string? Format = null,
-            bool HasYaml = false)
+            string? Format = null)
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -782,8 +760,7 @@ namespace MiniDsl
                     Brackets: brackets,
                     SkipWhitespace: skipWhitespace,
                     Error: error,
-                    Format: stage == 0 ? format : null,
-                    HasYaml: stage == 0 && format != null && context.SemanticModel.Compilation.GetTypeByMetadataName("MiniDsl.Yaml.YamlLexer") != null);
+                    Format: stage == 0 ? format : null);
             }
         }
     }

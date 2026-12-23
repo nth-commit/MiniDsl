@@ -3,7 +3,8 @@
   <!--
     YAML for a MiniDsl language: SharpYaml reads the YAML, and YamlLexer gives its structure as
     the tokens of an indented language, with each scalar read by the language's own LexRange.
-    A language's Lex calls it, so its grammar describes the YAML's shape and the expressions in it.
+    For a lexer with Format = "yaml", the package's generator, MiniDsl.Yaml.Generator, writes Lex
+    over it, so the grammar describes the YAML's shape and the expressions in it.
   -->
 
   <PropertyGroup>
@@ -11,7 +12,7 @@
     <RootNamespace>MiniDsl.Yaml</RootNamespace>
   </PropertyGroup>
 
-  <!-- The package: the runtime a language's Lex calls. -->
+  <!-- The package: the runtime, and the generator that writes Lex over it as an analyzer. -->
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>MiniDsl.Yaml</PackageId>
@@ -27,6 +28,12 @@
 
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../MiniDsl.Yaml.Generator/bin/$(Configuration)/netstandard2.0/MiniDsl.Yaml.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Built first, so pack finds it; not referenced by the runtime. -->
+    <ProjectReference Include="../MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The generator in the MiniDsl.Yaml package. For a lexer marked
+    [GeneratedLexer("x.ebnf", Format = "yaml", ...)], it writes Lex over YamlLexer, with an adapter
+    from YamlLexer to the lexer's own tokens, keywords, LexRange and problems. MiniDsl writes the
+    rest of the lexer. The package carries this assembly as an analyzer, so the project isn't packed.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <RootNamespace>MiniDsl.Yaml.Generator</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

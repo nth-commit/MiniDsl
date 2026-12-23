@@ -48,11 +48,10 @@ namespace MiniDsl
         public bool SkipWhitespace { get; set; } = true;
 
         /// <summary>
-        /// A format another library reads, whose structure the grammar describes. With
-        /// <c>"yaml"</c>, the generator writes Lex over the MiniDsl.Yaml package: mappings
-        /// and sequences are blocks, INDENT to DEDENT, with NEWLINE between entries, keys
-        /// the grammar quotes are keywords, and each other scalar is read with LexRange.
-        /// The terminals list NEWLINE, INDENT and DEDENT, and the class doesn't write Lex.
+        /// A format another generator reads, such as <c>"yaml"</c> with the MiniDsl.Yaml
+        /// package. The generator then writes no Lex, only its declaration and LexRange:
+        /// the format's generator writes Lex, which reads the format and calls LexRange for
+        /// the language inside it. The class doesn't write Lex.
         /// </summary>
         public string? Format { get; set; }
     }

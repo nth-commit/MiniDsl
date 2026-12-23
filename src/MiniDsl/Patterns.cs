@@ -25,8 +25,7 @@ namespace MiniDsl
     /// Whether the class writes Lex itself. Then <see cref="Terminals"/> are the terminals the
     /// grammar says how to read, for LexRange, and <see cref="Unwritten"/> says why LexRange can't be written.
     /// </param>
-    /// <param name="Yaml">Whether the generator writes Lex over MiniDsl.Yaml, for Format = "yaml", with LexRange for its scalars.</param>
-    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets, bool SkipWhitespace = true, bool Written = false, bool Yaml = false)
+    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets, bool SkipWhitespace = true, bool Written = false)
     {
         /// <summary>The plan for a class that writes Lex itself, without LexRange.</summary>
         public static readonly LexPlan WrittenAlone = new LexPlan(ImmutableArray<TerminalPattern>.Empty, "", false, false, ImmutableArray<string>.Empty, Written: true);
