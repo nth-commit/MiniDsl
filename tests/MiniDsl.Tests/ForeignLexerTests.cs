@@ -95,12 +95,64 @@ namespace MiniDsl.Tests
             }
             """;
 
+        /// <summary>
+        /// A lexer of names marked by a format's attribute, [GeneratedNamesLexer], whose class carries
+        /// MiniDsl's marker. <see cref="NamesLex"/> writes its Lex, as a format's generator would.
+        /// </summary>
+        private const string FormatLexer = """
+            using System;
+            using MiniDsl;
+
+            namespace MiniDsl
+            {
+                [AttributeUsage(AttributeTargets.Class)]
+                public sealed class GeneratedLexerFormatAttribute : Attribute
+                {
+                    public string[] Layout { get; set; } = new string[0];
+                }
+            }
+
+            namespace Words
+            {
+                [GeneratedLexerFormat(Layout = new[] { "NEWLINE" })]
+                public sealed class GeneratedNamesLexerAttribute : Attribute
+                {
+                    public GeneratedNamesLexerAttribute(string grammar) { }
+
+                    public string[] ExtraTerminals { get; set; } = new string[0];
+                }
+
+                [GeneratedNamesLexer("words.ebnf", ExtraTerminals = new[] { "Name" })]
+                public static partial class WordsLexer
+                {
+                }
+            }
+            """;
+
+        /// <summary>The grammar, with a production for Name, which the format's Lex reads with LexRange.</summary>
+        private const string FormatGrammar = Grammar + "Name ::= [a-z]+\n";
+
         private static readonly string Version = typeof(ParserGenerator).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
         [Fact]
         public void Parses_with_a_lexer_from_another_assembly()
         {
             var lexer = Compile("Words", new[] { Lexer }, new[] { new Text("/words/words.ebnf", Grammar) }, Enumerable.Empty<MetadataReference>(), out var lexerDiagnostics);
+            Assert.Empty(lexerDiagnostics.Select(d => d.ToString()));
+
+            var language = Compile("Language", new[] { Language }, Enumerable.Empty<AdditionalText>(), new[] { MetadataReference.CreateFromImage(lexer) }, out var diagnostics);
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+
+            var context = new Context();
+            context.Add(lexer);
+            var run = context.Add(language).GetType("Language.WordsCompiler")!.GetMethod("Run")!;
+            Assert.Equal("ant, bee, cat", run.Invoke(null, new object[] { "ant\nbee\ncat" }));
+        }
+
+        [Fact]
+        public void Parses_with_a_format_lexer_from_another_assembly()
+        {
+            var lexer = Compile("Words", new[] { FormatLexer }, new[] { new Text("/words/words.ebnf", FormatGrammar) }, Enumerable.Empty<MetadataReference>(), out var lexerDiagnostics, format: new NamesLex());
             Assert.Empty(lexerDiagnostics.Select(d => d.ToString()));
 
             var language = Compile("Language", new[] { Language }, Enumerable.Empty<AdditionalText>(), new[] { MetadataReference.CreateFromImage(lexer) }, out var diagnostics);
@@ -173,7 +225,8 @@ namespace MiniDsl.Tests
             IEnumerable<AdditionalText> texts,
             IEnumerable<MetadataReference> references,
             out ImmutableArray<Diagnostic> diagnostics,
-            bool generate = true)
+            bool generate = true,
+            IIncrementalGenerator? format = null)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
@@ -184,7 +237,8 @@ namespace MiniDsl.Tests
             diagnostics = ImmutableArray<Diagnostic>.Empty;
             if (generate)
             {
-                CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, texts, parse)
+                var generators = new[] { new ParserGenerator().AsSourceGenerator() }.Concat(format is null ? Enumerable.Empty<ISourceGenerator>() : new[] { format.AsSourceGenerator() });
+                CSharpGeneratorDriver.Create(generators, texts, parse)
                     .RunGeneratorsAndUpdateCompilation(compilation, out compilation, out diagnostics);
             }
 
@@ -192,6 +246,43 @@ namespace MiniDsl.Tests
             var emit = compilation.Emit(stream);
             Assert.True(emit.Success || diagnostics.Length > 0, string.Join("\n", emit.Diagnostics));
             return stream.ToArray().ToImmutableArray();
+        }
+
+        /// <summary>
+        /// The format's generator for [GeneratedNamesLexer]: it writes WordsLexer's Lex, a name a line.
+        /// Its output, unlike source, isn't what MiniDsl sees, so MiniDsl leaves Lex to it.
+        /// </summary>
+        private sealed class NamesLex : IIncrementalGenerator
+        {
+            public void Initialize(IncrementalGeneratorInitializationContext context) =>
+                context.RegisterSourceOutput(context.CompilationProvider, (output, _) => output.AddSource("WordsLexer.Names.g.cs", """
+                    using System.Collections.Generic;
+
+                    namespace Words
+                    {
+                        static partial class WordsLexer
+                        {
+                            public static partial IReadOnlyList<Token> Lex(string text, Problems problems)
+                            {
+                                var tokens = new List<Token>();
+                                var at = 0;
+                                foreach (var line in text.Split('\n'))
+                                {
+                                    if (tokens.Count > 0)
+                                    {
+                                        tokens.Add(new Token(TokenKind.Newline, "\n", new Span(at - 1, 1)));
+                                    }
+
+                                    tokens.AddRange(LexRange(text, at, line.Length, problems));
+                                    at += line.Length + 1;
+                                }
+
+                                tokens.Add(new Token(TokenKind.EndOfFile, "", new Span(at, 0)));
+                                return tokens;
+                            }
+                        }
+                    }
+                    """));
         }
 
         /// <summary>Loads the test's assemblies together, so one finds the other by name.</summary>

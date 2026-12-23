@@ -658,7 +658,7 @@ namespace MiniDsl
                 if (Stage != 1 || Previous is null
                     || compilation.GetTypeByMetadataName(Previous.Replace("global::", "")) is not { } lexer
                     || lexer.Locations.Any(l => l.IsInSource)
-                    || lexer.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == LexerAttributeName) is not { } attribute)
+                    || LexerAttribute(lexer) is not var (attribute, terminals))
                 {
                     return this;
                 }
@@ -666,7 +666,6 @@ namespace MiniDsl
                 string? Const(string name) =>
                     lexer.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault(f => f.IsConst)?.ConstantValue as string;
 
-                var terminals = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Terminals").Value;
                 return this with
                 {
                     Foreign = true,
@@ -674,12 +673,44 @@ namespace MiniDsl
                     PreviousState = LinkState.Found,
                     Grammar = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "",
                     GrammarText = Const("Grammar") ?? "",
-                    Terminals = terminals.IsNull || terminals.Kind != TypedConstantKind.Array ? "" : string.Join("\n", terminals.Values.Select(v => v.Value as string ?? "")),
+                    Terminals = terminals,
                     TokenType = Previous + ".Token",
                     PreviousAccessibility = lexer.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
                     PreviousName = lexer.Name,
                 };
             }
+
+            /// <summary>
+            /// The attribute that makes <paramref name="lexer"/>, in another assembly, a lexer, with
+            /// its terminals: [GeneratedLexer] and its Terminals, or a format's attribute, whose class
+            /// carries [GeneratedLexerFormat], and its layout and extra terminals. Null when it has none.
+            /// </summary>
+            private static (AttributeData Attribute, string Terminals)? LexerAttribute(INamedTypeSymbol lexer)
+            {
+                foreach (var attribute in lexer.GetAttributes())
+                {
+                    if (attribute.AttributeClass?.ToDisplayString() == LexerAttributeName)
+                    {
+                        return (attribute, string.Join("\n", Strings(attribute, "Terminals")));
+                    }
+
+                    if (FormatTerminals(attribute) is { } terminals)
+                    {
+                        return (attribute, terminals);
+                    }
+                }
+
+                return null;
+            }
+
+            /// <summary>
+            /// The terminals of a format's attribute, whose class carries [GeneratedLexerFormat]: the
+            /// marker's layout terminals, then the attribute's extra ones. Null for another attribute.
+            /// </summary>
+            private static string? FormatTerminals(AttributeData attribute) =>
+                attribute.AttributeClass?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == FormatMarkerName) is { } marker
+                    ? string.Join("\n", Strings(marker, "Layout").Concat(Strings(attribute, "ExtraTerminals")))
+                    : null;
 
             /// <summary>How generated code names a type the attribute gives: in full, with its nullability, such as <c>Func&lt;string, string?&gt;</c>.</summary>
             private static readonly SymbolDisplayFormat GivenType =
@@ -759,7 +790,7 @@ namespace MiniDsl
                     terminals,
                     lookahead,
                     stage,
-                    symbol.GetAttributes().Any(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == FormatMarkerName) == true)
+                    symbol.GetAttributes().Any(a => FormatTerminals(a) != null)
                         ? FormatOther
                         : Enumerable.Range(0, AttributeNames.Length)
                             .Where(i => i != stage && symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == AttributeNames[i]))
@@ -795,14 +826,11 @@ namespace MiniDsl
             {
                 foreach (var attribute in symbol.GetAttributes())
                 {
-                    var marker = attribute.AttributeClass?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == FormatMarkerName);
-                    if (marker is null)
+                    if (FormatTerminals(attribute) is not { } terminals)
                     {
                         continue;
                     }
 
-                    var layout = Strings(marker, "Layout");
-                    var extra = Strings(attribute, "ExtraTerminals");
                     var name = attribute.AttributeClass!.Name;
                     var location = syntax.Identifier.GetLocation();
                     var lines = location.GetLineSpan();
@@ -813,7 +841,7 @@ namespace MiniDsl
                         symbol.ContainingType != null,
                         "Token",
                         attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "",
-                        string.Join("\n", layout.Concat(extra)),
+                        terminals,
                         4,
                         0,
                         Enumerable.Range(0, AttributeNames.Length)
