@@ -113,7 +113,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - Every token of the input is in the tree, in order.
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
-- `KeywordsAllowedAs = new[] { "Name" }` makes the grammar's keywords contextual. Where the grammar expects a `Name`, a keyword whose text `Name`'s production matches, such as `count`, is read as a `Name`, and the tree holds a `Name` token. Elsewhere it stays a keyword. A choice where a keyword and a `Name` can start alike is decided by lookahead as usual, or reported (PG003).
+- `KeywordsAllowedAs = new[] { "Name" }` makes the grammar's keywords contextual. Where the grammar expects a `Name`, a keyword whose text `Name`'s production matches, such as `count`, is read as a `Name`, and the tree holds a `Name` token. Elsewhere it stays a keyword. A choice where a keyword and a `Name` can start alike is decided by lookahead as usual, or reported (PG003). An entry can name a production instead, such as `KeywordsAllowedAs = new[] { "Scalar", "Label" }`: then keywords stand for the terminals that production reads itself, and only there. A catch-all such as `Unknown ::= Name Scalar?` beside `'field' Scalar` then still reads `field` as the keyword, where a terminal-wide entry would make the two start alike.
 - `Starts = new[] { "QueryDoc", "ReportDoc", "WorkflowDoc" }` lets a whole input be any of several productions of one grammar, such as a report that embeds a query. The parser gets a `Start` enum, `Parse(text, problems, Start.ReportDoc)` and `ExpectedAt(text, offset, start)`; the overloads without a start read the first. The class writes the file-name ending of each start:
 
   ```csharp
@@ -171,7 +171,7 @@ Both are on NuGet.
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
 | PG021 | A format's attribute, such as `[GeneratedYamlLexer]`, marks the lexer, but the class writes `Lex` too, or MiniDsl can't write `LexRange`. |
-| PG022 | A `KeywordsAllowedAs` entry isn't a terminal with a lexical production. |
+| PG022 | A `KeywordsAllowedAs` entry isn't a terminal with a lexical production, or a production that reads one. |
 | PG023 | A `Starts` entry isn't a production of the grammar. |
 
 ## Building

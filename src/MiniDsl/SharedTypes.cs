@@ -84,10 +84,12 @@ namespace MiniDsl
                     public int Lookahead { get; set; } = 4;
 
                     /// <summary>
-                    /// Terminals, such as <c>"Name"</c>, that a keyword can stand for: where the grammar
-                    /// expects one, a keyword whose text its production matches, such as <c>count</c>,
-                    /// is read as it, and the tree holds a token of the terminal's kind. Elsewhere the
-                    /// keyword is a keyword. A choice the keyword then leaves undecided is reported.
+                    /// Where a keyword can stand for a terminal, such as <c>"Name"</c>: a keyword whose
+                    /// text the terminal's production matches, such as <c>count</c>, is read as it where
+                    /// the grammar expects it, and the tree holds a token of the terminal's kind. A
+                    /// terminal allows it everywhere; a production, such as <c>"Scalar"</c>, only for
+                    /// the terminals it reads itself. Elsewhere the keyword is a keyword. A choice the
+                    /// keyword then leaves undecided is reported.
                     /// </summary>
                     public string[] KeywordsAllowedAs { get; set; } = new string[0];
 

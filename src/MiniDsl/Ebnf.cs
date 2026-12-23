@@ -232,7 +232,7 @@ namespace MiniDsl
         public static ImmutableHashSet<string> References(GrammarNode body) =>
             Descendants(body).Select(n => n.Value).OfType<Reference>().Select(r => r.Name).ToImmutableHashSet(StringComparer.Ordinal);
 
-        private static IEnumerable<GrammarNode> Descendants(GrammarNode node)
+        internal static IEnumerable<GrammarNode> Descendants(GrammarNode node)
         {
             var stack = new Stack<GrammarNode>(new[] { node });
             while (stack.Count > 0)

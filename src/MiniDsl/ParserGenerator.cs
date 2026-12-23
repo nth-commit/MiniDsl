@@ -88,7 +88,7 @@ namespace MiniDsl
             "PG021", "Format can't be used", "{0} has [{1}], whose generator writes Lex, but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor NotAllowable = new DiagnosticDescriptor(
-            "PG022", "Keywords can't stand for it", "KeywordsAllowedAs names {0}, which isn't a terminal with a lexical production", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG022", "Keywords can't stand for it", "KeywordsAllowedAs names {0}, which isn't a terminal with a lexical production, or a production that reads one", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor EscapedLiteral = new DiagnosticDescriptor(
             "PG020", "Backslash in a literal", "{0} quotes {1}, which holds {2}: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\\'.", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
@@ -586,22 +586,51 @@ namespace MiniDsl
             var allowed = ImmutableDictionary.CreateBuilder<string, ImmutableArray<string>>(StringComparer.Ordinal);
             var names = target.KeywordsAllowedAs.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(n => n.Trim()).Distinct(StringComparer.Ordinal);
             var keywords = Emitter.Quoted(file, syntactic).Where(Emitter.IsKeyword).ToList();
-            foreach (var name in names)
+            // The keywords a terminal's production matches whole; null when it has no lexical production.
+            ImmutableArray<string>? KeywordsOf(string terminal)
             {
-                var plan = kinds.ContainsKey(name) && file.Productions.ContainsKey(name) && name is not ("NEWLINE" or "INDENT" or "DEDENT")
-                    ? Patterns.Plan(file, new[] { name }, kinds, ImmutableArray<string>.Empty, true)
+                var plan = kinds.ContainsKey(terminal) && file.Productions.ContainsKey(terminal) && terminal is not ("NEWLINE" or "INDENT" or "DEDENT")
+                    ? Patterns.Plan(file, new[] { terminal }, kinds, ImmutableArray<string>.Empty, true)
                     : null;
                 if (plan is null || plan.Unwritten != null || plan.Terminals.Length == 0)
+                {
+                    return null;
+                }
+
+                var pattern = new System.Text.RegularExpressions.Regex("^(?:" + plan.Terminals[0].Pattern + ")$");
+                return keywords.Where(k => pattern.IsMatch(k)).Select(k => $"'{k}'").ToImmutableArray();
+            }
+
+            foreach (var name in names)
+            {
+                if (kinds.ContainsKey(name))
+                {
+                    if (KeywordsOf(name) is not { } matched)
+                    {
+                        unallowed.Add(name);
+                    }
+                    else if (matched.Length > 0)
+                    {
+                        allowed[name] = matched;
+                    }
+
+                    continue;
+                }
+
+                // A production: keywords stand for the terminals it reads itself, and only there.
+                var read = syntactic.Contains(name)
+                    ? Ebnf.Descendants(file.Productions[name]).Select(n => n.Value).OfType<Reference>().Select(r => r.Name).Distinct(StringComparer.Ordinal)
+                        .Select(t => (Terminal: t, Keywords: KeywordsOf(t))).Where(t => t.Keywords != null).ToList()
+                    : new List<(string Terminal, ImmutableArray<string>? Keywords)>();
+                if (read.Count == 0)
                 {
                     unallowed.Add(name);
                     continue;
                 }
 
-                var pattern = new System.Text.RegularExpressions.Regex("^(?:" + plan.Terminals[0].Pattern + ")$");
-                var matched = keywords.Where(k => pattern.IsMatch(k)).Select(k => $"'{k}'").ToImmutableArray();
-                if (matched.Length > 0)
+                foreach (var (terminal, matched) in read.Where(t => t.Keywords!.Value.Length > 0))
                 {
-                    allowed[name] = matched;
+                    allowed[GrammarAnalysis.ScopedKey(name, terminal)] = matched!.Value;
                 }
             }
 

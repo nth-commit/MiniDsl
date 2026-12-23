@@ -374,7 +374,7 @@ namespace MiniDsl
                 /// <paramref name="terminal"/>: a keyword the terminal stands for, by KeywordsAllowedAs,
                 /// is read as the terminal. Null for any other token.
                 /// </summary>
-                private static {{TokenKind}}? StandsFor({{Token}} token, string terminal)
+                private static {{TokenKind}}? StandsFor({{Token}} token, string terminal, bool scoped)
                 {
                 """);
             _indent++;
@@ -385,10 +385,14 @@ namespace MiniDsl
             Line();
             Line("return terminal switch");
             Line("{");
-            foreach (var pair in _allowed.OrderBy(p => p.Key, StringComparer.Ordinal))
+            // A terminal allowed everywhere takes its keywords anywhere; one allowed inside
+            // productions only, where the parser reads it in one of them.
+            var byTerminal = _allowed.GroupBy(p => p.Key.Contains('>') ? p.Key.Substring(p.Key.IndexOf('>') + 1) : p.Key, StringComparer.Ordinal);
+            foreach (var group in byTerminal.OrderBy(g => g.Key, StringComparer.Ordinal))
             {
-                var words = string.Join(" or ", pair.Value.Select(k => Quote(k.Substring(1, k.Length - 2))));
-                Line($"    {Quote(pair.Key)} when token.Text is {words} => {TokenKind}.{_kinds[pair.Key]},");
+                var words = string.Join(" or ", group.SelectMany(p => p.Value).Distinct(StringComparer.Ordinal).Select(k => Quote(k.Substring(1, k.Length - 2))));
+                var scoped = _allowed.ContainsKey(group.Key) ? "" : "scoped && ";
+                Line($"    {Quote(group.Key)} when {scoped}token.Text is {words} => {TokenKind}.{_kinds[group.Key]},");
             }
 
             Line("    _ => null,");
@@ -2511,8 +2515,9 @@ namespace MiniDsl
             var named = string.Join(" or ", new[] { GrammarAnalysis.EndOfFile }.Concat(_kinds.Keys.OrderBy(k => k, StringComparer.Ordinal)).Select(Quote));
             // A keyword that stands for the terminal, by KeywordsAllowedAs, is read as one.
             var pad = new string(' ', 12);
+            var keywordsParameter = _allowed.Count == 0 ? "" : ", bool keywords = false";
             var standsFor = _allowed.Count == 0 ? "" :
-                $"if (StandsFor(Peek(0), terminal) is {{ }} kind)\n" +
+                $"if (StandsFor(Peek(0), terminal, keywords) is {{ }} kind)\n" +
                 pad + "{\n" +
                 pad + "    var keyword = Advance();\n" +
                 pad + $"    into.Add(new Leaf(new {Token}(kind, keyword.Text, keyword.Span, keyword.Extent), terminal));\n" +
@@ -2736,7 +2741,7 @@ namespace MiniDsl
 
                     /// <param name="at">The place in the grammar the token stands.</param>
                     /// <param name="atEnd">What was expected instead, when a block or the file ends here.</param>
-                    private void Expect(global::System.Collections.Generic.List<Element> into, string terminal, Position at, global::System.Action<global::System.Collections.Generic.List<string>>? atEnd = null)
+                    private void Expect(global::System.Collections.Generic.List<Element> into, string terminal, Position at, global::System.Action<global::System.Collections.Generic.List<string>>? atEnd = null{{keywordsParameter}})
                     {
                         if (!At(0, terminal))
                         {
@@ -3602,7 +3607,9 @@ namespace MiniDsl
                 }
 
                 case Reference r when IsTerminal(r.Name):
-                    Line($"Expect(children, {Quote(r.Name)}, Position.{Place(node)});");
+                    // Inside a KeywordsAllowedAs production, a keyword can stand for the terminal.
+                    var keywords = _allowed.ContainsKey(GrammarAnalysis.ScopedKey(context.Production, r.Name)) ? ", keywords: true" : "";
+                    Line($"Expect(children, {Quote(r.Name)}, Position.{Place(node)}{keywords});");
                     break;
 
                 case Reference r:

@@ -500,7 +500,10 @@ namespace MiniDsl
             {
                 var after = frame.Advance();
                 Add(frame.Next, after);
-                if (keywords && _allowed.TryGetValue(frame.Next, out var stands))
+                // A KeywordsAllowedAs terminal everywhere, or inside the production the frame reads.
+                if (keywords
+                    && (_allowed.TryGetValue(frame.Next, out var stands)
+                        || (frame.Rule != null && _allowed.TryGetValue(ScopedKey(frame.Rule.Split('#')[0], frame.Next), out stands))))
                 {
                     foreach (var keyword in stands)
                     {
@@ -511,6 +514,9 @@ namespace MiniDsl
 
             return next;
         }
+
+        /// <summary>The key of the keywords <paramref name="terminal"/> stands for inside <paramref name="production"/> only, by a KeywordsAllowedAs production.</summary>
+        public static string ScopedKey(string production, string terminal) => production + ">" + terminal;
 
         /// <summary>The token sequences reading can start with from <paramref name="reach"/>, cut to <paramref name="depth"/> tokens.</summary>
         private HashSet<string> Sequences(Reach reach, int depth)

@@ -104,12 +104,12 @@ namespace MiniDsl.Tests
         [Fact]
         public void Reports_an_entry_that_isnt_a_terminal_with_a_production()
         {
-            var diagnostics = Diagnostics(", KeywordsAllowedAs = new[] { \"Entry\", \"NEWLINE\" }", Grammar);
+            var diagnostics = Diagnostics(", KeywordsAllowedAs = new[] { \"Shop\", \"NEWLINE\" }", "Shop ::= Entry ( NEWLINE Entry )*\nEntry ::= 'count' Name\nName ::= [a-z]+\n");
             Assert.Equal(
                 new[]
                 {
-                    "PG022: KeywordsAllowedAs names Entry, which isn't a terminal with a lexical production",
-                    "PG022: KeywordsAllowedAs names NEWLINE, which isn't a terminal with a lexical production",
+                    "PG022: KeywordsAllowedAs names Shop, which isn't a terminal with a lexical production, or a production that reads one",
+                    "PG022: KeywordsAllowedAs names NEWLINE, which isn't a terminal with a lexical production, or a production that reads one",
                 },
                 diagnostics);
         }
@@ -121,9 +121,58 @@ namespace MiniDsl.Tests
             Assert.Empty(diagnostics);
         }
 
-        private static string Show(string options, string text)
+        /// <summary>
+        /// Keys as a YAML mapping reads them: a key the grammar knows, or any other word, which
+        /// Unknown reads so a binder can say so. A key's value is words, keywords too.
+        /// </summary>
+        private const string Mapping = """
+            Map     ::= Entry ( NEWLINE Entry )*
+            Entry   ::= 'field' Scalar | 'count' Label | Unknown
+            Unknown ::= Name Scalar?
+            Scalar  ::= Name+
+            Label   ::= Name
+            Name    ::= [a-z]+
+            """;
+
+        private const string InValues = ", KeywordsAllowedAs = new[] { \"Scalar\", \"Label\" }";
+
+        [Fact]
+        public void Reads_a_keyword_as_a_name_only_inside_the_productions_it_names()
         {
-            var (compilation, diagnostics) = Generate(options, Grammar);
+            Assert.Equal(
+                "'field' Keyword 'field' | Name Name 'count' | Name Name 'field' | " +
+                "'count' Keyword 'count' | Name Name 'field' | " +
+                "Name Name 'limt' | Name Name 'x'",
+                Show(InValues, "field count field\ncount field\nlimt x", Mapping));
+        }
+
+        [Fact]
+        public void Reads_a_keyword_where_a_production_outside_them_expects_a_name_as_a_keyword()
+        {
+            // Unknown's key isn't inside Scalar or Label, so 'field' there is the known key.
+            Assert.Equal(
+                "'field' Keyword 'field' | [5..5): Expected Name, found the end of the input",
+                Show(InValues, "field", Mapping));
+        }
+
+        [Fact]
+        public void Reports_the_catch_all_a_terminal_everywhere_leaves_undecided()
+        {
+            Assert.Contains(Diagnostics(Allowed, Mapping), d => d.StartsWith("PG003: demo.ebnf, looking 4 tokens ahead: Entry"));
+            Assert.Empty(Diagnostics(InValues, Mapping));
+        }
+
+        [Fact]
+        public void Reports_a_production_that_reads_no_terminal_with_a_production()
+        {
+            Assert.Equal(
+                new[] { "PG022: KeywordsAllowedAs names Entry, which isn't a terminal with a lexical production, or a production that reads one" },
+                Diagnostics(", KeywordsAllowedAs = new[] { \"Entry\" }", Mapping));
+        }
+
+        private static string Show(string options, string text, string grammar = Grammar)
+        {
+            var (compilation, diagnostics) = Generate(options, grammar);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             using var stream = new MemoryStream();
             var emit = compilation.Emit(stream);
