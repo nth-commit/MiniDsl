@@ -68,6 +68,17 @@ namespace MiniDsl.Yaml.Tests
             Assert.Equal($$$"""{"anyOf":[{{{S}}},{"$ref":"#/$defs/Misshapen"}]}""", At(schema, "$defs.Owner"));
         }
 
+        /// <summary>A production inside itself, through a block of either kind, refers to itself.</summary>
+        [Fact]
+        public void Refers_to_a_production_inside_itself()
+        {
+            var schema = Task();
+            Assert.Equal("""{"$ref":"#/$defs/Note"}""", At(schema, "properties.note"));
+            Assert.Equal(
+                $$$"""{"anyOf":[{{{S}}},{"anyOf":[{"type":"object","additionalProperties":{"anyOf":[{"$ref":"#/$defs/Note"},{"type":"null"}]}},{"type":"array","items":{"$ref":"#/$defs/Note"}}]}]}""",
+                At(schema, "$defs.Note"));
+        }
+
         [Fact]
         public void Gives_each_start_its_own_schema_and_reuses_a_start_inside_another()
         {
@@ -84,7 +95,7 @@ namespace MiniDsl.Yaml.Tests
             Assert.Equal($$$"""{"enum":["ana","bo"],"description":"Who does the task."}""", At(schema, "properties.owner"));
             Assert.Equal("""["name"]""", At(schema, "required"));
             Assert.Equal("\"The name of the task.\"", At(schema, "properties.name.description"));
-            Assert.Null(schema["$defs"]);
+            Assert.Null(schema["$defs"]!["Owner"]);
         }
 
         [Fact]

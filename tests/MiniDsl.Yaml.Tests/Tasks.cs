@@ -7,7 +7,7 @@ namespace MiniDsl.Yaml.Tests
     {
     }
 
-    [GeneratedParser(typeof(TaskLexer), KeywordsAllowedAs = new[] { "Label", "Step", "Owner", "Misshapen" }, Starts = new[] { "TaskDoc", "PlanDoc" })]
+    [GeneratedParser(typeof(TaskLexer), KeywordsAllowedAs = new[] { "Label", "Step", "Owner", "Misshapen", "Note", "NoteItem" }, Starts = new[] { "TaskDoc", "PlanDoc" })]
     public static partial class TaskParser
     {
         private static partial string? ExpectedLabel(Expectation at) => null;
