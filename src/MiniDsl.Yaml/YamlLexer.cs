@@ -15,6 +15,7 @@ namespace MiniDsl.Yaml
     /// <item>A mapping or a sequence inside another is a block, INDENT to DEDENT. The document's own is not.</item>
     /// <item>NEWLINE comes between two entries of a mapping, and between two items of a sequence.</item>
     /// <item>A key whose text the grammar quotes is that keyword, quoted in the YAML or not.</item>
+    /// <item>With KEY among the grammar's terminals, each key of a mapping has a KEY before it, empty, at its start, so a grammar can tell a key from a value and a mapping from a sequence.</item>
     /// <item>Any other scalar is what the language's LexRange reads in its value.</item>
     /// </list>
     /// So the grammar lists NEWLINE, INDENT and DEDENT, and the generated parser recovers from a
@@ -71,6 +72,11 @@ namespace MiniDsl.Yaml
                         case Scalar scalar:
                             var isKey = open.Count > 0 && open.Peek().AtKey;
                             Node(open, tokens, language, span.Start);
+                            if (isKey && language.MarksKeys)
+                            {
+                                tokens.Add(language.Layout(YamlLayout.Key, new YamlSpan(span.Start, 0)));
+                            }
+
                             Scalar(text, scalar, span, isKey, tokens, language);
                             break;
                         case AnchorAlias alias:

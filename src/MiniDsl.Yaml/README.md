@@ -31,6 +31,7 @@ A lexer for another token type can call `YamlLexer.Lex(text, tokens)` itself, wi
 
 - **Structure.** A mapping or a sequence inside another is a block, `INDENT` to `DEDENT`. The document's own is not. `NEWLINE` comes between two entries of a mapping and between two items of a sequence, flow collections included. So the parser recovers from a broken entry as it does from a broken line.
 - **Keys.** A key whose text the grammar quotes is that keyword, whether the YAML quotes it or not. Any other key is read with `LexRange`, as a value is.
+- **KEY.** With `KEY` among `ExtraTerminals`, each key of a mapping has an empty `KEY` token before it, at the key's start, whether the key is a keyword or not. The grammar can then tell a key from a value that starts with the same word, and a mapping's entries from a sequence's items: `Entry ::= KEY 'from' Name | KEY Name Value` against `Item ::= Value`. `KEY` needs no production. Without it, nothing marks a key.
 - **Values.** A scalar is what the language's `LexRange` reads in its value.
   - A value whose text is in the YAML as it stands is read in place. That covers a plain scalar, and a quoted one without escapes.
   - A value that isn't, such as a folded or literal block or a double-quoted value with escapes, is read on its own. Each token and problem is then moved to where its characters are in the YAML. If the characters can't be matched, they go to the scalar's start.

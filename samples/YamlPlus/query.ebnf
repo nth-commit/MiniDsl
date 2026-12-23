@@ -9,13 +9,13 @@
  * never reads 'limit'.
  */
 Query   ::= Section ( NEWLINE Section )*
-Section ::= 'from' Name
-          | 'fields' INDENT Field ( NEWLINE Field )* DEDENT
-          | 'where' Expr
-          | 'limit' Number
+Section ::= KEY 'from' Name                                      /*= From */
+          | KEY 'fields' INDENT Field ( NEWLINE Field )* DEDENT    /*= Fields */
+          | KEY 'where' Expr                                     /*= Where */
+          | KEY 'limit' Number                                   /*= Limit */
           | Unknown
-Unknown ::= Name Expr?
-Field   ::= Name Expr
+Unknown ::= KEY Name Expr?
+Field   ::= KEY Name Expr
 
 Expr    ::= Sum ( ( '>' | '<' | '==' ) Sum )?
 Sum     ::= Atom ( ( '+' | '-' ) Atom )*

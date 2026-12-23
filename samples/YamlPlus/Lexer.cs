@@ -9,7 +9,7 @@ namespace YamlPlus
     /// such as <c>fields</c>, is that keyword. Any other scalar is an expression, which LexRange
     /// reads with the grammar's own terminals. Spans are offsets in the YAML.
     /// </summary>
-    [GeneratedYamlLexer("query.ebnf", ExtraTerminals = new[] { "Name", "Number" })]
+    [GeneratedYamlLexer("query.ebnf", ExtraTerminals = new[] { "KEY", "Name", "Number" })]
     public static partial class QueryLexer
     {
     }

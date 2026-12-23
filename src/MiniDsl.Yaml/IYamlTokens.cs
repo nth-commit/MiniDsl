@@ -13,6 +13,9 @@ namespace MiniDsl.Yaml
         /// <summary>A token of the YAML's structure, of the language's NEWLINE, INDENT, DEDENT, Error or EndOfFile kind.</summary>
         TToken Layout(YamlLayout layout, YamlSpan span);
 
+        /// <summary>Whether the grammar has KEY, so each key of a mapping has a KEY token before it.</summary>
+        bool MarksKeys { get; }
+
         /// <summary>Whether the grammar quotes <paramref name="text"/>, so a key with that text is a keyword.</summary>
         bool IsKeyword(string text);
 

@@ -57,6 +57,9 @@ namespace MiniDsl.Yaml
         /// <summary>A mapping or a sequence inside another ends: the grammar's DEDENT.</summary>
         Dedent,
 
+        /// <summary>A mapping's key starts, keyword or not: the grammar's KEY, when it lists one.</summary>
+        Key,
+
         /// <summary>Something YamlLexer reported, which matches nothing in the grammar, so the parser reports nothing more for it.</summary>
         Error,
 

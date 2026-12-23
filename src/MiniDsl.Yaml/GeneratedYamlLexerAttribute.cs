@@ -21,7 +21,10 @@ namespace MiniDsl.Yaml
 
         /// <summary>
         /// The grammar's terminals besides NEWLINE, INDENT and DEDENT: the productions LexRange
-        /// reads in a scalar, such as <c>Name</c> and <c>Number</c>.
+        /// reads in a scalar, such as <c>Name</c> and <c>Number</c>. With <c>KEY</c> among them, each
+        /// key of a mapping has a KEY token before it, empty, at the key's start: a grammar can then
+        /// write <c>Entry ::= KEY 'from' Name</c>, and tell a key from a value that starts with the
+        /// same word, and a mapping from a sequence.
         /// </summary>
         public string[] ExtraTerminals { get; set; } = new string[0];
     }

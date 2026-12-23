@@ -28,6 +28,25 @@ namespace MiniDsl.Yaml.Tests
         }
 
         [Fact]
+        public void Marks_each_key_with_KEY_when_the_language_has_it()
+        {
+            Assert.Equal(
+                "Key [0..0)\n" +
+                "Keyword 'name' [0..4)\n" +
+                "Word 'shop' [6..10)\n" +
+                "Newline [11..11)\n" +
+                "Key [11..11)\n" +
+                "Word 'tags' [11..15)\n" +
+                "Indent [19..19)\n" +
+                "Word 'name' [21..25)\n" +
+                "Newline [30..30)\n" +
+                "Word 'open' [30..34)\n" +
+                "Dedent [35..35)\n" +
+                "EndOfFile [35..35)",
+                Words.Show(new Words("name") { MarksKeys = true }, "name: shop\ntags:\n  - name\n  - open\n"));
+        }
+
+        [Fact]
         public void Gives_a_nested_mapping_a_block()
         {
             Assert.Equal(

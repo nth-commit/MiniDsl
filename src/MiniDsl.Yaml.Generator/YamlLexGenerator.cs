@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -34,7 +35,11 @@ namespace MiniDsl.Yaml.Generator
                     symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
                     symbol.Name,
                     symbol.IsStatic,
-                    symbol.DeclaredAccessibility == Accessibility.Public ? "public" : "internal");
+                    symbol.DeclaredAccessibility == Accessibility.Public ? "public" : "internal",
+                    symbol.GetAttributes()
+                        .Where(a => a.AttributeClass?.ToDisplayString() == "MiniDsl.Yaml.GeneratedYamlLexerAttribute")
+                        .SelectMany(a => a.NamedArguments.Where(n => n.Key == "ExtraTerminals" && !n.Value.IsNull).SelectMany(n => n.Value.Values))
+                        .Any(v => v.Value as string == "KEY"));
 
         private static string Emit(Lexer lexer)
         {
@@ -65,9 +70,11 @@ namespace MiniDsl.Yaml.Generator
                             {{yaml}}.YamlLayout.Newline => TokenKind.Newline,
                             {{yaml}}.YamlLayout.Indent => TokenKind.Indent,
                             {{yaml}}.YamlLayout.Dedent => TokenKind.Dedent,
-                            {{yaml}}.YamlLayout.Error => TokenKind.Error,
+                            {{yaml}}.YamlLayout.Error => TokenKind.Error,{{(lexer.MarksKeys ? $"\n                {yaml}.YamlLayout.Key => TokenKind.KEY," : "")}}
                             _ => TokenKind.EndOfFile,
                         }, layout == {{yaml}}.YamlLayout.Newline ? "\n" : "", Of(span));
+
+                        public bool MarksKeys => {{(lexer.MarksKeys ? "true" : "false")}};
 
                         public bool IsKeyword(string text) => {{lexer.ClassName}}.IsKeyword(text);
 
@@ -116,7 +123,7 @@ namespace MiniDsl.Yaml.Generator
             return text.ToString();
         }
 
-        private sealed record Lexer(string? Namespace, string ClassName, bool Static, string Accessibility)
+        private sealed record Lexer(string? Namespace, string ClassName, bool Static, string Accessibility, bool MarksKeys)
         {
             public string HintName => Namespace is null ? ClassName : Namespace + "." + ClassName;
         }
