@@ -118,6 +118,124 @@ namespace Demo
         /// </summary>
         internal static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, global::Demo.CalcLexer.Problems problems);
 
+        /// <summary>The pattern of each terminal that has a production in the grammar.</summary>
+        private static readonly global::System.Text.RegularExpressions.Regex[] TerminalPatterns =
+        {
+
+        };
+
+        /// <summary>The kind of token each of <see cref="TerminalPatterns"/> reads.</summary>
+        private static readonly TokenKind[] TerminalKinds = {  };
+
+        /// <summary>
+        /// The tokens of the part of <paramref name="text"/> that starts at <paramref name="start"/>
+        /// and is <paramref name="length"/> long, read as a generated Lex reads them: at each place
+        /// the longest a keyword, punctuation or a terminal with a production reads. Spaces, tabs
+        /// and line breaks between tokens are skipped. A run of characters nothing reads is an
+        /// Error token, and reported in <paramref name="problems"/>, one error a line. Spans are
+        /// in <paramref name="text"/>. No EndOfFile token ends the list, so a Lex can put the
+        /// tokens among its own.
+        /// </summary>
+        internal static global::System.Collections.Generic.IReadOnlyList<Token> LexRange(string text, int start, int length, global::Demo.CalcLexer.Problems problems)
+        {
+            var part = text.Substring(start, length);
+            var tokens = new global::System.Collections.Generic.List<Token>();
+            var at = 0;
+
+            // Where the line with the last lexical error starts, or -1: a line gets one.
+            var errorLine = -1;
+            while (true)
+            {
+                while (at < part.Length && IsSpace(part[at]))
+                {
+                    at++;
+                }
+
+                if (at >= part.Length)
+                {
+                    break;
+                }
+
+                var read = LongestToken(part, at, out var kind);
+                if (read == 0)
+                {
+                    var from = at;
+                    do
+                    {
+                        at++;
+                    }
+                    while (at < part.Length && !IsSpace(part[at]) && LongestToken(part, at, out _) == 0);
+
+                    var unread = new global::Demo.CalcLexer.Span(start + from, at - from);
+                    var line = LineStart(text, unread.Start);
+                    if (line != errorLine)
+                    {
+                        var message = "Can't read '" + part.Substring(from, at - from) + "'";
+                        var reported = unread;
+                        WordUnreadable(text, unread, ref reported, ref message);
+                        problems.Error(reported, message);
+                        errorLine = line;
+                    }
+
+                    tokens.Add(new Token(TokenKind.Error, part.Substring(from, at - from), unread));
+                    continue;
+                }
+
+                tokens.Add(new Token(kind, part.Substring(at, read), new global::Demo.CalcLexer.Span(start + at, read)));
+                at += read;
+            }
+
+            return tokens;
+        }
+
+        private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+
+        /// <summary>Where the line that holds <paramref name="at"/> starts.</summary>
+        private static int LineStart(string text, int at) => at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+
+        /// <summary>
+        /// Words the error for text LexRange can't read, at <paramref name="unread"/> in
+        /// <paramref name="text"/>: <paramref name="message"/> starts as "Can't read '…'", and
+        /// <paramref name="reported"/> as <paramref name="unread"/>.
+        /// </summary>
+        static partial void WordUnreadable(string text, global::Demo.CalcLexer.Span unread, ref global::Demo.CalcLexer.Span reported, ref string message);
+
+        /// <summary>The length of the longest token at <paramref name="at"/>, and its kind; 0 when nothing reads a token there.</summary>
+        private static int LongestToken(string text, int at, out TokenKind kind)
+        {
+            var length = 0;
+            kind = TokenKind.Error;
+            foreach (var keyword in Keywords)
+            {
+                if (keyword.Length > length && string.CompareOrdinal(text, at, keyword, 0, keyword.Length) == 0)
+                {
+                    length = keyword.Length;
+                    kind = TokenKind.Keyword;
+                }
+            }
+
+            foreach (var punctuation in Punctuation)
+            {
+                if (punctuation.Length > length && string.CompareOrdinal(text, at, punctuation, 0, punctuation.Length) == 0)
+                {
+                    length = punctuation.Length;
+                    kind = TokenKind.Punctuation;
+                }
+            }
+
+            for (var i = 0; i < TerminalPatterns.Length; i++)
+            {
+                var match = TerminalPatterns[i].Match(text, at);
+                if (match.Success && match.Length > length)
+                {
+                    length = match.Length;
+                    kind = TerminalKinds[i];
+                }
+            }
+
+            return length;
+        }
+
         /// <summary>
         /// The text of the grammar, calc.ebnf. A parser in another assembly reads it from
         /// here, since that assembly's AdditionalFiles don't have it.

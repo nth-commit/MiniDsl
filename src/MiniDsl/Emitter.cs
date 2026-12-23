@@ -75,7 +75,7 @@ namespace MiniDsl
             LexPlan? lex = null)
         {
             _target = target;
-            _lex = lex ?? LexPlan.Written;
+            _lex = lex ?? LexPlan.WrittenAlone;
             _grammarText = grammarText ?? "";
             _sweep = sweep;
             _file = file;
@@ -362,13 +362,13 @@ namespace MiniDsl
             _indent--;
             Line("}");
             Line();
-            if (_lex.Unwritten == null && _lex != LexPlan.Written)
+            if (_lex.Unwritten == null && !_lex.Written)
             {
                 GeneratedLex();
             }
             else
             {
-                var unwritten = _lex.Unwritten is { } reason
+                var unwritten = !_lex.Written && _lex.Unwritten is { } reason
                     ? $"\n/// <remarks>The generator writes Lex when it can read every terminal from the grammar, but {Escape(reason)}.</remarks>"
                     : "";
                 Lines($$"""
@@ -380,6 +380,11 @@ namespace MiniDsl
                     {{_target.Accessibility}} static partial global::System.Collections.Generic.IReadOnlyList<Token> Lex(string text, {{Shared}}.Problems problems);
 
                     """);
+            
+                if (_lex.Written && _lex.Unwritten == null)
+                {
+                    RangeLex();
+                }
             }
 
             Lines($$"""
@@ -648,6 +653,139 @@ namespace MiniDsl
                 /// Write it to word the error for the language, such as for a construct of another
                 /// language that the text holds, or to report it over more of the line. The Error
                 /// token keeps <paramref name="unread"/>.
+                /// </summary>
+                static partial void WordUnreadable(string text, {{Shared}}.Span unread, ref {{Shared}}.Span reported, ref string message);
+
+                /// <summary>The length of the longest token at <paramref name="at"/>, and its kind; 0 when nothing reads a token there.</summary>
+                private static int LongestToken(string text, int at, out TokenKind kind)
+                {
+                    var length = 0;
+                    kind = TokenKind.Error;
+                    foreach (var keyword in Keywords)
+                    {
+                        if (keyword.Length > length && string.CompareOrdinal(text, at, keyword, 0, keyword.Length) == 0)
+                        {
+                            length = keyword.Length;
+                            kind = TokenKind.Keyword;
+                        }
+                    }
+
+                    foreach (var punctuation in Punctuation)
+                    {
+                        if (punctuation.Length > length && string.CompareOrdinal(text, at, punctuation, 0, punctuation.Length) == 0)
+                        {
+                            length = punctuation.Length;
+                            kind = TokenKind.Punctuation;
+                        }
+                    }
+
+                    for (var i = 0; i < TerminalPatterns.Length; i++)
+                    {
+                        var match = TerminalPatterns[i].Match(text, at);
+                        if (match.Success && match.Length > length)
+                        {
+                            length = match.Length;
+                            kind = TerminalKinds[i];
+                        }
+                    }
+
+                    return length;
+                }
+
+                """);
+        }
+
+        /// <summary>
+        /// LexRange, for a class that writes Lex: the generated lexer, from the patterns of the
+        /// terminals that have a production, over a part of the text, such as an expression that
+        /// another format holds.
+        /// </summary>
+        private void RangeLex()
+        {
+            const string regex = "global::System.Text.RegularExpressions.Regex";
+            var patterns = string.Join(",\n", _lex.Terminals.Select(t =>
+                $"    new {regex}({Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(@"\G(?:" + t.Pattern + ")", quote: true)}, global::System.Text.RegularExpressions.RegexOptions.CultureInvariant)"));
+            var kinds = string.Join(", ", _lex.Terminals.Select(t => "TokenKind." + t.Kind));
+            Lines($$"""
+                /// <summary>The pattern of each terminal that has a production in the grammar.</summary>
+                private static readonly {{regex}}[] TerminalPatterns =
+                {
+                {{patterns}}
+                };
+
+                /// <summary>The kind of token each of <see cref="TerminalPatterns"/> reads.</summary>
+                private static readonly TokenKind[] TerminalKinds = { {{kinds}} };
+
+                /// <summary>
+                /// The tokens of the part of <paramref name="text"/> that starts at <paramref name="start"/>
+                /// and is <paramref name="length"/> long, read as a generated Lex reads them: at each place
+                /// the longest a keyword, punctuation or a terminal with a production reads. Spaces, tabs
+                /// and line breaks between tokens are skipped. A run of characters nothing reads is an
+                /// Error token, and reported in <paramref name="problems"/>, one error a line. Spans are
+                /// in <paramref name="text"/>. No EndOfFile token ends the list, so a Lex can put the
+                /// tokens among its own.
+                /// </summary>
+                {{_target.Accessibility}} static global::System.Collections.Generic.IReadOnlyList<Token> LexRange(string text, int start, int length, {{Shared}}.Problems problems)
+                {
+                    var part = text.Substring(start, length);
+                    var tokens = new global::System.Collections.Generic.List<Token>();
+                    var at = 0;
+
+                    // Where the line with the last lexical error starts, or -1: a line gets one.
+                    var errorLine = -1;
+                    while (true)
+                    {
+                        while (at < part.Length && IsSpace(part[at]))
+                        {
+                            at++;
+                        }
+
+                        if (at >= part.Length)
+                        {
+                            break;
+                        }
+
+                        var read = LongestToken(part, at, out var kind);
+                        if (read == 0)
+                        {
+                            var from = at;
+                            do
+                            {
+                                at++;
+                            }
+                            while (at < part.Length && !IsSpace(part[at]) && LongestToken(part, at, out _) == 0);
+
+                            var unread = new {{Shared}}.Span(start + from, at - from);
+                            var line = LineStart(text, unread.Start);
+                            if (line != errorLine)
+                            {
+                                var message = "Can't read '" + part.Substring(from, at - from) + "'";
+                                var reported = unread;
+                                WordUnreadable(text, unread, ref reported, ref message);
+                                problems.Error(reported, message);
+                                errorLine = line;
+                            }
+
+                            tokens.Add(new Token(TokenKind.Error, part.Substring(from, at - from), unread));
+                            continue;
+                        }
+
+                        tokens.Add(new Token(kind, part.Substring(at, read), new {{Shared}}.Span(start + at, read)));
+                        at += read;
+                    }
+
+                    return tokens;
+                }
+
+                private static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+
+                /// <summary>Where the line that holds <paramref name="at"/> starts.</summary>
+                private static int LineStart(string text, int at) => at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+
+                /// <summary>
+                /// Words the error for text LexRange can't read, at <paramref name="unread"/> in
+                /// <paramref name="text"/>: <paramref name="message"/> starts as "Can't read '…'", and
+                /// <paramref name="reported"/> as <paramref name="unread"/>.
                 /// </summary>
                 static partial void WordUnreadable(string text, {{Shared}}.Span unread, ref {{Shared}}.Span reported, ref string message);
 

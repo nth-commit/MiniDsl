@@ -346,7 +346,7 @@ namespace MiniDsl.Tests
                 compilation.SyntaxTrees.Select(t => System.IO.Path.GetFileName(t.FilePath)).Where(f => f.EndsWith(".g.cs", System.StringComparison.Ordinal)).OrderBy(f => f, System.StringComparer.Ordinal));
             var grammar = compilation.GetTypeByMetadataName("Demo.DemoLexer")!;
             Assert.Equal(
-                new[] { "GeneratorVersion", "Grammar", "IsKeyword", "Keywords", "Lex", "Matches", "Problem", "Problems", "Punctuation", "Span", "Stage", "Token", "TokenKind" },
+                new[] { "GeneratorVersion", "Grammar", "IsKeyword", "Keywords", "Lex", "LexRange", "Matches", "Problem", "Problems", "Punctuation", "Span", "Stage", "Token", "TokenKind" },
                 grammar.GetMembers().Where(m => m.DeclaredAccessibility == Accessibility.Public && !m.IsImplicitlyDeclared && m is not IMethodSymbol { MethodKind: MethodKind.PropertyGet }).Select(m => m.Name).Distinct().OrderBy(n => n, System.StringComparer.Ordinal));
             Assert.Contains("Keywords { get; } = new string[] { \"a\", \"b\" };", Generated(compilation));
         }

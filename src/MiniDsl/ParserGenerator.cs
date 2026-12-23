@@ -335,8 +335,9 @@ namespace MiniDsl
                     return;
                 }
 
+                var listed = target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
                 var lex = target.WritesLex
-                    ? LexPlan.Written
+                    ? LexPlan.ForWritten(file, listed, kinds)
                     : Patterns.Plan(file, target.Terminals.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(), kinds, brackets, target.SkipWhitespace);
                 if (brackets.Length > 0 && target.WritesLex)
                 {
@@ -349,7 +350,7 @@ namespace MiniDsl
                 }
 
                 // The class must write Lex, and C# says only that it hasn't (CS8795); this says why the generator can't.
-                if (lex.Unwritten != null)
+                if (lex.Unwritten != null && !lex.Written)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(LexUnwritten, location, target.ClassName, lex.Unwritten));
                 }

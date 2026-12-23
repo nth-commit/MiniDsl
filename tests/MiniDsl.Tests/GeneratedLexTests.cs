@@ -201,6 +201,28 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
+        /// A class that writes Lex gets LexRange, which reads a part of the text with the patterns of
+        /// the terminals that have a production. Spans are in the whole text, and a terminal without
+        /// a production, which only the class's Lex makes, is no error.
+        /// </summary>
+        [Fact]
+        public void Gives_a_Lex_the_class_writes_LexRange()
+        {
+            Assert.Equal(
+                "Word '>>' 0 | Keyword 'print' 3 | Name 'a' 9 | Number '12' 11 | Error '?' 14 | EndOfFile '' 15 | 14: Can't read '?'",
+                Show(
+                    ">> print a 12 ?",
+                    Terminals + ", \"Word\"",
+                    lex: """
+                        public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
+                            new[] { new Token(TokenKind.Word, ">>", new Span(0, 2)) }
+                                .Concat(LexRange(text, 2, text.Length - 2, problems))
+                                .Append(new Token(TokenKind.EndOfFile, "", new Span(text.Length, 0)))
+                                .ToList();
+                        """));
+        }
+
+        /// <summary>
         /// When the generator can't write Lex, it declares it for the class to write, says why in
         /// its docs, and reports why (PG019) beside C#'s error that the class hasn't written it.
         /// </summary>

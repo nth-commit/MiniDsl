@@ -21,10 +21,25 @@ namespace MiniDsl
     /// <param name="Layout">Whether the lexer makes INDENT and DEDENT tokens from the lines' indentation, as well as NEWLINE.</param>
     /// <param name="Brackets">The pairs of brackets inside which a line break is only space, each an opening and a closing character.</param>
     /// <param name="SkipWhitespace">Whether the lexer skips spaces, tabs and line breaks between tokens.</param>
-    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets, bool SkipWhitespace = true)
+    /// <param name="Written">
+    /// Whether the class writes Lex itself. Then <see cref="Terminals"/> are the terminals the
+    /// grammar says how to read, for LexRange, and <see cref="Unwritten"/> says why LexRange can't be written.
+    /// </param>
+    internal sealed record LexPlan(ImmutableArray<TerminalPattern> Terminals, string? Unwritten, bool Newline, bool Layout, ImmutableArray<string> Brackets, bool SkipWhitespace = true, bool Written = false)
     {
-        /// <summary>The plan for a class that writes Lex itself.</summary>
-        public static readonly LexPlan Written = new LexPlan(ImmutableArray<TerminalPattern>.Empty, null, false, false, ImmutableArray<string>.Empty);
+        /// <summary>The plan for a class that writes Lex itself, without LexRange.</summary>
+        public static readonly LexPlan WrittenAlone = new LexPlan(ImmutableArray<TerminalPattern>.Empty, "", false, false, ImmutableArray<string>.Empty, Written: true);
+
+        /// <summary>
+        /// The plan for a class that writes Lex itself: LexRange reads the terminals of
+        /// <paramref name="terminals"/> that have a production in the grammar, and the quoted text.
+        /// </summary>
+        public static LexPlan ForWritten(GrammarFile file, IReadOnlyList<string> terminals, IReadOnlyDictionary<string, string> kinds)
+        {
+            var read = terminals.Where(t => t is not ("NEWLINE" or "INDENT" or "DEDENT") && file.Productions.ContainsKey(t)).ToList();
+            var plan = Patterns.Plan(file, read, kinds, ImmutableArray<string>.Empty, true);
+            return plan with { Written = true };
+        }
     }
 
     /// <summary>
