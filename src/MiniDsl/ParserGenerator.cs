@@ -85,7 +85,7 @@ namespace MiniDsl
             "PG019", "Lex unwritten", "{0} doesn't write Lex, and the generator can't: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor BadFormat = new DiagnosticDescriptor(
-            "PG021", "Format can't be used", "{0} has Format = \"{1}\", but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG021", "Format can't be used", "{0} has [{1}], whose generator writes Lex, but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor EscapedLiteral = new DiagnosticDescriptor(
             "PG020", "Backslash in a literal", "{0} quotes {1}, which holds {2}: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\\'.", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
@@ -146,6 +146,15 @@ namespace MiniDsl
                 (node, _) => node is ClassDeclarationSyntax,
                 (ctx, _) => Target.From(ctx, stage: 2));
 
+            // A lexer whose attribute a format package defines, such as [GeneratedYamlLexer]: the
+            // attribute's class carries [GeneratedLexerFormat], and the format's generator writes Lex.
+            var formatLexers = context.SyntaxProvider.CreateSyntaxProvider(
+                (node, _) => node is ClassDeclarationSyntax { AttributeLists.Count: > 0 },
+                (ctx, ct) => ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) is INamedTypeSymbol symbol ? Target.FromFormat(symbol, (ClassDeclarationSyntax)ctx.Node) : null)
+                .Where(t => t != null)
+                .Select((t, _) => t!);
+            var allLexers = lexers.Collect().Combine(formatLexers.Collect()).Select((pair, _) => pair.Left.AddRange(pair.Right));
+
             var grammars = context.AdditionalTextsProvider
                 .Where(t => t.Path.EndsWith(".ebnf", StringComparison.OrdinalIgnoreCase))
                 .Select((t, ct) => new GrammarText(t.Path, t.GetText(ct)?.ToString() ?? ""))
@@ -158,10 +167,11 @@ namespace MiniDsl
             // consts say what a lexer in this one says by its source and the grammar file.
             var linkedParsers = parsers
                 .Combine(context.CompilationProvider).Select((pair, _) => pair.Left.Resolve(pair.Right))
-                .Combine(lexers.Collect()).Select((pair, _) => pair.Left.Link(pair.Right));
+                .Combine(allLexers).Select((pair, _) => pair.Left.Link(pair.Right));
             var linkedCompilers = compilers.Combine(linkedParsers.Collect()).Select((pair, _) => pair.Left.Link(pair.Right));
 
             context.RegisterSourceOutput(lexers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
+            context.RegisterSourceOutput(formatLexers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
             context.RegisterSourceOutput(linkedParsers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
             context.RegisterSourceOutput(linkedCompilers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
 
@@ -182,6 +192,18 @@ namespace MiniDsl
         private static void Generate(SourceProductionContext context, Target target, ImmutableArray<GrammarText> grammars)
         {
             var location = target.Location.ToLocation();
+            // A class with a format's attribute and one of MiniDsl's: the format's target reports it.
+            if (target.Format != null && target.Other is { } stage)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(BothAttributes, location, $"[{target.Format}]", Display(AttributeNames[stage])));
+                return;
+            }
+
+            if (target.Other == Target.FormatOther)
+            {
+                return;
+            }
+
             if (target.Other is { } other)
             {
                 // The first attribute's target reports it; the other says nothing more.
@@ -342,18 +364,17 @@ namespace MiniDsl
                 var lex = target.WritesLex || target.Format != null
                     ? LexPlan.ForWritten(file, listed, kinds)
                     : Patterns.Plan(file, listed, kinds, brackets, target.SkipWhitespace);
-                var reads = target.WritesLex ? $"{target.ClassName} writes Lex" : $"Format = \"{target.Format}\" reads the text";
-                if (brackets.Length > 0 && (target.WritesLex || target.Format != null))
+                if (brackets.Length > 0 && target.WritesLex)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, reads, "Brackets"));
+                    context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, $"{target.ClassName} writes Lex", "Brackets"));
                 }
 
-                if (!target.SkipWhitespace && (target.WritesLex || target.Format != null))
+                if (!target.SkipWhitespace && target.WritesLex)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, reads, "SkipWhitespace"));
+                    context.ReportDiagnostic(Diagnostic.Create(UnusedLexOption, location, $"{target.ClassName} writes Lex", "SkipWhitespace"));
                 }
 
-                // With a Format, another generator, such as MiniDsl.Yaml's, writes Lex over LexRange.
+                // With a format's attribute, the format's generator, such as MiniDsl.Yaml's, writes Lex over LexRange.
                 if (target.Format != null && FormatProblem(target, lex) is { } reason)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(BadFormat, location, target.ClassName, target.Format, reason));
@@ -502,12 +523,12 @@ namespace MiniDsl
         {
             if (target.WritesLex)
             {
-                return "the class writes Lex, which the format's generator writes; leave one out";
+                return "the class writes Lex too; leave it out";
             }
 
             if (lex.Unwritten != null)
             {
-                return $"the format's Lex reads with LexRange, and the generator can't write LexRange: {lex.Unwritten}";
+                return $"that Lex reads with LexRange, and MiniDsl can't write LexRange: {lex.Unwritten}";
             }
 
             return null;
@@ -677,7 +698,6 @@ namespace MiniDsl
                 var terminals = "";
                 var brackets = "";
                 var skipWhitespace = true;
-                string? format = null;
                 var lookahead = 4;
                 string? binds = null;
                 string? bindContext = null;
@@ -720,10 +740,6 @@ namespace MiniDsl
                     {
                         skipWhitespace = skip;
                     }
-                    else if (argument.Key == "Format" && argument.Value.Value is string named)
-                    {
-                        format = named;
-                    }
                     else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
                         bindingUnits = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
@@ -743,10 +759,12 @@ namespace MiniDsl
                     terminals,
                     lookahead,
                     stage,
-                    Enumerable.Range(0, AttributeNames.Length)
-                        .Where(i => i != stage && symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == AttributeNames[i]))
-                        .Select(i => (int?)i)
-                        .FirstOrDefault(),
+                    symbol.GetAttributes().Any(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == FormatMarkerName) == true)
+                        ? FormatOther
+                        : Enumerable.Range(0, AttributeNames.Length)
+                            .Where(i => i != stage && symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == AttributeNames[i]))
+                            .Select(i => (int?)i)
+                            .FirstOrDefault(),
                     binds,
                     bindContext,
                     input,
@@ -759,9 +777,66 @@ namespace MiniDsl
                     WritesLex: stage == 0 && symbol.GetMembers("Lex").Any(),
                     Brackets: brackets,
                     SkipWhitespace: skipWhitespace,
-                    Error: error,
-                    Format: stage == 0 ? format : null);
+                    Error: error);
             }
+
+            /// <summary>The <see cref="Other"/> of a MiniDsl target whose class has a format's attribute too, which reports it.</summary>
+            public const int FormatOther = -1;
+
+            /// <summary>The name of the attribute a format's attribute class carries, to say it marks a lexer.</summary>
+            private const string FormatMarkerName = "MiniDsl.GeneratedLexerFormatAttribute";
+
+            /// <summary>
+            /// The lexer a format's attribute marks, such as [GeneratedYamlLexer("x.ebnf", ExtraTerminals = ...)],
+            /// or null when <paramref name="symbol"/> has none. The attribute's class carries
+            /// [GeneratedLexerFormat(Layout = ...)], whose layout terminals come before the extra ones.
+            /// </summary>
+            public static Target? FromFormat(INamedTypeSymbol symbol, ClassDeclarationSyntax syntax)
+            {
+                foreach (var attribute in symbol.GetAttributes())
+                {
+                    var marker = attribute.AttributeClass?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == FormatMarkerName);
+                    if (marker is null)
+                    {
+                        continue;
+                    }
+
+                    var layout = Strings(marker, "Layout");
+                    var extra = Strings(attribute, "ExtraTerminals");
+                    var name = attribute.AttributeClass!.Name;
+                    var location = syntax.Identifier.GetLocation();
+                    var lines = location.GetLineSpan();
+                    return new Target(
+                        symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
+                        symbol.Name,
+                        (symbol.IsStatic ? "static " : "") + "partial class",
+                        symbol.ContainingType != null,
+                        "Token",
+                        attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "",
+                        string.Join("\n", layout.Concat(extra)),
+                        4,
+                        0,
+                        Enumerable.Range(0, AttributeNames.Length)
+                            .Where(i => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == AttributeNames[i]))
+                            .Select(i => (int?)i)
+                            .FirstOrDefault(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        new LocationInfo(lines.Path, location.SourceSpan, lines.Span),
+                        symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
+                        null,
+                        WritesLex: symbol.GetMembers("Lex").Any(),
+                        Format: name.EndsWith("Attribute", StringComparison.Ordinal) ? name.Substring(0, name.Length - "Attribute".Length) : name);
+                }
+
+                return null;
+            }
+
+            private static IEnumerable<string> Strings(AttributeData attribute, string property) =>
+                attribute.NamedArguments.Where(a => a.Key == property && !a.Value.IsNull).SelectMany(a => a.Value.Values.Select(v => v.Value as string ?? ""));
         }
     }
 }

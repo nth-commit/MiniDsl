@@ -4,7 +4,7 @@ YAML for a [MiniDsl](https://github.com/nth-commit/MiniDsl) language. [SharpYaml
 
 ## Use
 
-The grammar describes the YAML as an indented language. It lists `NEWLINE`, `INDENT` and `DEDENT` among its terminals. A key the grammar quotes is a keyword. Any other scalar is read with the grammar's own terminals:
+The grammar describes the YAML as an indented language, with `NEWLINE`, `INDENT` and `DEDENT` for its structure. A key the grammar quotes is a keyword. Any other scalar is read with the grammar's own terminals:
 
 ```ebnf
 Query   ::= Section ( NEWLINE Section )*
@@ -14,16 +14,16 @@ Expr    ::= ...
 Name    ::= [a-z_] [a-z_0-9]*
 ```
 
-The lexer sets `Format = "yaml"`. MiniDsl then writes the lexer's tokens and `LexRange`, and the package's generator writes its `Lex` over `YamlLexer`:
+The project references MiniDsl and MiniDsl.Yaml. The lexer is marked `[GeneratedYamlLexer]`, with the terminals the scalars hold as `ExtraTerminals`; `NEWLINE`, `INDENT` and `DEDENT` come with it. MiniDsl writes the lexer's tokens and `LexRange`, and the package's generator writes its `Lex` over `YamlLexer`:
 
 ```csharp
-[GeneratedLexer("query.ebnf", Format = "yaml", Terminals = new[] { "NEWLINE", "INDENT", "DEDENT", "Name", "Number" })]
+[GeneratedYamlLexer("query.ebnf", ExtraTerminals = new[] { "Name", "Number" })]
 public static partial class QueryLexer
 {
 }
 ```
 
-The package's generator reports MDY001 when the terminals leave out `NEWLINE`, `INDENT` or `DEDENT`. MiniDsl reports PG021 when the class writes its own `Lex`, or when `LexRange` can't read a terminal.
+A parser takes it as it takes any lexer: `[GeneratedParser(typeof(QueryLexer))]`. MiniDsl reports PG021 when the class writes its own `Lex`, or when it can't write `LexRange` for a terminal.
 
 A lexer for another token type can call `YamlLexer.Lex(text, tokens)` itself, with an `IYamlTokens<TToken>` that makes its tokens, reads its scalars and reports its problems.
 

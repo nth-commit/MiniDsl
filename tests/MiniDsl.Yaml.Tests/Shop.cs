@@ -2,8 +2,8 @@ using MiniDsl;
 
 namespace MiniDsl.Yaml.Tests
 {
-    /// <summary>A shop in YAML: a lexer whose Lex the generator writes over YamlLexer, with Format = "yaml".</summary>
-    [GeneratedLexer("shop.ebnf", Format = "yaml", Terminals = new[] { "NEWLINE", "INDENT", "DEDENT", "Word", "Number" })]
+    /// <summary>A shop in YAML: a lexer whose Lex MiniDsl.Yaml's generator writes over YamlLexer.</summary>
+    [GeneratedYamlLexer("shop.ebnf", ExtraTerminals = new[] { "Word", "Number" })]
     public static partial class ShopLexer
     {
     }

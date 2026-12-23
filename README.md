@@ -97,7 +97,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 - Each terminal gets a `TokenKind` member. Quoted words are `Keyword` tokens, and other quoted text is `Punctuation`.
 - The generator writes `Lex` from the terminals' productions. If the class writes `Lex`, the generator uses that one. If the generator can't write it, it reports why (PG019).
-- A class that writes `Lex` gets `LexRange(text, start, length, problems)`. It reads a part of the text as a generated `Lex` would, with the terminals that have a production and the quoted text, and gives spans in the whole text. A `Lex` that reads another format, such as YAML, uses it for the expressions that format holds: [MiniDsl.Yaml](src/MiniDsl.Yaml) does this for YAML. A terminal only the class's `Lex` makes needs no production.
+- A class that writes `Lex` gets `LexRange(text, start, length, problems)`. It reads a part of the text as a generated `Lex` would, with the terminals that have a production and the quoted text, and gives spans in the whole text. A `Lex` that reads another format, such as YAML, uses it for the expressions that format holds: [MiniDsl.Yaml](src/MiniDsl.Yaml) does this for YAML. A terminal only the class's `Lex` makes needs no production. A format package can mark a lexer with its own attribute, such as `[GeneratedYamlLexer]`: the attribute's class carries `[GeneratedLexerFormat(Layout = ...)]`, MiniDsl writes the tokens and `LexRange`, and the package's generator writes `Lex`.
 - With `NEWLINE` among the terminals, `Lex` makes a NEWLINE between lines. With `INDENT`, `DEDENT` and `NEWLINE`, it makes blocks from indentation.
 - `Brackets = new[] { "()", "[]" }` makes line breaks inside brackets plain space.
 - `Lex` skips spaces, tabs and line breaks between tokens. With `SkipWhitespace = false` it skips nothing, for a language where whitespace is part of the text, such as a template. That doesn't work with `NEWLINE`, `INDENT`, `DEDENT` or `Brackets`.
@@ -129,7 +129,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 - [MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) serves any `[GeneratedCompiler]` class over LSP. It gives diagnostics, document symbols, semantic tokens, completion, go to definition and find references. `GeneratedLanguage.Create(typeof(CalcCompiler), ...)` makes the language. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc, and [samples/YamlPlus.LanguageServer](samples/YamlPlus.LanguageServer) for YamlPlus.
 - [MiniDsl.Playground](src/MiniDsl.Playground) builds a static site with an editor, where the language server runs in the browser. [samples/Calc.Playground](samples/Calc.Playground) is Calc's, published at https://nth-commit.github.io/MiniDsl/. [samples/YamlPlus.Playground](samples/YamlPlus.Playground) is YamlPlus's.
-- [MiniDsl.Yaml](src/MiniDsl.Yaml) reads YAML with SharpYaml for a lexer with `Format = "yaml"`. Its generator writes the lexer's `Lex` over it. Mappings and sequences become indented blocks, keys the grammar quotes become keywords, and scalars are read with `LexRange`, with positions in the YAML. [samples/YamlPlus](samples/YamlPlus) is a query language in YAML built on it, with a language server and a playground.
+- [MiniDsl.Yaml](src/MiniDsl.Yaml) reads YAML with SharpYaml for a lexer marked `[GeneratedYamlLexer]`. Its generator writes the lexer's `Lex` over it. Mappings and sequences become indented blocks, keys the grammar quotes become keywords, and scalars are read with `LexRange`, with positions in the YAML. [samples/YamlPlus](samples/YamlPlus) is a query language in YAML built on it, with a language server and a playground.
 
 Both are on NuGet.
 
@@ -154,10 +154,10 @@ Both are on NuGet.
 | PG015 | The lexer comes from another version of MiniDsl. |
 | PG016 | `BindingUnits` leaves out the start production. |
 | PG017 | A bracket pair is invalid, or isn't punctuation in the grammar. |
-| PG018 | Warning: `Brackets` or `SkipWhitespace` has no effect, because the class writes `Lex` or a `Format` reads the text. |
+| PG018 | Warning: `Brackets` or `SkipWhitespace` has no effect, because the class writes `Lex`. |
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
-| PG021 | The lexer has a `Format`, whose generator writes `Lex`, but the class writes `Lex` too, or the generator can't write `LexRange`. |
+| PG021 | A format's attribute, such as `[GeneratedYamlLexer]`, marks the lexer, but the class writes `Lex` too, or MiniDsl can't write `LexRange`. |
 
 ## Building
 

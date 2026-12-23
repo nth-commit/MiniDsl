@@ -10,8 +10,8 @@ using Microsoft.CodeAnalysis.Text;
 namespace MiniDsl.Yaml.Tests
 {
     /// <summary>
-    /// A lexer with Format = "yaml": MiniDsl writes its tokens and LexRange, and YamlLexGenerator
-    /// writes Lex over YamlLexer.
+    /// A lexer marked [GeneratedYamlLexer]: MiniDsl writes its tokens and LexRange, and
+    /// YamlLexGenerator writes Lex over YamlLexer.
     /// </summary>
     public class YamlLexGeneratorTests
     {
@@ -24,16 +24,15 @@ namespace MiniDsl.Yaml.Tests
             Number ::= [0-9]+
             """;
 
-        private const string Terminals = "\"NEWLINE\", \"INDENT\", \"DEDENT\", \"Word\", \"Number\"";
-
         /// <summary>A lexer of the grammar, with Show, which gives the tokens Lex reads and the problems it reports.</summary>
         private const string Lexer = """
             using System.Linq;
             using MiniDsl;
+            using MiniDsl.Yaml;
 
             namespace Demo
             {
-                [GeneratedLexer("shop.ebnf", Terminals = new[] { TERMINALS }OPTIONS)]
+                ATTRIBUTES
                 public static partial class ShopLexer
                 {
                     public static string Show(string text)
@@ -59,7 +58,7 @@ namespace MiniDsl.Yaml.Tests
         [Fact]
         public void Writes_Lex_over_MiniDsl_Yaml()
         {
-            var (compilation, diagnostics) = Generate(", Format = \"yaml\"");
+            var (compilation, diagnostics) = Generate();
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             Assert.Equal(
                 "Keyword 'name' 0 | Word 'shop' 7 in [6..12) | Newline '\\n' 13 | Keyword 'items' 13 | Indent '' 22 | Word 'apples' 22 | Number '3' 30 | Dedent '' 32 | EndOfFile '' 32",
@@ -69,25 +68,28 @@ namespace MiniDsl.Yaml.Tests
         [Fact]
         public void Reports_what_LexRange_cant_read_at_its_place()
         {
-            var (compilation, _) = Generate(", Format = \"yaml\"");
+            var (compilation, _) = Generate();
             Assert.Equal(
                 "Keyword 'name' 0 | Word 'shop' 6 | Newline '\\n' 11 | Keyword 'items' 11 | Indent '' 20 | Word 'ab' 20 | Number '3' 24 | Error '%' 25 | Dedent '' 27 | EndOfFile '' 27 | 25: Can't read '%'",
                 Invoke(compilation, "name: shop\nitems:\n  ab: 3%\n"));
         }
 
         [Fact]
-        public void Leaves_a_lexer_with_another_format_to_its_generator()
+        public void Reads_extra_terminals_from_constants()
         {
-            var (compilation, _) = Generate(", Format = \"toml\"");
-            Assert.DoesNotContain(compilation.SyntaxTrees, tree => tree.FilePath.EndsWith(".Yaml.g.cs"));
+            var (compilation, diagnostics) = Generate(
+                "[GeneratedYamlLexer(\"shop.ebnf\", ExtraTerminals = new[] { ShopLexer.Word, \"Number\" })]",
+                "private const string Word = \"Word\";");
+            Assert.Empty(diagnostics.Select(d => d.ToString()));
+            Assert.StartsWith("Keyword 'name' 0 | Word 'shop' 6", Invoke(compilation, "name: shop\n"));
         }
 
         [Fact]
-        public void Reports_terminals_without_the_layout_it_gives()
+        public void Reports_a_class_with_MiniDsls_lexer_attribute_too()
         {
-            var (_, diagnostics) = Generate(", Format = \"yaml\"", "\"NEWLINE\", \"Word\", \"Number\"", grammar: Grammar.Replace("'items' INDENT Item ( NEWLINE Item )* DEDENT", "'items' Item"));
+            var (_, diagnostics) = Generate(Yaml + "\n[GeneratedLexer(\"shop.ebnf\")]");
             Assert.Equal(
-                "MDY001: ShopLexer has Format = \"yaml\", but its terminals don't list INDENT, DEDENT, which give the YAML's structure",
+                "PG008: A class has both [GeneratedYamlLexer] and [GeneratedLexer]; each stage is a class of its own, so keep one",
                 string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
         }
 
@@ -110,12 +112,14 @@ namespace MiniDsl.Yaml.Tests
             }
         }
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string options, string terminals = Terminals, string lex = "", string grammar = Grammar)
+        private const string Yaml = "[GeneratedYamlLexer(\"shop.ebnf\", ExtraTerminals = new[] { \"Word\", \"Number\" })]";
+
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string attributes = Yaml, string lex = "", string grammar = Grammar)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
                 "YamlLexer",
-                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("TERMINALS", terminals).Replace("OPTIONS", options).Replace("LEX", lex), parse) },
+                new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("ATTRIBUTES", attributes).Replace("LEX", lex), parse) },
                 References,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator(), new MiniDsl.Yaml.Generator.YamlLexGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.ebnf", grammar)), parse)

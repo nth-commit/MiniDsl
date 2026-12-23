@@ -58,14 +58,6 @@ namespace MiniDsl
                     /// and DEDENT from the whitespace it skips, so they and <see cref="Brackets"/> need true.
                     /// </summary>
                     public bool SkipWhitespace { get; set; } = true;
-
-                    /// <summary>
-                    /// A format another generator reads, such as <c>"yaml"</c> with the MiniDsl.Yaml
-                    /// package. The generator then writes no Lex, only its declaration and LexRange:
-                    /// the format's generator writes Lex, which reads the format and calls LexRange for
-                    /// the language inside it. The class doesn't write Lex.
-                    /// </summary>
-                    public string? Format { get; set; }
                 }
 
                 /// <summary>
