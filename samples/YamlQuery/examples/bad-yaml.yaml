@@ -1,0 +1,4 @@
+from: orders
+fields:
+  current: [orders.total
+where: current > 1

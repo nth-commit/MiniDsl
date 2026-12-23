@@ -1,0 +1,19 @@
+/*
+ * A query: sections in any order. QueryLexer reads the YAML: a nested mapping or sequence is a
+ * block, INDENT to DEDENT, with NEWLINE between its entries, so the parser recovers from an error
+ * entry by entry. Each scalar that isn't a key the grammar quotes is an expression.
+ */
+Query   ::= Section ( NEWLINE Section )*
+Section ::= 'from' Name
+          | 'fields' INDENT Field ( NEWLINE Field )* DEDENT
+          | 'where' Expr
+Field   ::= Name Expr
+
+Expr    ::= Sum ( ( '>' | '<' | '==' ) Sum )?
+Sum     ::= Atom ( ( '+' | '-' ) Atom )*
+Atom    ::= Path Call? | Number
+Call    ::= '(' ( Expr ( ',' Expr )* )? ')'
+Path    ::= Name ( '.' Name )*
+
+Name    ::= [a-z_] [a-z_0-9]*
+Number  ::= [0-9]+ ( '.' [0-9]+ )?

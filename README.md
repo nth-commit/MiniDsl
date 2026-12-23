@@ -95,7 +95,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 - Each terminal gets a `TokenKind` member. Quoted words are `Keyword` tokens, and other quoted text is `Punctuation`.
 - The generator writes `Lex` from the terminals' productions. If the class writes `Lex`, the generator uses that one. If the generator can't write it, it reports why (PG019).
-- A class that writes `Lex` gets `LexRange(text, start, length, problems)`. It reads a part of the text as a generated `Lex` would, with the terminals that have a production and the quoted text, and gives spans in the whole text. A `Lex` that reads another format, such as YAML, uses it for the expressions that format holds. A terminal only the class's `Lex` makes needs no production.
+- A class that writes `Lex` gets `LexRange(text, start, length, problems)`. It reads a part of the text as a generated `Lex` would, with the terminals that have a production and the quoted text, and gives spans in the whole text. A `Lex` that reads another format, such as YAML, uses it for the expressions that format holds: [samples/YamlQuery](samples/YamlQuery) reads YAML with SharpYaml this way. A terminal only the class's `Lex` makes needs no production.
 - With `NEWLINE` among the terminals, `Lex` makes a NEWLINE between lines. With `INDENT`, `DEDENT` and `NEWLINE`, it makes blocks from indentation.
 - `Brackets = new[] { "()", "[]" }` makes line breaks inside brackets plain space.
 - `Lex` skips spaces, tabs and line breaks between tokens. With `SkipWhitespace = false` it skips nothing, for a language where whitespace is part of the text, such as a template. That doesn't work with `NEWLINE`, `INDENT`, `DEDENT` or `Brackets`.

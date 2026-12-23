@@ -15,5 +15,6 @@
     <Project Path="samples/Calc/Calc.csproj" />
     <Project Path="samples/Calc.LanguageServer/Calc.LanguageServer.csproj" />
     <Project Path="samples/Calc.Playground/Calc.Playground.csproj" />
+    <Project Path="samples/YamlQuery/YamlQuery.csproj" />
   </Folder>
 </Solution>

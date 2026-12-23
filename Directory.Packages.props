@@ -11,6 +11,8 @@
     <!-- The language server speaks LSP with OmniSharp's library; its client drives the server in tests. -->
     <PackageVersion Include="OmniSharp.Extensions.LanguageServer" Version="0.19.11" />
     <PackageVersion Include="OmniSharp.Extensions.LanguageClient" Version="0.19.11" />
+    <!-- The YAML query sample reads YAML with SharpYaml. -->
+    <PackageVersion Include="SharpYaml" Version="3.18.0" />
     <!-- Package versions come from version.json and the git history. -->
     <PackageVersion Include="Nerdbank.GitVersioning" Version="3.10.94" />
   </ItemGroup>
