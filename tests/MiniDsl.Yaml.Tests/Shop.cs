@@ -8,7 +8,8 @@ namespace MiniDsl.Yaml.Tests
     {
     }
 
-    [GeneratedParser(typeof(ShopLexer))]
+    // An item may be named for a keyword of the shop, such as name.
+    [GeneratedParser(typeof(ShopLexer), KeywordsAllowedAs = new[] { "Word" })]
     public static partial class ShopParser
     {
         private static partial string? ExpectedLabel(Expectation at) => null;

@@ -72,10 +72,12 @@ namespace MiniDsl
             Views? views,
             SweepKinds? sweep = null,
             string? grammarText = null,
-            LexPlan? lex = null)
+            LexPlan? lex = null,
+            ImmutableDictionary<string, ImmutableArray<string>>? allowed = null)
         {
             _target = target;
             _lex = lex ?? LexPlan.WrittenAlone;
+            _allowed = allowed ?? ImmutableDictionary<string, ImmutableArray<string>>.Empty;
             _grammarText = grammarText ?? "";
             _sweep = sweep;
             _file = file;
@@ -97,6 +99,9 @@ namespace MiniDsl
 
         /// <summary>Whether a lexer's Lex is generated, and how.</summary>
         private readonly LexPlan _lex;
+
+        /// <summary>The keywords each KeywordsAllowedAs terminal stands for too, as the grammar quotes them.</summary>
+        private readonly ImmutableDictionary<string, ImmutableArray<string>> _allowed;
 
         /// <summary>The lexer's Token: in full in a parser, which is another class.</summary>
         private string Token => _target.TokenType;
@@ -353,6 +358,43 @@ namespace MiniDsl
         /// What a lexer adds to its token types: Matches, which tests a token against a terminal,
         /// and Lex, generated or the hook its class implements.
         /// </summary>
+        /// <summary>
+        /// StandsFor: the kind a keyword token is read as where the grammar expects a terminal of
+        /// KeywordsAllowedAs that it stands for, or null.
+        /// </summary>
+        private void StandsFor()
+        {
+            Lines($$"""
+                /// <summary>
+                /// The kind <paramref name="token"/> is read as where the grammar expects
+                /// <paramref name="terminal"/>: a keyword the terminal stands for, by KeywordsAllowedAs,
+                /// is read as the terminal. Null for any other token.
+                /// </summary>
+                private static {{TokenKind}}? StandsFor({{Token}} token, string terminal)
+                {
+                """);
+            _indent++;
+            Line($"if (KindOf(token) != {TokenKind}.Keyword)");
+            Line("{");
+            Line("    return null;");
+            Line("}");
+            Line();
+            Line("return terminal switch");
+            Line("{");
+            foreach (var pair in _allowed.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                var words = string.Join(" or ", pair.Value.Select(k => Quote(k.Substring(1, k.Length - 2))));
+                Line($"    {Quote(pair.Key)} when token.Text is {words} => {TokenKind}.{_kinds[pair.Key]},");
+            }
+
+            Line("    _ => null,");
+            Line("};");
+
+            _indent--;
+            Line("}");
+            Line();
+        }
+
         private void LexerMembers()
         {
             Lines("""
@@ -886,6 +928,10 @@ namespace MiniDsl
                 private static bool Matches({{Token}} token, string terminal) => {{Lexer}}.Matches(token, terminal);
 
                 """);
+            if (_allowed.Count > 0)
+            {
+                StandsFor();
+            }
         }
 
         // ------------------------------------------------------------ tree
@@ -2254,6 +2300,16 @@ namespace MiniDsl
         private void Runtime()
         {
             var named = string.Join(" or ", new[] { GrammarAnalysis.EndOfFile }.Concat(_kinds.Keys.OrderBy(k => k, StringComparer.Ordinal)).Select(Quote));
+            // A keyword that stands for the terminal, by KeywordsAllowedAs, is read as one.
+            var pad = new string(' ', 12);
+            var standsFor = _allowed.Count == 0 ? "" :
+                $"if (StandsFor(Peek(0), terminal) is {{ }} kind)\n" +
+                pad + "{\n" +
+                pad + "    var keyword = Advance();\n" +
+                pad + $"    into.Add(new Leaf(new {Token}(kind, keyword.Text, keyword.Span, keyword.Extent), terminal));\n" +
+                pad + "    return;\n" +
+                pad + "}\n\n" +
+                pad;
             Lines($$"""
                 /// <summary>A syntax error that abandons the line: what was expected at a token.</summary>
                 private sealed class Failure : global::System.Exception
@@ -2475,7 +2531,7 @@ namespace MiniDsl
                     {
                         if (!At(0, terminal))
                         {
-                            if (atEnd != null && (At(0, "{{Dedent}}") || IsEnd(Peek(0))) && Join(atEnd, after: true) is { } end)
+                            {{standsFor}}if (atEnd != null && (At(0, "{{Dedent}}") || IsEnd(Peek(0))) && Join(atEnd, after: true) is { } end)
                             {
                                 throw new Failure(_pos, at, end);
                             }

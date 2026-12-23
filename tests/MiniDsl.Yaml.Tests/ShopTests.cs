@@ -18,6 +18,19 @@ namespace MiniDsl.Yaml.Tests
             Assert.Empty(problems);
         }
 
+        /// <summary>A key the grammar quotes is a keyword, and with KeywordsAllowedAs a word where an item's name stands.</summary>
+        [Fact]
+        public void Reads_a_keyword_key_as_an_items_word()
+        {
+            var text = "name: shop\nitems:\n  name: 2\n  tags: 3\n";
+            var result = ShopParser.Parse(text, new ShopLexer.Problems());
+            Assert.Empty(result.Diagnostics);
+            var words = result.Root.Children.OfType<ShopParser.Node>().Skip(1).First()
+                .Children.OfType<ShopParser.Node>().Select(item => ((ShopParser.Leaf)item.Children[0]).Token)
+                .Select(t => $"{t.Kind} '{t.Text}' {t.Span}");
+            Assert.Equal(new[] { "Word 'name' [20..24)", "Word 'tags' [30..34)" }, words);
+        }
+
         /// <summary>A quoted value's node covers its quotes; its token's span doesn't.</summary>
         [Fact]
         public void Gives_a_quoted_values_node_its_quotes()

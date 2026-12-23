@@ -70,6 +70,14 @@ namespace MiniDsl
         /// choice that this many tokens don't decide fails the build (PG003).
         /// </summary>
         public int Lookahead { get; set; } = 4;
+
+        /// <summary>
+        /// Terminals, such as <c>"Name"</c>, that a keyword can stand for: where the grammar
+        /// expects one, a keyword whose text its production matches, such as <c>count</c>,
+        /// is read as it, and the tree holds a token of the terminal's kind. Elsewhere the
+        /// keyword is a keyword. A choice the keyword then leaves undecided is reported.
+        /// </summary>
+        public string[] KeywordsAllowedAs { get; set; } = new string[0];
     }
 
     /// <summary>

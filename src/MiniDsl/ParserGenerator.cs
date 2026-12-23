@@ -87,6 +87,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor BadFormat = new DiagnosticDescriptor(
             "PG021", "Format can't be used", "{0} has [{1}], whose generator writes Lex, but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor NotAllowable = new DiagnosticDescriptor(
+            "PG022", "Keywords can't stand for it", "KeywordsAllowedAs names {0}, which isn't a terminal with a lexical production", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor EscapedLiteral = new DiagnosticDescriptor(
             "PG020", "Backslash in a literal", "{0} quotes {1}, which holds {2}: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\\'.", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
@@ -391,9 +394,17 @@ namespace MiniDsl
                 return;
             }
 
+            // A keyword whose text a KeywordsAllowedAs terminal's production matches stands for that
+            // terminal too, where the grammar expects it.
+            var allowed = AllowedKeywords(target, file, syntactic, kinds, out var unallowed);
+            foreach (var terminal in unallowed.Where(_ => parses))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(NotAllowable, location, terminal));
+            }
+
             try
             {
-                analysis = GrammarAnalysis.Analyze(file.Productions, start, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead);
+                analysis = GrammarAnalysis.Analyze(file.Productions, start, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead, allowed);
             }
             catch (GrammarException e)
             {
@@ -416,7 +427,7 @@ namespace MiniDsl
                 return;
             }
 
-            var lines = new Emitter(target, file, syntactic, kinds, analysis, null).Lines();
+            var lines = new Emitter(target, file, syntactic, kinds, analysis, null, allowed: allowed).Lines();
             // The views are the parser's, so they reserve its name.
             var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines);
             if (views.Clashes.Length > 0)
@@ -453,7 +464,7 @@ namespace MiniDsl
                 sweep = SweepKinds.Of(units, file, syntactic, lines);
             }
 
-            var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep).Emit();
+            var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep, allowed: allowed).Emit();
             context.AddSource($"{target.ClassName}.{(parses ? "Parser" : "Compiler")}.g.cs", SourceText.From(source, Encoding.UTF8));
         }
 
@@ -534,6 +545,40 @@ namespace MiniDsl
             return null;
         }
 
+        /// <summary>
+        /// The keywords each of the parser's KeywordsAllowedAs terminals stands for too, as the
+        /// grammar writes them (<c>'count'</c>): those the terminal's production matches whole.
+        /// A name that isn't a terminal with a lexical production goes in <paramref name="unallowed"/>.
+        /// </summary>
+        private static ImmutableDictionary<string, ImmutableArray<string>> AllowedKeywords(
+            Target target, GrammarFile file, ImmutableArray<string> syntactic, ImmutableDictionary<string, string> kinds, out List<string> unallowed)
+        {
+            unallowed = new List<string>();
+            var allowed = ImmutableDictionary.CreateBuilder<string, ImmutableArray<string>>(StringComparer.Ordinal);
+            var names = target.KeywordsAllowedAs.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(n => n.Trim()).Distinct(StringComparer.Ordinal);
+            var keywords = Emitter.Quoted(file, syntactic).Where(Emitter.IsKeyword).ToList();
+            foreach (var name in names)
+            {
+                var plan = kinds.ContainsKey(name) && file.Productions.ContainsKey(name) && name is not ("NEWLINE" or "INDENT" or "DEDENT")
+                    ? Patterns.Plan(file, new[] { name }, kinds, ImmutableArray<string>.Empty, true)
+                    : null;
+                if (plan is null || plan.Unwritten != null || plan.Terminals.Length == 0)
+                {
+                    unallowed.Add(name);
+                    continue;
+                }
+
+                var pattern = new System.Text.RegularExpressions.Regex("^(?:" + plan.Terminals[0].Pattern + ")$");
+                var matched = keywords.Where(k => pattern.IsMatch(k)).Select(k => $"'{k}'").ToImmutableArray();
+                if (matched.Length > 0)
+                {
+                    allowed[name] = matched;
+                }
+            }
+
+            return allowed.ToImmutable();
+        }
+
         private sealed record GrammarText(string Path, string Text);
 
         /// <summary>Where a diagnostic about the class goes; equatable, unlike a Location.</summary>
@@ -603,7 +648,8 @@ namespace MiniDsl
             string Brackets = "",
             bool SkipWhitespace = true,
             string? Error = null,
-            string? Format = null)
+            string? Format = null,
+            string KeywordsAllowedAs = "")
         {
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -642,6 +688,7 @@ namespace MiniDsl
                     Terminals = previous.Terminals,
                     TokenType = previous.Stage == 0 ? previous.FullName + ".Token" : previous.TokenType,
                     Lookahead = previous.Stage == 1 ? previous.Lookahead : Lookahead,
+                    KeywordsAllowedAs = previous.Stage == 1 ? previous.KeywordsAllowedAs : KeywordsAllowedAs,
                     PreviousAccessibility = previous.Accessibility,
                     PreviousName = previous.ClassName,
                     GrammarText = previous.GrammarText,
@@ -729,6 +776,7 @@ namespace MiniDsl
                 var terminals = "";
                 var brackets = "";
                 var skipWhitespace = true;
+                var keywordsAllowedAs = "";
                 var lookahead = 4;
                 string? binds = null;
                 string? bindContext = null;
@@ -771,6 +819,10 @@ namespace MiniDsl
                     {
                         skipWhitespace = skip;
                     }
+                    else if (argument.Key == "KeywordsAllowedAs" && !argument.Value.IsNull)
+                    {
+                        keywordsAllowedAs = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
+                    }
                     else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
                         bindingUnits = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
@@ -808,7 +860,8 @@ namespace MiniDsl
                     WritesLex: stage == 0 && symbol.GetMembers("Lex").Any(),
                     Brackets: brackets,
                     SkipWhitespace: skipWhitespace,
-                    Error: error);
+                    Error: error,
+                    KeywordsAllowedAs: stage == 1 ? keywordsAllowedAs : "");
             }
 
             /// <summary>The <see cref="Other"/> of a MiniDsl target whose class has a format's attribute too, which reports it.</summary>

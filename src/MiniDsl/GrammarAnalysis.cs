@@ -53,6 +53,7 @@ namespace MiniDsl
         private readonly Dictionary<string, HashSet<string>> _last = new Dictionary<string, HashSet<string>>();
         private readonly Dictionary<string, bool> _nullable = new Dictionary<string, bool>();
         private readonly Dictionary<string, HashSet<string>> _precede = new Dictionary<string, HashSet<string>>();
+        private readonly IReadOnlyDictionary<string, ImmutableArray<string>> _allowed;
 
         /// <summary>One way through a choice: what it is called, and the symbols it reads.</summary>
         public sealed record Option(string Label, ImmutableArray<string> Symbols);
@@ -65,9 +66,11 @@ namespace MiniDsl
             string start,
             IEnumerable<string> syntactic,
             IReadOnlyDictionary<string, string> terminals,
-            int k)
+            int k,
+            IReadOnlyDictionary<string, ImmutableArray<string>>? allowed)
         {
             K = k;
+            _allowed = allowed ?? ImmutableDictionary<string, ImmutableArray<string>>.Empty;
             _rules = Desugar(productions, syntactic.Where(productions.ContainsKey).OrderBy(n => n, StringComparer.Ordinal), terminals);
             _byName = _rules.ToDictionary(r => r.Key, r => r.Value);
             _start = start;
@@ -84,13 +87,18 @@ namespace MiniDsl
         /// <param name="syntactic">The productions to analyse: those reachable from <paramref name="start"/>.</param>
         /// <param name="terminals">Lexical productions the syntactic ones refer to, and the token each stands for.</param>
         /// <param name="k">How many tokens a parser may look ahead.</param>
+        /// <param name="allowed">
+        /// The keywords a terminal stands for too, by KeywordsAllowedAs, as the grammar quotes them:
+        /// where the terminal can be read, so can each of them, which a choice tells apart.
+        /// </param>
         public static GrammarAnalysis Analyze(
             IReadOnlyDictionary<string, GrammarNode> productions,
             string start,
             IEnumerable<string> syntactic,
             IReadOnlyDictionary<string, string> terminals,
-            int k) =>
-            new GrammarAnalysis(productions, start, syntactic, terminals, k);
+            int k,
+            IReadOnlyDictionary<string, ImmutableArray<string>>? allowed = null) =>
+            new GrammarAnalysis(productions, start, syntactic, terminals, k, allowed);
 
         /// <summary>The choices whose options the next k tokens can't tell apart.</summary>
         public ImmutableArray<LookaheadConflict> Conflicts() =>
@@ -466,18 +474,38 @@ namespace MiniDsl
             return false;
         }
 
-        /// <summary>The tokens reading can read next from <paramref name="reach"/>, in order, each with the frames after it.</summary>
-        private static SortedDictionary<string, List<Frame>> Step(Reach reach)
+        /// <summary>
+        /// The tokens reading can read next from <paramref name="reach"/>, in order, each with the
+        /// frames after it. With <paramref name="keywords"/>, a terminal a keyword stands for reads
+        /// that keyword too, as a choice must tell it from the keyword's own place.
+        /// </summary>
+        private SortedDictionary<string, List<Frame>> Step(Reach reach, bool keywords = false)
         {
             var next = new SortedDictionary<string, List<Frame>>(StringComparer.Ordinal);
-            foreach (var frame in reach.AtToken)
+            void Add(string token, Frame after)
             {
-                if (!next.TryGetValue(frame.Next, out var frames))
+                if (!next.TryGetValue(token, out var frames))
                 {
-                    next[frame.Next] = frames = new List<Frame>();
+                    next[token] = frames = new List<Frame>();
                 }
 
-                frames.Add(frame.Advance());
+                if (!frames.Contains(after))
+                {
+                    frames.Add(after);
+                }
+            }
+
+            foreach (var frame in reach.AtToken)
+            {
+                var after = frame.Advance();
+                Add(frame.Next, after);
+                if (keywords && _allowed.TryGetValue(frame.Next, out var stands))
+                {
+                    foreach (var keyword in stands)
+                    {
+                        Add(keyword, after);
+                    }
+                }
             }
 
             return next;
@@ -567,7 +595,7 @@ namespace MiniDsl
             ref int budget)
         {
             budget--;
-            var steps = reaches.ToDictionary(p => p.Key, p => Step(p.Value));
+            var steps = reaches.ToDictionary(p => p.Key, p => Step(p.Value, keywords: true));
             var tokens = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var pair in reaches)
             {

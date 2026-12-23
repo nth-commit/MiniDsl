@@ -113,6 +113,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - Every token of the input is in the tree, in order.
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
+- `KeywordsAllowedAs = new[] { "Name" }` makes the grammar's keywords contextual. Where the grammar expects a `Name`, a keyword whose text `Name`'s production matches, such as `count`, is read as a `Name`, and the tree holds a `Name` token. Elsewhere it stays a keyword. A choice where a keyword and a `Name` can start alike is decided by lookahead as usual, or reported (PG003).
 - `ExpectedAt(tokens, index)` gives the terminals the grammar allows at a token, for completion.
 
 ## Compiler
@@ -158,6 +159,7 @@ Both are on NuGet.
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
 | PG021 | A format's attribute, such as `[GeneratedYamlLexer]`, marks the lexer, but the class writes `Lex` too, or MiniDsl can't write `LexRange`. |
+| PG022 | A `KeywordsAllowedAs` entry isn't a terminal with a lexical production. |
 
 ## Building
 
