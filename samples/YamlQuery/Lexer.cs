@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using MiniDsl;
 using SharpYaml;
 using SharpYaml.Events;
@@ -108,37 +109,108 @@ namespace YamlQuery
         /// <summary>
         /// A scalar's tokens: a keyword for a key the grammar quotes, and otherwise what LexRange
         /// reads in its value. A value whose text is in the YAML as it stands, such as a plain or
-        /// quoted scalar without escapes, is read in place, so each token has its own span. A
-        /// value that isn't, such as a folded block or one with escapes, is read on its own, and
-        /// its tokens are put at the scalar's start.
+        /// quoted scalar without escapes, is read in place. A value that isn't, such as a block or
+        /// one with escapes, is read on its own, and each token and problem is moved to where its
+        /// characters are in the YAML. A quoted scalar that is one token, such as a quoted key,
+        /// gets the scalar's span, quotes and all, so its node starts where the scalar does.
         /// </summary>
         private static void Scalar(string text, Scalar scalar, bool isKey, List<Token> tokens, Problems problems)
         {
             var value = scalar.Value;
             var start = scalar.Start.Index;
+            var whole = new Span(start, scalar.End.Index - start);
             if (isKey && IsKeyword(value))
             {
-                tokens.Add(new Token(TokenKind.Keyword, value, new Span(start, scalar.End.Index - start)));
+                tokens.Add(new Token(TokenKind.Keyword, value, whole));
                 return;
             }
 
-            var offset = scalar.Style is ScalarStyle.SingleQuoted or ScalarStyle.DoubleQuoted ? start + 1 : start;
+            var quoted = scalar.Style is ScalarStyle.SingleQuoted or ScalarStyle.DoubleQuoted;
+            var offset = quoted ? start + 1 : start;
+            IReadOnlyList<Token> read;
             if (offset + value.Length <= text.Length && string.CompareOrdinal(text, offset, value, 0, value.Length) == 0)
             {
-                tokens.AddRange(LexRange(text, offset, value.Length, problems));
-                return;
+                read = LexRange(text, offset, value.Length, problems);
+            }
+            else
+            {
+                var map = Positions(text, whole, value, scalar.Style == ScalarStyle.DoubleQuoted);
+                var own = new Problems { Stage = problems.Stage };
+                read = LexRange(value, 0, value.Length, own)
+                    .Select(t => new Token(t.Kind, t.Text, Moved(t.Span, map, start)))
+                    .ToList();
+                foreach (var problem in own.Reported)
+                {
+                    problems.Error(Moved(problem.Span, map, start), problem.Message);
+                }
             }
 
-            var own = new Problems { Stage = problems.Stage };
-            foreach (var token in LexRange(value, 0, value.Length, own))
+            if (quoted && read.Count == 1 && read[0].Kind != TokenKind.Error && read[0].Text == value)
             {
-                tokens.Add(new Token(token.Kind, token.Text, new Span(start, 0)));
+                read = new[] { new Token(read[0].Kind, read[0].Text, whole) };
             }
 
-            foreach (var problem in own.Reported)
+            tokens.AddRange(read);
+        }
+
+        /// <summary>
+        /// Where each character of <paramref name="value"/> is in the YAML, within the scalar at
+        /// <paramref name="scalar"/>; null when they can't be matched. Each character is matched to
+        /// the next one in the YAML that is the same, or, for a space or a line break, to a line
+        /// break, which is how a block folds its lines. Indentation, quotes, escapes and block
+        /// indicators are what is skipped. In a double-quoted scalar, an escape gives one character,
+        /// at its backslash.
+        /// </summary>
+        private static int[]? Positions(string text, Span scalar, string value, bool escapes)
+        {
+            var map = new int[value.Length];
+            var at = scalar.Start;
+            var end = System.Math.Min(scalar.End, text.Length);
+            for (var i = 0; i < value.Length; i++)
             {
-                problems.Error(new Span(start, scalar.End.Index - start), problem.Message);
+                var c = value[i];
+                while (at < end && text[at] != c && !(c is ' ' or '\n' && text[at] == '\n') && !(escapes && text[at] == '\\'))
+                {
+                    at++;
+                }
+
+                if (at >= end)
+                {
+                    return null;
+                }
+
+                map[i] = at;
+                at += escapes && text[at] == '\\' ? EscapeLength(text, at) : 1;
             }
+
+            return map;
+        }
+
+        /// <summary>How long the escape at <paramref name="at"/> is: a backslash, a letter, and the hex digits of \\x, \\u or \\U.</summary>
+        private static int EscapeLength(string text, int at) =>
+            at + 1 >= text.Length ? 1 : text[at + 1] switch
+            {
+                'x' => 4,
+                'u' => 6,
+                'U' => 10,
+                _ => 2,
+            };
+
+        /// <summary>A span of the value, as a span of the YAML: from its first character to its last.</summary>
+        private static Span Moved(Span span, int[]? map, int fallback)
+        {
+            if (map == null || map.Length == 0)
+            {
+                return new Span(fallback, 0);
+            }
+
+            var first = map[System.Math.Min(span.Start, map.Length - 1)];
+            if (span.Length == 0)
+            {
+                return new Span(span.Start < map.Length ? first : map[map.Length - 1] + 1, 0);
+            }
+
+            return Span.FromBounds(first, map[System.Math.Min(span.End, map.Length) - 1] + 1);
         }
     }
 }

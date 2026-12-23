@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace MiniDsl.Tests
 {
     /// <summary>
@@ -72,6 +74,36 @@ namespace MiniDsl.Tests
             Assert.Equal(
                 "  3:23 Lexical: Can't read '??'\n  5:8 Semantic: 'where' must be a comparison, but this is a Number",
                 Run("from: orders\nfields:\n  ratio: orders.total ?? 3\n  x: 1\nwhere: 1 + 2\n"));
+        }
+
+        /// <summary>
+        /// A value that isn't in the YAML as it stands, such as a folded block or a double-quoted
+        /// value with escapes, still reports each problem where its characters are.
+        /// </summary>
+        [Fact]
+        public void Reports_problems_in_blocks_and_escapes_at_their_place()
+        {
+            Assert.Equal(
+                "  6:7 Semantic: There is no field 'nope'\n  7:27 Lexical: Can't read '?'",
+                Run("""
+                    from: orders
+                    fields:
+                      current: orders.total
+                      flagged: >-
+                        abs(current)
+                        + nope
+                      esc: "abs(\u0063urrent) ?"
+                    """));
+        }
+
+        /// <summary>A quoted key's token covers its quotes, so the field starts where the key does.</summary>
+        [Fact]
+        public void Gives_a_quoted_key_its_quotes()
+        {
+            var text = "from: orders\nfields:\n  \"change\": orders.total\n";
+            var token = YamlQuery.QueryLexer.Lex(text, new YamlQuery.QueryLexer.Problems()).Single(t => t.Text == "change");
+            Assert.Equal(text.IndexOf('"'), token.Span.Start);
+            Assert.Equal("\"change\"".Length, token.Span.Length);
         }
 
         [Fact]
