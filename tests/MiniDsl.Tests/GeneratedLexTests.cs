@@ -450,7 +450,7 @@ namespace MiniDsl.Tests
         {
             var lex = "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];";
             var (_, diagnostics) = Generate(OutlineTerminals, Bracketed, lex, brackets: Pairs);
-            Assert.Equal(new[] { "PG018: Brackets does nothing, since the generator doesn't write Lex: DemoLexer writes it" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            Assert.Equal(new[] { "PG018: Brackets does nothing: DemoLexer writes Lex" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
         /// <summary>A template: text with names in braces, where whitespace is part of the text.</summary>
@@ -500,7 +500,7 @@ namespace MiniDsl.Tests
         {
             var lex = "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];";
             var (_, diagnostics) = Generate("\"Text\"", Template, lex, options: KeepWhitespace);
-            Assert.Equal(new[] { "PG018: SkipWhitespace does nothing, since the generator doesn't write Lex: DemoLexer writes it" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            Assert.Equal(new[] { "PG018: SkipWhitespace does nothing: DemoLexer writes Lex" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }
 
         /// <summary>The problems after the tokens, for a test that reads them apart.</summary>

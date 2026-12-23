@@ -14,60 +14,18 @@ Expr    ::= ...
 Name    ::= [a-z_] [a-z_0-9]*
 ```
 
-The lexer writes `Lex`, which calls `YamlLexer.Lex` with an `IYamlTokens<Token>` over the language's own types:
+The lexer sets `Format = "yaml"`, and the generator writes its `Lex` over `YamlLexer`:
 
 ```csharp
-[GeneratedLexer("query.ebnf", Terminals = new[] { "NEWLINE", "INDENT", "DEDENT", "Name", "Number" })]
+[GeneratedLexer("query.ebnf", Format = "yaml", Terminals = new[] { "NEWLINE", "INDENT", "DEDENT", "Name", "Number" })]
 public static partial class QueryLexer
 {
-    public static partial IReadOnlyList<Token> Lex(string text, Problems problems) =>
-        YamlLexer.Lex(text, new YamlTokens(problems));
-
-    private sealed class YamlTokens : IYamlTokens<Token>
-    {
-        private readonly Problems _problems;
-
-        public YamlTokens(Problems problems) => _problems = problems;
-
-        public Token Layout(YamlLayout layout, YamlSpan span) => new Token(layout switch
-        {
-            YamlLayout.Newline => TokenKind.Newline,
-            YamlLayout.Indent => TokenKind.Indent,
-            YamlLayout.Dedent => TokenKind.Dedent,
-            YamlLayout.Error => TokenKind.Error,
-            _ => TokenKind.EndOfFile,
-        }, layout == YamlLayout.Newline ? "\n" : "", Of(span));
-
-        public bool IsKeyword(string text) => QueryLexer.IsKeyword(text);
-
-        public Token Keyword(string text, YamlSpan span) => new Token(TokenKind.Keyword, text, Of(span));
-
-        public IReadOnlyList<Token> LexRange(string text, int start, int length, IList<YamlProblem> problems)
-        {
-            var own = new Problems { Stage = _problems.Stage };
-            var tokens = QueryLexer.LexRange(text, start, length, own);
-            foreach (var problem in own.Reported)
-            {
-                problems.Add(new YamlProblem(new YamlSpan(problem.Span.Start, problem.Span.Length), problem.Message));
-            }
-
-            return tokens;
-        }
-
-        public YamlSpan SpanOf(Token token) => new YamlSpan(token.Span.Start, token.Span.Length);
-
-        public YamlSpan ExtentOf(Token token) => new YamlSpan(token.Extent.Start, token.Extent.Length);
-
-        public Token Moved(Token token, YamlSpan span, YamlSpan extent) => new Token(token.Kind, token.Text, Of(span), Of(extent));
-
-        public void Error(YamlSpan span, string message) => _problems.Error(Of(span), message);
-
-        private static Span Of(YamlSpan span) => new Span(span.Start, span.Length);
-    }
 }
 ```
 
-The parser and the compiler are those of any MiniDsl language. [samples/YamlPlus](https://github.com/nth-commit/MiniDsl/tree/main/samples/YamlPlus) is a query language in YAML, with fields that later fields and `where` use. It has a language server and a playground.
+The generator reports PG021 when it can't write that `Lex`: the class writes its own, the terminals leave out `NEWLINE`, `INDENT` or `DEDENT`, the project doesn't reference MiniDsl.Yaml, or `LexRange` can't read a terminal.
+
+A lexer for another token type can call `YamlLexer.Lex(text, tokens)` itself, with an `IYamlTokens<TToken>` that makes its tokens, reads its scalars and reports its problems.
 
 ## What it gives
 
