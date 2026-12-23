@@ -3,7 +3,7 @@
   <!--
     YAML for a MiniDsl language: SharpYaml reads the YAML, and YamlLexer gives its structure as
     the tokens of an indented language, with each scalar read by the language's own LexRange.
-    For a lexer with Format = "yaml", the package's generator, MiniDsl.Yaml.Generator, writes Lex
+    For a lexer marked [GeneratedYamlLexer], the package's generator, MiniDsl.Yaml.Generator, writes Lex
     over it, so the grammar describes the YAML's shape and the expressions in it.
   -->
 
