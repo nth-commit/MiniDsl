@@ -1,0 +1,9 @@
+from: orders
+fields:
+  early: later + 1
+  later: orders.totl
+  label: orders.status
+  sum: label + 2
+  odd: abs(1, 2)
+  ratio: current ?? 3
+where: sum

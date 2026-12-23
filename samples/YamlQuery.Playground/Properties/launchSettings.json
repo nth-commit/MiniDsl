@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "YamlQuery.Playground": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5294"
+    }
+  }
+}

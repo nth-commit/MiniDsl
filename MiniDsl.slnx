@@ -16,5 +16,7 @@
     <Project Path="samples/Calc.LanguageServer/Calc.LanguageServer.csproj" />
     <Project Path="samples/Calc.Playground/Calc.Playground.csproj" />
     <Project Path="samples/YamlQuery/YamlQuery.csproj" />
+    <Project Path="samples/YamlQuery.LanguageServer/YamlQuery.LanguageServer.csproj" />
+    <Project Path="samples/YamlQuery.Playground/YamlQuery.Playground.csproj" />
   </Folder>
 </Solution>

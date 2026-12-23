@@ -124,8 +124,8 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 ## Language server and playground
 
-- [MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) serves any `[GeneratedCompiler]` class over LSP. It gives diagnostics, document symbols, semantic tokens, completion, go to definition and find references. `GeneratedLanguage.Create(typeof(CalcCompiler), ...)` makes the language. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc.
-- [MiniDsl.Playground](src/MiniDsl.Playground) builds a static site with an editor, where the language server runs in the browser. [samples/Calc.Playground](samples/Calc.Playground) is Calc's, published at https://nth-commit.github.io/MiniDsl/.
+- [MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) serves any `[GeneratedCompiler]` class over LSP. It gives diagnostics, document symbols, semantic tokens, completion, go to definition and find references. `GeneratedLanguage.Create(typeof(CalcCompiler), ...)` makes the language. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc, and [samples/YamlQuery.LanguageServer](samples/YamlQuery.LanguageServer) for the YAML query.
+- [MiniDsl.Playground](src/MiniDsl.Playground) builds a static site with an editor, where the language server runs in the browser. [samples/Calc.Playground](samples/Calc.Playground) is Calc's, published at https://nth-commit.github.io/MiniDsl/. [samples/YamlQuery.Playground](samples/YamlQuery.Playground) is the YAML query's.
 
 Both are on NuGet.
 

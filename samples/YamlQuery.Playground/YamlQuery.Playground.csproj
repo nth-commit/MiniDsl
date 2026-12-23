@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <!--
+    The YAML query's playground: MiniDsl.Playground with the YamlQuery sample's language.
+    `dotnet run` serves it; `dotnet publish` writes it to bin/Release/net10.0/publish/wwwroot.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <PlaygroundLanguage>yaml</PlaygroundLanguage>
+    <PlaygroundName>YAML query</PlaygroundName>
+    <PlaygroundCreate>YamlQuery.LanguageServer.YamlQueryLanguage.Create</PlaygroundCreate>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../YamlQuery.LanguageServer/YamlQuery.LanguageServer.csproj" />
+    <PlaygroundExample Include="../YamlQuery.LanguageServer/examples/tour.yaml" />
+    <PlaygroundExample Include="../YamlQuery.LanguageServer/examples/broken.yaml" />
+  </ItemGroup>
+
+  <!-- From a package, NuGet imports this itself; from the checkout, the project imports it. -->
+  <Import Project="../../src/MiniDsl.Playground/build/MiniDsl.Playground.targets" />
+
+</Project>
