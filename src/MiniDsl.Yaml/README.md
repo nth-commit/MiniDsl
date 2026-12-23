@@ -8,6 +8,7 @@ MiniDsl.Yaml turns a YAML format into a [MiniDsl](https://github.com/nth-commit/
 - 🔗 **Scope across sections:** the binder checks that a name one section declares exists where another section uses it.
 - 🧮 **Expressions in values:** a value can hold an expression in a syntax you design, compiled with the rest of the file.
 - 🩹 **One kind of error:** a wrong shape, a misspelt key and a bad expression are reported the same way, one problem per line, at its line and column in the YAML.
+- 📐 **JSON Schema:** the grammar gives a schema of the format for agents and editors, and hooks add descriptions, required keys and values known only at runtime. See [JSON Schema](#json-schema).
 - 💡 **Language server:** MiniDsl.LanguageServer gives the format diagnostics and completions as you type.
 
 ## Architecture
@@ -49,3 +50,31 @@ A lexer for another token type can call `YamlLexer.Lex(text, tokens)` itself, wi
   - A value that isn't, such as a folded or literal block or a double-quoted value with escapes, is read on its own. Each token and problem is then moved to where its characters are in the YAML. If the characters can't be matched, they go to the scalar's start.
 - **Quotes.** In a quoted scalar, the first and last tokens' extents take in the quotes. A node covers the whole scalar, and the tokens' highlights leave the quotes out.
 - **Errors.** YAML that SharpYaml can't read, an alias, and a second document are errors, each with an `Error` token, so the parser reports nothing more for them. An anchor is allowed, and its node reads as usual.
+
+## JSON Schema
+
+A class marked `[GeneratedYamlSchema(typeof(QueryParser))]` gives the JSON Schema of the language's YAML, from its grammar. The lexer must list `KEY` among its `ExtraTerminals` (YS001). A block whose entries start with `KEY` is an object, with a property for each quoted key; any other block is an array. A catch-all such as `Unknown ::= KEY Name Expr?` beside quoted keys allows no other keys. A production with structure used as a value is a `$ref`, and any other value is a YAML scalar.
+
+The grammar gives the structure. `Hooks`, keyed by the generated `Place` enum, adds the rest: descriptions, required keys, which places to leave out, and a value's schema, such as an enum or values known only at runtime:
+
+```csharp
+[GeneratedYamlSchema(typeof(QueryParser))]
+public static partial class QuerySchema;
+
+sealed class QueryHooks(IReadOnlyList<string> sources) : QuerySchema.Hooks
+{
+    public override string? Describe(QuerySchema.Place place) =>
+        place == QuerySchema.Place.FromSection ? "The source the query reads." : null;
+
+    public override bool IsRequired(QuerySchema.Place place) => place == QuerySchema.Place.FromSection;
+
+    public override JsonObject Value(QuerySchema.Place place, JsonObject schema) =>
+        place == QuerySchema.Place.FromSection
+            ? new JsonObject { ["enum"] = new JsonArray(sources.Select(s => JsonValue.Create(s)).ToArray<JsonNode?>()) }
+            : schema;
+}
+
+JsonObject schema = QuerySchema.Of(new QueryHooks(sources));
+```
+
+A parser with `Starts` gives `Of(start, hooks)`. A place is a production, such as `Field`, or an option of a choice, named by its `/*= Name */` and the production (`FromSection`) or its quoted key and the production. [docs/design/yaml-json-schema.md](https://github.com/nth-commit/MiniDsl/blob/main/docs/design/yaml-json-schema.md) has every rule.

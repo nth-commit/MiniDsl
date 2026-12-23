@@ -170,6 +170,29 @@ namespace MiniDsl.Tests
             Assert.Equal("  2:1 Semantic: Unknown section 'select'", Run("from: orders\nselect: 1\n"));
         }
 
+        /// <summary>QuerySchema, which MiniDsl.Yaml writes from query.ebnf: each section a property, a field any key, and no other key.</summary>
+        [Fact]
+        public void Gives_the_JSON_Schema_of_a_query()
+        {
+            const string s = """{"type":["string","number","boolean"]}""";
+            Assert.Equal(
+                $$$"""{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"from":{{{s}}},"fields":{"type":"object","additionalProperties":{{{s}}}},"where":{{{s}}},"limit":{{{s}}}},"additionalProperties":false}""",
+                YamlPlus.QuerySchema.Of().ToJsonString());
+        }
+
+        /// <summary>QuerySchemaHooks: descriptions, required sections, value types, and the sources and columns known when the schema is built.</summary>
+        [Fact]
+        public void Adds_descriptions_types_and_the_source_s_columns_to_the_schema()
+        {
+            var schema = YamlPlus.QuerySchema.For("orders");
+            Assert.Equal("""["from","fields"]""", schema["required"]!.ToJsonString());
+            Assert.Equal("""{"enum":["orders"],"description":"The source the query reads."}""", schema["properties"]!["from"]!.ToJsonString());
+            Assert.Equal("""{"type":"integer","minimum":1,"description":"The most rows the query gives."}""", schema["properties"]!["limit"]!.ToJsonString());
+            Assert.Equal(
+                """["orders.limit","orders.previous_total","orders.status","orders.total"]""",
+                schema["properties"]!["fields"]!["additionalProperties"]!["examples"]!.ToJsonString());
+        }
+
         private static string Run(string text) => YamlPlus.Program.Run(text);
     }
 }

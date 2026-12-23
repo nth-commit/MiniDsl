@@ -1,0 +1,20 @@
+/* Tasks and plans in YAML, for YamlSchemaTests: two starts, a plan embeds a task, a task's steps are a sequence, and its range is a list or a mapping. */
+TaskDoc  ::= TaskKey ( NEWLINE TaskKey )*
+TaskKey  ::= KEY 'name' Word                                     /*= Name */
+           | KEY 'steps' INDENT Step ( NEWLINE Step )* DEDENT
+           | KEY 'range' INDENT Item ( NEWLINE Item )* DEDENT
+           | KEY 'labels' INDENT Label ( NEWLINE Label )* DEDENT
+           | KEY 'owner' Owner
+           | Unknown
+Owner    ::= Word | Misshapen
+Misshapen ::= INDENT Word ( NEWLINE Word )* DEDENT
+Step     ::= Word+
+Item     ::= Word | KEY 'from' Word | KEY 'to' Word
+Label    ::= KEY Word Word?
+Unknown  ::= KEY Word Word?
+PlanDoc  ::= PlanKey ( NEWLINE PlanKey )*
+PlanKey  ::= KEY 'title' Word
+           | KEY 'task' INDENT TaskDoc DEDENT
+           | KEY 'then' INDENT TaskDoc DEDENT
+
+Word     ::= [a-z]+

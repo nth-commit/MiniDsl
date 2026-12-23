@@ -6,8 +6,18 @@ namespace YamlPlus
 {
     public static class Program
     {
+        /// <summary>
+        /// Prints each query file's result, or with --schema, the JSON Schema of a query, its fields
+        /// suggesting the columns of the source after it, such as <c>--schema orders</c>.
+        /// </summary>
         public static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--schema")
+            {
+                Console.WriteLine(QuerySchema.For(args.Length > 1 ? args[1] : null).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+                return 0;
+            }
+
             foreach (var path in args)
             {
                 Console.WriteLine($"{path}:");

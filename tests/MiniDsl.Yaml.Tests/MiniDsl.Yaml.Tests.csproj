@@ -26,6 +26,7 @@
     <!-- A generated lexer and parser over YamlLexer, for the tests that read whole trees; YamlLexGeneratorTests run MiniDsl too. -->
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
     <AdditionalFiles Include="shop.ebnf" />
+    <AdditionalFiles Include="tasks.ebnf" />
   </ItemGroup>
 
   <ItemGroup>
