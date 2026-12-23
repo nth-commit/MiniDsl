@@ -34,10 +34,45 @@ namespace YamlPlus
                     type => type == ValueType.Bool ? Bound<bool>.Of(true) : Bound<bool>.Error(w.Expr!.Node.Span, $"'where' must be a comparison, but this is a {type}"),
                     (_, filters) => filters)
                 : Bound<bool>.Of(false);
+            // A Number token is digits, so it always parses.
+            int? limit = query.Sections.Select(s => s.Choice is LimitSectionSyntax l ? l.Number : null).FirstOrDefault(n => n != null) is { } number
+                ? int.Parse(number.Text, System.Globalization.CultureInfo.InvariantCulture)
+                : null;
+            var unknown = Bound.All(
+                query.Sections.Select(s => s.Choice is UnknownSyntax u ? u : null).OfType<UnknownSyntax>(),
+                key => Bound<bool>.Error(key.Name!.Span, Unknown(key.Name.Text)));
             // The parts are independent: Zip keeps the errors of each.
             return source
                 .Zip(bound, (s, f) => (Source: s, Fields: f))
-                .Zip(filter, (parts, filters) => new BoundQuery(parts.Source, parts.Fields.ToImmutableArray(), filters));
+                .Zip(filter, (parts, filters) => new BoundQuery(parts.Source, parts.Fields.ToImmutableArray(), filters, limit))
+                .Zip(unknown, (q, _) => q);
+        }
+
+        private static readonly string[] SectionKeys = { "from", "fields", "where", "limit" };
+
+        /// <summary>What a key that isn't a section says: the section it is closest to, if one is a letter or two away.</summary>
+        private static string Unknown(string key)
+        {
+            var closest = SectionKeys.OrderBy(s => Distance(key, s)).First();
+            return Distance(key, closest) <= 2 ? $"Unknown section '{key}'. Did you mean '{closest}'?" : $"Unknown section '{key}'";
+        }
+
+        private static int Distance(string a, string b)
+        {
+            var row = Enumerable.Range(0, b.Length + 1).ToArray();
+            for (var i = 1; i <= a.Length; i++)
+            {
+                var previous = row[0];
+                row[0] = i;
+                for (var j = 1; j <= b.Length; j++)
+                {
+                    var current = row[j];
+                    row[j] = System.Math.Min(System.Math.Min(row[j] + 1, row[j - 1] + 1), previous + (a[i - 1] == b[j - 1] ? 0 : 1));
+                    previous = current;
+                }
+            }
+
+            return row[b.Length];
         }
 
         private static Bound<BoundField> Field(FieldSyntax field, Binding binding) =>

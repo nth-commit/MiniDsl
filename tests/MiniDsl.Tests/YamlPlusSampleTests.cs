@@ -24,6 +24,34 @@ namespace MiniDsl.Tests
                     """));
         }
 
+        /// <summary>A section key is a field's name or a column's where a field or a path reads a name.</summary>
+        [Fact]
+        public void Reads_a_section_key_as_a_name_in_a_field_and_a_path()
+        {
+            Assert.Equal(
+                "from orders, limit 10\n  limit: Number\n  where: Number",
+                Run("""
+                    from: orders
+                    fields:
+                      limit: orders.limit
+                      where: limit + 1
+                    limit: 10
+                    """));
+        }
+
+        /// <summary>Any other key is a section the compiler doesn't know, and says which one was meant.</summary>
+        [Fact]
+        public void Reports_an_unknown_section_with_the_one_it_is_closest_to()
+        {
+            Assert.Equal(
+                "  2:1 Semantic: Unknown section 'limt'. Did you mean 'limit'?\n  3:1 Semantic: Unknown section 'sort'",
+                Run("""
+                    from: orders
+                    limt: 10
+                    sort: orders.total
+                    """));
+        }
+
         /// <summary>Quoted keys, quoted values, folded blocks and flow maps are SharpYaml's to read.</summary>
         [Fact]
         public void Reads_any_YAML_form()
@@ -139,7 +167,7 @@ namespace MiniDsl.Tests
         [Fact]
         public void Reports_a_key_the_grammar_has_no_place_for()
         {
-            Assert.StartsWith("  2:1 Syntax:", Run("from: orders\nselect: 1\n"));
+            Assert.Equal("  2:1 Semantic: Unknown section 'select'", Run("from: orders\nselect: 1\n"));
         }
 
         private static string Run(string text) => YamlPlus.Program.Run(text);

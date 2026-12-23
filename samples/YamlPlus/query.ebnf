@@ -2,11 +2,19 @@
  * A query: sections in any order. QueryLexer reads the YAML: a nested mapping or sequence is a
  * block, INDENT to DEDENT, with NEWLINE between its entries, so the parser recovers from an error
  * entry by entry. Each scalar that isn't a key the grammar quotes is an expression.
+ *
+ * Unknown reads any other key, so the compiler can say which key was meant. A key the grammar
+ * quotes is a keyword, but a field and a path can still be named after one: QueryParser's
+ * KeywordsAllowedAs reads a keyword as a Name inside Field and Path, and only there, so Unknown
+ * never reads 'limit'.
  */
 Query   ::= Section ( NEWLINE Section )*
 Section ::= 'from' Name
           | 'fields' INDENT Field ( NEWLINE Field )* DEDENT
           | 'where' Expr
+          | 'limit' Number
+          | Unknown
+Unknown ::= Name Expr?
 Field   ::= Name Expr
 
 Expr    ::= Sum ( ( '>' | '<' | '==' ) Sum )?

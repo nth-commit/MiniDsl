@@ -1,0 +1,7 @@
+# 'limit' and 'where' are section keys, and also a field and a column: a keyword is a name
+# where a field or a path reads one. Any other key is a section the compiler doesn't know.
+from: orders
+fields:
+  limit: orders.limit
+  where: limit + 1
+limit: 10

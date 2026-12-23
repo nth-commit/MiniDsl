@@ -26,7 +26,7 @@ namespace YamlPlus
             var result = QueryCompiler.Compile<BoundQuery>(text, sweep: true);
             if (result.Value is { } query)
             {
-                return string.Join("\n", new[] { $"from {query.Source}{(query.Filters ? ", filtered" : "")}" }
+                return string.Join("\n", new[] { $"from {query.Source}{(query.Filters ? ", filtered" : "")}{(query.Limit is { } limit ? $", limit {limit}" : "")}" }
                     .Concat(query.Fields.Select(f => $"  {f.Name}: {f.Type}")));
             }
 
