@@ -1,6 +1,18 @@
 # MiniDsl.Yaml
 
-YAML for a [MiniDsl](https://github.com/nth-commit/MiniDsl) language. [SharpYaml](https://github.com/xoofx/SharpYaml) reads the YAML. `YamlLexer` turns it into the language's tokens, so the language's grammar can type the YAML's structure and the expressions its values hold. The binder then checks the YAML as it checks any MiniDsl language: one problem per line, `binding.Read` between nodes, and positions in the YAML.
+[![MiniDsl.Yaml](https://img.shields.io/nuget/vpre/MiniDsl.Yaml?label=MiniDsl.Yaml)](https://www.nuget.org/packages/MiniDsl.Yaml)
+
+MiniDsl.Yaml turns a YAML format into a [MiniDsl](https://github.com/nth-commit/MiniDsl) language. A grammar types the format's keys and sections, and the expressions its values hold.
+
+- 🧩 **Your own format:** the grammar decides which keys a file can have, what each one holds and where it goes.
+- 🔗 **Scope across sections:** the binder checks that a name one section declares exists where another section uses it.
+- 🧮 **Expressions in values:** a value can hold an expression in a syntax you design, compiled with the rest of the file.
+- 🩹 **One kind of error:** a wrong shape, a misspelt key and a bad expression are reported the same way, one problem per line, at its line and column in the YAML.
+- 💡 **Language server:** MiniDsl.LanguageServer gives the format diagnostics and completions as you type.
+
+## Architecture
+
+[SharpYaml](https://github.com/xoofx/SharpYaml) reads the YAML. `YamlLexer` turns it into the language's tokens, so the language's grammar can type the YAML's structure and the expressions its values hold. The binder then checks the YAML as it checks any MiniDsl language: one problem per line, `binding.Read` between nodes, and positions in the YAML.
 
 ## Use
 
