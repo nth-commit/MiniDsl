@@ -10,9 +10,9 @@ namespace Calc
 
     public union BoundStatement(BoundLet, BoundPrint);
 
-    /// <summary>`let name = sum`: the name, and the sum's value.</summary>
+    /// <summary>`let name = expression`: the name, and the expression's value.</summary>
     public sealed record BoundLet(string Name, int Value);
 
-    /// <summary>`print sum`: the sum's value.</summary>
+    /// <summary>`print expression`: the expression's value.</summary>
     public sealed record BoundPrint(int Value);
 }

@@ -1,0 +1,7 @@
+Rule     ::= Verb ( NEWLINE Test )*
+Verb     ::= 'require' 'base' Name
+Test     ::= BaseTest | OnTest
+BaseTest ::= 'base' Name
+OnTest   ::= 'on' Name ( ',' Name )*
+
+Name     ::= [a-z]+

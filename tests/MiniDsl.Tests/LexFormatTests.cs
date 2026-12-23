@@ -10,7 +10,7 @@ namespace MiniDsl.Tests
     /// <summary>
     /// A lexer marked by a format's attribute, whose class carries [GeneratedLexerFormat]: the
     /// generator writes the declaration of Lex and LexRange, for the format's generator to write Lex
-    /// over, and reports (PG021) why that can't work.
+    /// over, and reports (PG024) why that can't work.
     /// </summary>
     public class LexFormatTests
     {
@@ -70,7 +70,7 @@ namespace MiniDsl.Tests
         {
             var (_, diagnostics) = Generate(lex: "public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) => new Token[0];");
             Assert.Equal(
-                "PG021: ShopLexer has [GeneratedOutlineLexer], whose generator writes Lex, but the class writes Lex too; leave it out",
+                "PG024: ShopLexer has [GeneratedOutlineLexer], whose generator writes Lex, but the class writes Lex too; leave it out",
                 string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
         }
 
@@ -79,7 +79,7 @@ namespace MiniDsl.Tests
         {
             var (_, diagnostics) = Generate(grammar: Grammar.Replace("Word   ::= [a-z]+", "Word   ::= [a-z] Word?"));
             Assert.Equal(
-                "PG021: ShopLexer has [GeneratedOutlineLexer], whose generator writes Lex, but that Lex reads with LexRange, and MiniDsl can't write LexRange: the terminal Word's production refers to itself, through Word > Word",
+                "PG024: ShopLexer has [GeneratedOutlineLexer], whose generator writes Lex, but that Lex reads with LexRange, and MiniDsl can't write LexRange: the terminal Word's production refers to itself, through Word > Word",
                 string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
         }
 

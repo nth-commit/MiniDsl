@@ -128,7 +128,7 @@ namespace MiniDsl.Tests
         public void Reports_a_start_that_isnt_a_production()
         {
             Assert.Equal(
-                new[] { "PG023: Starts names Report, which isn't a production of demo.ebnf", "PG023: Starts names Name, which isn't a production of demo.ebnf" },
+                new[] { "PG026: Starts names Report, which isn't a production of demo.ebnf", "PG026: Starts names Name, which isn't a production of demo.ebnf" },
                 Diagnostics(", Starts = new[] { \"QueryDoc\", \"Report\", \"Name\" }", Extensions, Grammar));
         }
 

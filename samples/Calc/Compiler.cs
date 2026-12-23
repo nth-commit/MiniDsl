@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using System.Linq;
 using MiniDsl;
@@ -11,7 +12,7 @@ namespace Calc
     /// switch over the two kinds of <see cref="BindingUnit"/>, which the generated
     /// <see cref="Binding"/> calls once for each unit it binds. The program reads each print, and a
     /// print reads the lets it uses, so a let nothing uses doesn't bind unless the compile sweeps.
-    /// Sums, products and terms bind inside their statement.
+    /// Expressions bind inside their statement.
     /// </summary>
     /// <remarks>
     /// The functions are static and keep no state. Errors are values: each comes back in a
@@ -45,27 +46,57 @@ namespace Calc
         // A let's own name isn't in its scope, so `let x = x + 1` uses the x above it.
         // `let` is a keyword in a query, so the parameter is `assignment`.
         private static Bound<BoundLet> Let(LetStatementSyntax assignment, Scope scope, Binding binding) =>
-            from value in Sum(assignment.Sum, scope, binding)
+            from value in Expression(assignment.Expression?.Choice, scope, binding)
             from name in Bound.From(assignment.Name?.Text)
             select new BoundLet(name, value);
 
         private static Bound<BoundPrint> Print(PrintStatementSyntax print, Scope scope, Binding binding) =>
-            Sum(print.Sum, scope, binding).Select(value => new BoundPrint(value));
+            Expression(print.Expression?.Choice, scope, binding).Select(value => new BoundPrint(value));
 
-        // A sum or term the parser stopped in is null or has no choice: it fails, and the parser reported it.
-        // The grammar puts products inside sums, so * comes before +.
-        private static Bound<int> Sum(SumSyntax? sum, Scope scope, Binding binding) =>
-            sum == null ? Bound<int>.Failed : Bound.All(sum.Products, product => Product(product, scope, binding)).Select(values => values.Sum());
+        // An expression the parser stopped before is null: it fails, and the parser reported it.
+        private static Bound<int> Expression(ExpressionChoice? expression, Scope scope, Binding binding) => expression switch
+        {
+            ExpressionOperationSyntax operation => Operation(operation, scope, binding),
+            UnarySyntax negation => Expression(negation.Unary, scope, binding).SelectMany(value => Held(-(long)value, negation.Node.Span)),
+            PrimarySyntax primary => Primary(primary, scope, binding),
+            null => Bound<int>.Failed,
+        };
 
-        private static Bound<int> Product(ProductSyntax product, Scope scope, Binding binding) =>
-            Bound.All(product.Terms, term => Term(term, scope, binding)).Select(values => values.Aggregate(1, (total, value) => total * value));
+        /// <summary>
+        /// Operators of one level, from the left: <c>8 - 3 - 2</c> is 3. The grammar puts products
+        /// inside sums, so an operand of + or - can be an operation of its own. Zip keeps the errors
+        /// of both operands.
+        /// </summary>
+        private static Bound<int> Operation(ExpressionOperationSyntax operation, Scope scope, Binding binding) =>
+            operation.Rest.Aggregate(
+                Expression(operation.First, scope, binding),
+                (left, part) => left
+                    .Zip(Expression(part.Operand, scope, binding), (a, b) => (Left: a, Right: b))
+                    .SelectMany(values => Apply(part, values.Left, values.Right)));
 
-        private static Bound<int> Term(TermSyntax term, Scope scope, Binding binding) => term.Choice switch
+        private static Bound<int> Apply(ExpressionOperationPart part, long left, long right) => part.Operator switch
+        {
+            ExpressionOperator.Plus => Held(left + right, part.OperatorSpan),
+            ExpressionOperator.Minus => Held(left - right, part.OperatorSpan),
+            ExpressionOperator.Asterisk => Held(left * right, part.OperatorSpan),
+            ExpressionOperator.Slash => right == 0
+                ? Bound<int>.Error(part.OperatorSpan, "Can't divide by zero")
+                : Held(left / right, part.OperatorSpan),
+            _ => throw new InvalidOperationException($"{part.Operator} isn't an operator of the grammar"),
+        };
+
+        private static Bound<int> Held(long value, CalcLexer.Span span) =>
+            value is >= int.MinValue and <= int.MaxValue
+                ? Bound<int>.Of((int)value)
+                : Bound<int>.Error(span, $"{value} isn't a number Calc can hold");
+
+        private static Bound<int> Primary(PrimarySyntax primary, Scope scope, Binding binding) => primary.Choice switch
         {
             NumberToken number => int.TryParse(number.Text, out var value)
                 ? Bound<int>.Of(value)
                 : Bound<int>.Error(number.Span, $"'{number.Text}' isn't a number Calc can hold"),
             NameToken name => Variable(name, scope, binding),
+            GroupPrimarySyntax group => Expression(group.Expression?.Choice, scope, binding),
             null => Bound<int>.Failed,
         };
 

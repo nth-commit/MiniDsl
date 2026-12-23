@@ -24,9 +24,9 @@ namespace MiniDsl.LanguageServer.Tests
                 new[]
                 {
                     "1:12-1:13 Error calc semantic: No variable is named 'z'",
-                    "3:9-3:9 Error calc syntax: Expected Number or Name, found the end of the line",
+                    "3:9-3:9 Error calc syntax: Expected '-', Number, Name or '(', found the end of the line",
                     "4:4-4:5 Error calc lexical: Can't read '?'",
-                    "6:5-6:5 Error calc syntax: Expected Number or Name, found the end of the input",
+                    "6:5-6:5 Error calc syntax: Expected '-', Number, Name or '(', found the end of the input",
                 },
                 diagnostics.Select(d => $"{Show(d.Range)} {d.Severity} {d.Source}: {d.Message}"));
         }
@@ -73,10 +73,10 @@ namespace MiniDsl.LanguageServer.Tests
         [InlineData("|", "let print")]
         [InlineData("let x = 1\n|", "let print")]
         [InlineData("let x = 1\npr|", "let print")]
-        [InlineData("let x = 1\nlet y = 2\nprint |", "x y")]
-        [InlineData("let x = 1\nprint x |", "* +")]
-        [InlineData("let x = 1\nprint x +|", "x")]
-        [InlineData("let x = |", "")]
+        [InlineData("let x = 1\nlet y = 2\nprint |", "- ( x y")]
+        [InlineData("let x = 1\nprint x |", "* / + -")]
+        [InlineData("let x = 1\nprint x +|", "- ( x")]
+        [InlineData("let x = |", "- (")]
         [InlineData("let x = 1\nlet |", "x")]
         public void Completes_what_the_grammar_expects_at_the_cursor(string marked, string expected)
         {

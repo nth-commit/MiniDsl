@@ -72,6 +72,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor UnknownBindingUnit = new DiagnosticDescriptor(
             "PG012", "Unknown binding unit", "BindingUnits names '{0}', which isn't a production {1} parses", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor LevelAsBindingUnit = new DiagnosticDescriptor(
+            "PG012", "BindingUnits names a level of operators", "BindingUnits names '{0}', a level under {1}, which a text has no node of unless it uses its operators; name {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor RootNotAUnit = new DiagnosticDescriptor(
             "PG016", "Root isn't a binding unit", "BindingUnits leaves out {0}, the production a compile binds first; name it too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -85,10 +88,10 @@ namespace MiniDsl
             "PG019", "Lex unwritten", "{0} doesn't write Lex, and the generator can't: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor BadFormat = new DiagnosticDescriptor(
-            "PG021", "Format can't be used", "{0} has [{1}], whose generator writes Lex, but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG024", "Format can't be used", "{0} has [{1}], whose generator writes Lex, but {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor NotAllowable = new DiagnosticDescriptor(
-            "PG022", "Keywords can't stand for it", "KeywordsAllowedAs names {0}, which isn't a terminal with a lexical production, or a production that reads one", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG025", "Keywords can't stand for it", "KeywordsAllowedAs names {0}, which isn't a terminal with a lexical production, or a production that reads one", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor EscapedLiteral = new DiagnosticDescriptor(
             "PG020", "Backslash in a literal", "{0} quotes {1}, which holds {2}: a W3C EBNF literal has no escapes, so each backslash in it is a backslash of the text. One backslash is '\\'.", "ParserGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
@@ -100,13 +103,22 @@ namespace MiniDsl
             "PG002", "Grammar error", "{0}: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor UnknownStart = new DiagnosticDescriptor(
-            "PG023", "Start isn't a production", "Starts names {0}, which isn't a production of {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+            "PG026", "Start isn't a production", "Starts names {0}, which isn't a production of {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor LookaheadConflict = new DiagnosticDescriptor(
             "PG003", "Lookahead doesn't decide a choice", "{0}, looking {1} tokens ahead: {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor LookaheadTooShort = new DiagnosticDescriptor(
             "PG005", "Lookahead must be at least 1", "Lookahead is {0}; a parser looks at least one token ahead", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor NegativeMaxDepth = new DiagnosticDescriptor(
+            "PG021", "MaxDepth must not be negative", "MaxDepth is {0}; give the number of levels a text can nest, or 0 for no limit", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor BadOperators = new DiagnosticDescriptor(
+            "PG022", "Operators names a production without levels of operators", "{0}: Operators: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor SharedOptionName = new DiagnosticDescriptor(
+            "PG023", "Two options of a choice have one name", "{0}: {1}; give each its own name with /*= Name */", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor NotTopLevel = new DiagnosticDescriptor(
             "PG004", "Generated class must be top-level", "A [GeneratedLexer], [GeneratedParser] or [GeneratedCompiler] class must be a top-level partial class", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -227,6 +239,9 @@ namespace MiniDsl
                 return;
             }
 
+            // A parser or lexer with an error still gets what its class's own methods name, once the
+            // grammar is read.
+            var failed = false;
             if (target.Stage > 0)
             {
                 switch (target.PreviousState)
@@ -245,14 +260,14 @@ namespace MiniDsl
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         StageBeforeLessAccessible, location, target.ClassName, StageNames[target.Stage - 1], target.Previous!.Replace("global::", "")));
-                    return;
+                    failed = true;
                 }
 
                 if (target.Stage == 1 && target.Foreign && target.ForeignVersion != Version)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         OtherVersion, location, Display(AttributeNames[1]), target.Previous!.Replace("global::", ""), target.ForeignVersion is { } version ? "MiniDsl " + version : "an earlier MiniDsl", Version));
-                    return;
+                    failed = true;
                 }
             }
 
@@ -277,7 +292,13 @@ namespace MiniDsl
             if (target.Stage == 1 && target.Lookahead < 1)
             {
                 context.ReportDiagnostic(Diagnostic.Create(LookaheadTooShort, location, target.Lookahead));
-                return;
+                failed = true;
+            }
+
+            if (target.Stage == 1 && target.MaxDepth < 0)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(NegativeMaxDepth, location, target.MaxDepth));
+                failed = true;
             }
 
             // Each stage reports the errors of what it adds: the lexer those of the terminals and the
@@ -291,10 +312,7 @@ namespace MiniDsl
                 context.ReportDiagnostic(Diagnostic.Create(BadTerminal, location, terminal, message));
             }
 
-            if (errors.Count > 0)
-            {
-                return;
-            }
+            failed |= errors.Count > 0;
 
             // A lexer in another assembly keeps its grammar's text; one in this assembly names a file.
             var name = target.Grammar.Replace('\\', '/');
@@ -310,6 +328,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarNotFound, location, target.Grammar));
                 }
 
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
                 return;
             }
 
@@ -356,11 +375,19 @@ namespace MiniDsl
             }
             catch (GrammarException e)
             {
-                if (lexes)
+                // A bad terminal can leave a production undefined, which isn't a second mistake.
+                if (lexes && !failed)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                return;
+            }
+
+            if (failed)
+            {
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -384,6 +411,8 @@ namespace MiniDsl
 
                 if (bad.Count > 0)
                 {
+                    // The parser doesn't read the brackets, so it needs the lexer's types.
+                    Failed(context, target, file, syntactic, kinds);
                     return;
                 }
 
@@ -437,6 +466,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -448,12 +478,36 @@ namespace MiniDsl
 
             if (conflicts.Length > 0)
             {
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
             var lines = new Emitter(target, file, syntactic, kinds, analysis, null, allowed: allowed).Lines();
             // The views are the parser's, so they reserve its name.
-            var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines);
+            var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines, target.Operators.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList());
+            foreach (var shared in views.SharedNames.Where(_ => parses))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(SharedOptionName, location, target.Grammar, shared));
+            }
+
+            // Without its enum, a choice of operators makes no level, and what that reports isn't the mistake.
+            if (views.SharedNames.Length > 0)
+            {
+                Failed(context, target, file, syntactic, kinds);
+                return;
+            }
+
+            foreach (var problem in views.Problems.Where(_ => parses))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(BadOperators, location, target.Grammar, problem));
+            }
+
+            if (views.Problems.Length > 0)
+            {
+                Failed(context, target, file, syntactic, kinds);
+                return;
+            }
+
             if (views.Clashes.Length > 0)
             {
                 if (parses)
@@ -461,6 +515,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(TypeClash, location, target.Grammar, string.Join(", ", views.Clashes)));
                 }
 
+                Failed(context, target, file, syntactic, kinds);
                 return;
             }
 
@@ -474,27 +529,49 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(UnknownBindingUnit, location, unit, target.Grammar));
                 }
 
-                if (unknown.Length > 0)
+                // A level isn't always in the tree, so it can't bind on its own.
+                var levels = units.Where(u => views.LevelOf(u) != null).OrderBy(u => u, StringComparer.Ordinal).ToImmutableArray();
+                foreach (var level in levels)
                 {
-                    return;
+                    context.ReportDiagnostic(Diagnostic.Create(LevelAsBindingUnit, location, level, views.LevelOf(level)!.Top));
                 }
 
-                var outside = starts.Where(s => !units.Contains(s)).ToList();
-                foreach (var start in outside)
+                var wrong = unknown.Length > 0 || levels.Length > 0;
+                foreach (var start in starts.Where(s => !units.Contains(s)))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(RootNotAUnit, location, start));
+                    wrong = true;
                 }
 
-                if (outside.Count > 0)
-                {
-                    return;
-                }
-
-                sweep = SweepKinds.Of(units, file, syntactic, lines);
+                // With wrong units, every node is one, as without BindingUnits: the class's own
+                // methods then have the types they name, and C# reports nothing about them.
+                sweep = wrong ? null : SweepKinds.Of(units, file, syntactic, lines);
             }
 
             var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep, allowed: allowed).Emit();
             context.AddSource($"{target.ClassName}.{(parses ? "Parser" : "Compiler")}.g.cs", SourceText.From(source, Encoding.UTF8));
+        }
+
+        /// <summary>What a class is written from when its grammar can't be read: no productions.</summary>
+        private static readonly GrammarFile NoGrammar = new GrammarFile(ImmutableDictionary<string, GrammarNode>.Empty, null);
+
+        /// <summary>
+        /// What a lexer or parser gets when its build has failed. A lexer gets its token types, which
+        /// the parser's own methods name too, and a parser what its class's methods need. A
+        /// compiler gets nothing: its methods name the views, which the parser doesn't have.
+        /// </summary>
+        private static void Failed(SourceProductionContext context, Target target, GrammarFile file, ImmutableArray<string> productions, ImmutableDictionary<string, string> kinds)
+        {
+            if (target.Stage > 1)
+            {
+                return;
+            }
+
+            var emitter = new Emitter(target, file, productions, kinds, null, null, lex: target.WritesLex ? LexPlan.WrittenAlone : LexPlan.Failed);
+            var lexes = target.Stage == 0;
+            context.AddSource(
+                $"{target.ClassName}.{(lexes ? "Tokens" : "Parser")}.g.cs",
+                SourceText.From(lexes ? emitter.Emit() : emitter.EmitFailed(), Encoding.UTF8));
         }
 
         /// <summary>
@@ -708,7 +785,9 @@ namespace MiniDsl
             string? Error = null,
             string? Format = null,
             string KeywordsAllowedAs = "",
-            string Starts = "")
+            string Starts = "",
+            int MaxDepth = 0,
+            string Operators = "")
         {
             /// <summary>The productions a whole input can be, from the parser's Starts: the first production without it.</summary>
             public ImmutableArray<string> StartsOf(GrammarFile file) =>
@@ -725,12 +804,12 @@ namespace MiniDsl
                 Other != null
                 || IsNested
                 || (Stage > 0 && (PreviousState != LinkState.Found || (Accessibility == "public" && PreviousAccessibility != "public")))
-                || (Stage == 1 && (Lookahead < 1 || (Foreign && ForeignVersion != Version)));
+                || (Stage == 1 && (Lookahead < 1 || MaxDepth < 0 || (Foreign && ForeignVersion != Version)));
 
             /// <summary>
             /// The stage with the grammar and terminals of the one before it, from
             /// <paramref name="before"/>: the one whose full name is <see cref="Previous"/>. A
-            /// compiler takes its parser's token type and lookahead too.
+            /// compiler takes its parser's token type, lookahead and operators too.
             /// </summary>
             public Target Link(ImmutableArray<Target> before)
             {
@@ -755,6 +834,7 @@ namespace MiniDsl
                     Lookahead = previous.Stage == 1 ? previous.Lookahead : Lookahead,
                     KeywordsAllowedAs = previous.Stage == 1 ? previous.KeywordsAllowedAs : KeywordsAllowedAs,
                     Starts = previous.Stage == 1 ? previous.Starts : Starts,
+                    Operators = previous.Stage == 1 ? previous.Operators : Operators,
                     PreviousAccessibility = previous.Accessibility,
                     PreviousName = previous.ClassName,
                     GrammarText = previous.GrammarText,
@@ -845,6 +925,8 @@ namespace MiniDsl
                 var keywordsAllowedAs = "";
                 var starts = "";
                 var lookahead = 4;
+                var maxDepth = 64;
+                var operators = "";
                 string? binds = null;
                 string? bindContext = null;
                 string? input = null;
@@ -873,6 +955,14 @@ namespace MiniDsl
                     if (argument.Key == "Lookahead" && argument.Value.Value is int k)
                     {
                         lookahead = k;
+                    }
+                    else if (argument.Key == "MaxDepth" && argument.Value.Value is int depth)
+                    {
+                        maxDepth = depth;
+                    }
+                    else if (argument.Key == "Operators" && !argument.Value.IsNull)
+                    {
+                        operators = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
                     else if (argument.Key == "Terminals" && !argument.Value.IsNull)
                     {
@@ -933,7 +1023,9 @@ namespace MiniDsl
                     SkipWhitespace: skipWhitespace,
                     Error: error,
                     KeywordsAllowedAs: stage == 1 ? keywordsAllowedAs : "",
-                    Starts: stage == 1 ? starts : "");
+                    Starts: stage == 1 ? starts : "",
+                    MaxDepth: maxDepth,
+                    Operators: operators);
             }
 
             /// <summary>The <see cref="Other"/> of a MiniDsl target whose class has a format's attribute too, which reports it.</summary>

@@ -108,8 +108,8 @@ namespace MiniDsl.Tests
             Assert.Equal(
                 new[]
                 {
-                    "PG022: KeywordsAllowedAs names Shop, which isn't a terminal with a lexical production, or a production that reads one",
-                    "PG022: KeywordsAllowedAs names NEWLINE, which isn't a terminal with a lexical production, or a production that reads one",
+                    "PG025: KeywordsAllowedAs names Shop, which isn't a terminal with a lexical production, or a production that reads one",
+                    "PG025: KeywordsAllowedAs names NEWLINE, which isn't a terminal with a lexical production, or a production that reads one",
                 },
                 diagnostics);
         }
@@ -166,7 +166,7 @@ namespace MiniDsl.Tests
         public void Reports_a_production_that_reads_no_terminal_with_a_production()
         {
             Assert.Equal(
-                new[] { "PG022: KeywordsAllowedAs names Entry, which isn't a terminal with a lexical production, or a production that reads one" },
+                new[] { "PG025: KeywordsAllowedAs names Entry, which isn't a terminal with a lexical production, or a production that reads one" },
                 Diagnostics(", KeywordsAllowedAs = new[] { \"Entry\" }", Mapping));
         }
 

@@ -22,14 +22,14 @@ namespace MiniDsl.LanguageServer.Tests
 
             var published = await session.OpenAsync(Uri, "calc", CalcFeatureTests.Broken);
             Assert.Equal(
-                new[] { "No variable is named 'z'", "Expected Number or Name, found the end of the line", "Can't read '?'", "Expected Number or Name, found the end of the input" },
+                new[] { "No variable is named 'z'", "Expected '-', Number, Name or '(', found the end of the line", "Can't read '?'", "Expected '-', Number, Name or '(', found the end of the input" },
                 published.Diagnostics.Select(d => d.Message.String));
 
             var program = Assert.Single(await session.SymbolsAsync(Uri));
             Assert.Equal(6, program.Children!.Count());
 
             var completions = await session.CompleteAsync(Uri, new Position(6, 6));
-            Assert.Equal(new[] { "x", "y" }, completions.Select(c => c.Label));
+            Assert.Equal(new[] { "-", "(", "x", "y" }, completions.Select(c => c.Label));
 
             var definition = Assert.Single(await session.DefinitionAsync(Uri, new Position(2, 10)));
             Assert.Equal(new Range(1, 4, 1, 5), definition.Range);
@@ -52,7 +52,7 @@ namespace MiniDsl.LanguageServer.Tests
             var broken = await session.ChangeAsync(Uri, 3, "let y = 1\nprint y +\n");
 
             Assert.Empty(fixedText.Diagnostics);
-            Assert.Equal("1:9 Expected Number or Name, found the end of the input", broken.Diagnostics.Select(d => $"{d.Range.Start.Line}:{d.Range.Start.Character} {d.Message.String}").Single());
+            Assert.Equal("1:9 Expected '-', Number, Name or '(', found the end of the input", broken.Diagnostics.Select(d => $"{d.Range.Start.Line}:{d.Range.Start.Character} {d.Message.String}").Single());
         }
 
         [Fact]

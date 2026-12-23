@@ -23,12 +23,16 @@ namespace MiniDsl.Tests
                 [GeneratedLexer("demo.ebnf", Terminals = new[] { TERMINALS })]
                 public static partial class DemoLexer
                 {
-                    public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
-                        throw new System.NotImplementedException();
+                    LEX
                 }
 
                 PARSER
             }
+            """;
+
+        private const string Lex = """
+            public static partial System.Collections.Generic.IReadOnlyList<Token> Lex(string text, Problems problems) =>
+                throw new System.NotImplementedException();
             """;
 
         private const string Parser = """
@@ -168,6 +172,31 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
+        public void Reports_a_negative_depth()
+        {
+            var (_, diagnostics) = Run("List ::= 'a'\n", options: ", MaxDepth = -1");
+
+            Assert.Equal(new[] { "PG021: MaxDepth is -1; give the number of levels a text can nest, or 0 for no limit" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>The parser counts levels only where a production is read inside itself, and only with a limit.</summary>
+        [Theory]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name\n", "", 0)]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' Item ')'\n", "", 1)]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' List ')' | '[' Item ']'\n", "", 2)]
+        [InlineData("List ::= Item ( NEWLINE Item )*\nItem ::= Name | '(' Item ')'\n", ", MaxDepth = 0", 0)]
+        public void Counts_levels_where_a_production_is_read_inside_itself(string grammar, string options, int places)
+        {
+            var (compilation, diagnostics) = Run(grammar, options: options);
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            var code = ParserCode(compilation);
+            Assert.Equal(places, code.Split("Nest(Position.").Length - 1);
+            Assert.Equal(places > 0, code.Contains("_nesting"));
+        }
+
+        [Fact]
         public void Parses_an_input_as_the_first_production()
         {
             var (compilation, diagnostics) = Run("Item ::= 'a' Name | 'b'\nList ::= Item ( NEWLINE Item )*\n");
@@ -266,6 +295,149 @@ namespace MiniDsl.Tests
             Assert.Equal("IReadOnlyList<ListLine>", Property(compilation, "ListSyntax", "Lines"));
         }
 
+        private const string Levels = "Sum ::= Product ( '+' Product )*\nProduct ::= Unary ( '*' Unary )*\nUnary ::= '-' Unary | Primary\nPrimary ::= Name | '(' Expression ')'\n";
+
+        /// <summary>
+        /// The levels under a production Operators names share a view, and one that isn't only
+        /// operators between operands has its own. A level that only reads the next has none.
+        /// </summary>
+        [Fact]
+        public void Gives_levels_of_operators_one_view()
+        {
+            var (compilation, diagnostics) = Run("List ::= Expression ( NEWLINE Expression )*\nExpression ::= Sum\n" + Levels, options: ", Operators = new[] { \"Expression\" }");
+            string[] Views(string union) => Cases(compilation, "Demo.DemoGrammar+" + union).ToArray();
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(new[] { "ExpressionOperationSyntax", "UnarySyntax", "PrimarySyntax" }, Views("ExpressionChoice"));
+            Assert.Equal(new[] { "Plus", "Asterisk" }, Members(compilation, "ExpressionOperator"));
+            Assert.Equal("ExpressionChoice?", Property(compilation, "ExpressionSyntax", "Choice"));
+            Assert.Equal("ExpressionChoice?", Property(compilation, "UnarySyntax", "Unary"));
+            Assert.Null(compilation.GetTypeByMetadataName("Demo.DemoGrammar+SumSyntax"));
+            Assert.Equal(
+                new[] { "ErrorSyntax", "MisplacedSyntax", "ExpressionSyntax", "ListSyntax", "PrimarySyntax", "ExpressionOperationSyntax", "UnarySyntax" },
+                Views("Syntax"));
+        }
+
+        [Theory]
+        [InlineData("List ::= Expression\nExpression ::= Sum ( SumOperator Sum )*\nSumOperator ::= '%' | '-'\n", "Expression\", \"Sum", "the operators of Sum get a type named SumOperator, and the parser class has another of that name; rename the production SumOperator")]
+        [InlineData("List ::= Expression\nExpression ::= Sum\n", "Missing", "'Missing' isn't a production the grammar parses")]
+        [InlineData("List ::= Expression\nExpression ::= Sum\n", "Primary", "Primary isn't a level of operators, which reads one production, alone or with operators and operands around it, as in Primary ::= Y ( '+' Y )*")]
+        [InlineData("List ::= Expression\nExpression ::= Sum ( '?' Sum ':' Sum )?\n", "Expression", "Expression reads more than operators between operands, so it needs a view of its own; add a production above it, as in AnyExpression ::= Expression, and name that")]
+        [InlineData("List ::= Expression ( NEWLINE Sum )*\nExpression ::= Sum\n", "Expression", "List reads Sum on a line of its own, and Sum is a level under Expression; read Expression there")]
+        [InlineData("List ::= Expression\nExpression ::= Sum ( '-' Sum /*= Plus */ | '%' Sum )?\n", "Expression", "'-' and '+' would both be ExpressionOperator.Plus; name one with /*= Name */")]
+        [InlineData("List ::= Expression Other\nOther ::= ':' Sum\nExpression ::= Sum\n", "Expression\", \"Other", "Other isn't a level of operators, which reads one production, alone or with operators and operands around it, as in Other ::= Y ( '+' Y )*")]
+        [InlineData("List ::= Expression Other\nOther ::= Sum ( ';' Sum )*\nExpression ::= Sum\n", "Expression\", \"Other", "Sum is a level under both Expression and Other")]
+        [InlineData("List ::= Expression Tail\nTail ::= ':' ( '=' Sum | '<' Product )\nExpression ::= Sum\n", "Expression", "Tail reads Product and Sum where either can stand, and the tree doesn't tell them apart; read Expression for one, or name the options they are in with /*= Name */")]
+        public void Reports_operators_it_cannot_give_levels(string grammar, string names, string expected)
+        {
+            var (_, diagnostics) = Run(grammar + Levels, options: $", Operators = new[] {{ \"{names}\" }}");
+
+            Assert.Equal(new[] { "PG022: demo.ebnf: Operators: " + expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>Two options of a choice with one name are reported, wherever the choice is: it would have no enum or union.</summary>
+        [Theory]
+        [InlineData("Item ::= '+' /*= Op */ | '-' /*= Op */", "'+' and '-' in Item would both be named Op")]
+        [InlineData("Item ::= '+' | '-' /*= Plus */", "'+' and '-' in Item would both be named Plus")]
+        [InlineData("Item ::= 'a' Name /*= Op */ | 'b' '(' Name ')' /*= Op */", "'a' Name and 'b' '(' Name ')' in Item would both be named Op")]
+        [InlineData("Item ::= Name ( 'up' /*= Op */ | 'down' /*= Op */ )", "'up' and 'down' in Item would both be named Op")]
+        [InlineData("Item ::= '+' Name /*= Op */ | '-' Name /*= Op */ | '*' Name", "'+' Name and '-' Name in Item would both be named Op")]
+        public void Reports_two_options_with_one_name(string item, string expected)
+        {
+            var (_, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\n" + item + "\n");
+
+            Assert.Equal(new[] { $"PG023: demo.ebnf: {expected}; give each its own name with /*= Name */" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>A name the grammar doesn't write, or one that another choice has too, is no mistake.</summary>
+        [Theory]
+        [InlineData("Item ::= 'up' | 'Up'")]
+        [InlineData("Item ::= A | B\nA ::= 'x' /*= Same */ | 'y'\nB ::= 'z' /*= Same */ | 'w'")]
+        [InlineData("Item ::= A | 'z' /*= Same */\nA ::= 'x' /*= Same */ | 'y'")]
+        public void Reads_options_whose_names_can_be_alike(string item)
+        {
+            var (compilation, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\n" + item + "\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+        }
+
+        /// <summary>An operator with a shared name is the mistake, and what follows from it for the levels isn't reported.</summary>
+        [Fact]
+        public void Reports_two_operators_with_one_name_once()
+        {
+            var (_, diagnostics) = Run(
+                "List ::= Expression\nExpression ::= Primary ( Op Primary )*\nOp ::= '+' /*= Add */ | '-' /*= Add */\nPrimary ::= Name\n",
+                options: ", Operators = new[] { \"Expression\" }");
+
+            Assert.Equal(new[] { "PG023: demo.ebnf: '+' and '-' in Op would both be named Add; give each its own name with /*= Name */" }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+        }
+
+        /// <summary>A property says it can be null for a part the text leaves out, only where the grammar lets it.</summary>
+        [Fact]
+        public void Says_when_a_part_can_be_left_out()
+        {
+            var (compilation, _) = Run("List ::= Item ( NEWLINE Item )*\nItem ::= Sign? Name\nSign ::= '+' | '-'\n");
+            var code = ParserCode(compilation);
+
+            Assert.Contains("The Sign at the ^ in <c>Item ::= Sign? ^ Name</c>. Null when the text leaves it out, or the parser stopped before it.", code);
+            Assert.Contains("The Name at the ^ in <c>Item ::= Sign? Name ^</c>. Null when the parser stopped before it.", code);
+        }
+
+        /// <summary>A level that reads only the next makes no node, so a node of it has every part its other options need.</summary>
+        [Fact]
+        public void Says_a_level_that_has_a_node_has_its_operand()
+        {
+            var (compilation, _) = Run(
+                "List ::= Expression\nExpression ::= Unary\nUnary ::= '-' Unary | '!' Unary | Primary\nPrimary ::= Name\n",
+                options: ", Operators = new[] { \"Expression\" }");
+
+            var summary = ParserCode(compilation).Split('\n').Single(l => l.Contains("The Unary at the ^"));
+            Assert.Contains("Null when the parser stopped before it.", summary);
+        }
+
+        /// <summary>A level can't bind on its own, and without BindingUnits a unit has the view the levels share.</summary>
+        [Theory]
+        [InlineData(", BindingUnits = new[] { \"List\", \"Expression\" }", null)]
+        [InlineData("", null)]
+        [InlineData(", BindingUnits = new[] { \"List\", \"Sum\" }", "PG012: BindingUnits names 'Sum', a level under Expression, which a text has no node of unless it uses its operators; name Expression")]
+        public void Compiles_levels_of_operators(string units, string? expected)
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Expression ( NEWLINE Expression )*\nExpression ::= Sum\n" + Levels,
+                attribute: "GeneratedCompiler",
+                options: ", Binds = typeof(string)" + units,
+                parserOptions: ", Operators = new[] { \"Expression\" }",
+                extra: """
+                    namespace Demo
+                    {
+                        public static partial class DemoCompiler
+                        {
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => Bound<string>.Absent;
+                        }
+                    }
+                    """);
+
+            Assert.Equal(expected == null ? new string[0] : new[] { expected }, diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            if (expected == null)
+            {
+                Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            }
+        }
+
+        /// <summary>Options that differ only in the punctuation they start with are one view, with a Kind.</summary>
+        [Fact]
+        public void Gives_options_that_differ_in_leading_punctuation_a_kind()
+        {
+            var (compilation, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\nItem ::= '+' Name | '-' Name\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(new[] { "Plus", "Minus" }, Members(compilation, "ItemKind"));
+            Assert.Equal("NameToken?", Property(compilation, "ItemSyntax", "Name"));
+        }
+
         [Fact]
         public void Gives_a_choice_of_keywords_an_enum()
         {
@@ -276,6 +448,42 @@ namespace MiniDsl.Tests
             Assert.Equal(new[] { "Low", "VeryHigh", "UpperSnake", "None" }, Members(compilation, "Level"));
             Assert.Equal("Level", Property(compilation, "LevelSyntax", "Value"));
             Assert.Equal("IReadOnlyList<Level>", Property(compilation, "ListSyntax", "Levels"));
+        }
+
+        [Fact]
+        public void Gives_a_choice_of_punctuation_an_enum()
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Name ( Op Name )* Sign?\n"
+                + "Op ::= '==' | '!=' | '<=' | '<' | '&&' | '||' | '??' | '*' | '/' | 'and' | '- -' | '\u2192' | '2x' | Sign\n"
+                + "Sign ::= '+' | '-' /*= Negate */\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(
+                new[] { "EqualsEquals", "ExclamationEquals", "LessThanEquals", "LessThan", "AmpersandAmpersand", "BarBar", "QuestionQuestion", "Asterisk", "Slash", "And", "MinusSpaceMinus", "U2192", "_2x", "Plus", "Negate" },
+                Members(compilation, "Op"));
+            Assert.Equal("Op", Property(compilation, "OpSyntax", "Value"));
+            Assert.Equal("IReadOnlyList<Op>", Property(compilation, "ListSyntax", "Ops"));
+            Assert.Equal("Sign?", Property(compilation, "ListSyntax", "Sign"));
+        }
+
+        /// <summary>
+        /// Punctuation chosen inside a production is the view's Kind, unless it stands elsewhere
+        /// in the production too, or keywords are chosen there, whose Kind it is.
+        /// </summary>
+        [Theory]
+        [InlineData("( '+' | '-' )? Name", "Plus Minus")]
+        [InlineData("( ',' | ';' )? Name ',' Name", null)]
+        [InlineData("( '[' | '(' ) Name ( ']' | ')' )", null)]
+        [InlineData("( '+' | '-' ) Name ( 'up' | 'down' )", "Up Down")]
+        public void Gives_punctuation_inside_a_production_a_kind(string item, string? members)
+        {
+            var (compilation, diagnostics) = Run("List ::= Item ( NEWLINE Item )*\nItem ::= " + item + "\n");
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            Assert.Equal(members, compilation.GetTypeByMetadataName("Demo.DemoGrammar+ItemKind") == null ? null : string.Join(" ", Members(compilation, "ItemKind")));
         }
 
         [Fact]
@@ -372,7 +580,7 @@ namespace MiniDsl.Tests
         [Fact]
         public void Reports_a_public_parser_over_an_internal_lexer()
         {
-            var (_, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
+            var (compilation, diagnostics) = Run("List ::= Name\n", attribute: "GeneratedLexer", extra: """
                 namespace Demo
                 {
                     [MiniDsl.GeneratedLexer("demo.ebnf", Terminals = new[] { "Name" })]
@@ -385,6 +593,8 @@ namespace MiniDsl.Tests
                     [MiniDsl.GeneratedParser(typeof(InnerLexer))]
                     public static partial class DemoGrammar
                     {
+                        private static partial string? ExpectedLabel(Expectation at) => at switch { Position.List_Name => "name", _ => null };
+                        private static partial string? FoundLabel(InnerLexer.Token token) => null;
                     }
                 }
                 """);
@@ -392,6 +602,7 @@ namespace MiniDsl.Tests
             Assert.Equal(
                 new[] { "PG014: DemoGrammar is public, but its lexer Demo.InnerLexer is internal; make the lexer public too" },
                 diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            Assert.Equal(new string[0], compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
         }
 
         /// <summary>
@@ -696,6 +907,88 @@ namespace MiniDsl.Tests
             Assert.Equal(WithoutDocs(ParserCode(plain)), WithoutDocs(code));
         }
 
+        /// <summary>
+        /// What a build error stops the generator from writing would give C# errors of its own in the
+        /// class's methods, which hide it. So the types those methods name are written all the same.
+        /// </summary>
+        [Theory]
+        [InlineData("PG001", null, "", "")]
+        [InlineData("PG002", "Item ::= ( 'a'\n", "", "")]
+        [InlineData("PG002", "List ::= Item\nItem ::= Missing\n", "", "")]
+        [InlineData("PG002", "List ::= Item\nItem ::= 'a' [a-z]\n", "", "")]
+        [InlineData("PG003", "List ::= Item\nItem ::= Item 'a' | 'b'\n", "", "")]
+        [InlineData("PG005", "List ::= Item\nItem ::= 'a'\n", ", Lookahead = 0", "")]
+        [InlineData("PG006", "List ::= Item\nItem ::= 'a' Error\nError ::= 'b' Name\n", "", "")]
+        [InlineData("PG007", "List ::= Item\nItem ::= 'a'\n", "", "\"Name\", \"Name\"")]
+        [InlineData("PG007", "List ::= Item\nItem ::= 'a' Error\n", "", "\"Name\", \"Error\"")]
+        [InlineData("PG007", "List ::= Item\nItem ::= 'a' Error\nError ::= [a-z]\n", "", "\"Name\", \"Error\"")]
+        [InlineData("PG017", "List ::= Item\nItem ::= 'a'\n", "", "\"Name\" }, Brackets = new[] { \"()\"")]
+        [InlineData("PG021", "List ::= Item\nItem ::= 'a'\n", ", MaxDepth = -1", "")]
+        [InlineData("PG022", "List ::= Item\nItem ::= 'a'\n", ", Operators = new[] { \"Missing\" }", "")]
+        [InlineData("PG023", "List ::= Item\nItem ::= '+' /*= Op */ | '-' /*= Op */\n", "", "")]
+        public void Gives_a_build_error_alone(string id, string? grammar, string options, string terminals)
+        {
+            // The class's methods name places and productions of a grammar the generator can read.
+            var reads = id != "PG001" && id != "PG002" || grammar?.Contains("[a-z]") == true;
+            // Error can't be a terminal, and the grammar that uses it as one can't be read.
+            reads &= grammar?.Contains("'a' Error\n") != true || grammar.Contains("Error ::=");
+            var labels = "at switch { " + (reads ? "Kind.List => \"list\", Position.List_Item => \"item\", " : "") + "DemoLexer.TokenKind.Name => \"name\", _ => null }";
+            foreach (var writesLex in new[] { true, false })
+            {
+                var (compilation, diagnostics) = Run(
+                    grammar == null ? null : grammar + "Name ::= [a-z]+\n",
+                    terminals: terminals.Length > 0 ? terminals : "\"Name\"",
+                    options: options,
+                    hooks: false,
+                    writesLex: writesLex,
+                    extra: $$"""
+                        namespace Demo
+                        {
+                            public static partial class DemoGrammar
+                            {
+                                private static partial string? ExpectedLabel(Expectation at) => {{labels}};
+
+                                private static partial string? FoundLabel(DemoLexer.Token token) => token.Kind == DemoLexer.TokenKind.Name ? token.Text : null;
+                            }
+                        }
+                        """);
+
+                Assert.Equal(new[] { id }, diagnostics.Select(d => d.Id));
+                Assert.Equal(new string[0], compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+            }
+        }
+
+        /// <summary>A compiler whose BindingUnits are wrong still has what its class's methods name.</summary>
+        [Theory]
+        [InlineData("PG012", "\"List\", \"Missing\"")]
+        [InlineData("PG012", "\"List\", \"Sum\"")]
+        [InlineData("PG016", "\"Expression\"")]
+        public void Gives_an_error_in_the_binding_units_alone(string id, string units)
+        {
+            var (compilation, diagnostics) = Run(
+                "List ::= Expression ( NEWLINE Expression )*\nExpression ::= Sum\n" + Levels,
+                attribute: "GeneratedCompiler",
+                options: ", Binds = typeof(string), BindingUnits = new[] { " + units + " }",
+                parserOptions: ", Operators = new[] { \"Expression\" }",
+                extra: """
+                    namespace Demo
+                    {
+                        public static partial class DemoCompiler
+                        {
+                            private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
+                            {
+                                DemoGrammar.ListSyntax list => Bound<string>.Absent,
+                                DemoGrammar.ExpressionSyntax expression => Bound<string>.Absent,
+                                _ => Bound<string>.Absent,
+                            };
+                        }
+                    }
+                    """);
+
+            Assert.Equal(new[] { id }, diagnostics.Select(d => d.Id));
+            Assert.Equal(new string[0], compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()));
+        }
+
         private static string ParserCode(Compilation compilation) =>
             compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("DemoGrammar.Parser.g.cs", System.StringComparison.Ordinal)).ToString();
 
@@ -759,15 +1052,16 @@ namespace MiniDsl.Tests
         }
 
         private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Run(
-            string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "")
+            string? grammar, int? lookahead = null, string terminals = "\"Name\", \"NEWLINE\"", string? extra = null, string attribute = "GeneratedParser", bool hooks = true, string options = "", string parserOptions = "", bool writesLex = true)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             // The options are the parser's, or with [GeneratedCompiler], the compiler's.
             var compiles = attribute == "GeneratedCompiler";
             var source = Source
+                .Replace("LEX", writesLex ? Lex : "")
                 .Replace("PARSER", attribute == "GeneratedLexer" ? "" : Parser + (compiles ? Compiler : ""))
                 .Replace("HOOKS", hooks ? Hooks : "")
-                .Replace("LOOKAHEAD", (lookahead is { } k ? $", Lookahead = {k}" : "") + (compiles ? "" : options))
+                .Replace("LOOKAHEAD", (lookahead is { } k ? $", Lookahead = {k}" : "") + (compiles ? parserOptions : options))
                 .Replace("TERMINALS", terminals)
                 .Replace("OPTIONS", options);
             var compilation = CSharpCompilation.Create(

@@ -5,13 +5,17 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 namespace MiniDsl.LanguageServer.Features
 {
     /// <summary>
-    /// Semantic tokens from the tree: a keyword or punctuation token by its kind, and a named
-    /// terminal by the language's <see cref="DslLanguage.Classify"/>, which sees the nodes around
-    /// it, or else by its terminal's name. Layout and tokens the lexer couldn't read get none.
+    /// Semantic tokens from the tree. A keyword or a named terminal is what the language's
+    /// <see cref="DslLanguage.Classify"/> says, from the nodes around it; or else a keyword is a
+    /// keyword, and a named terminal goes by its terminal's name. Punctuation is an operator.
+    /// Layout and tokens the lexer couldn't read get none.
     /// </summary>
     public static class Highlighting
     {
-        /// <summary>The token types and modifiers the server can give, in legend order.</summary>
+        /// <summary>
+        /// The token types and modifiers the server can give, in legend order: every standard one,
+        /// since a host's <see cref="DslLanguage.Classify"/> may give any of them.
+        /// </summary>
         public static readonly SemanticTokensLegend Legend = new()
         {
             TokenTypes = new Container<SemanticTokenType>(
@@ -28,11 +32,28 @@ namespace MiniDsl.LanguageServer.Features
                 SemanticTokenType.Parameter,
                 SemanticTokenType.Method,
                 SemanticTokenType.Macro,
-                SemanticTokenType.Comment),
+                SemanticTokenType.Comment,
+                SemanticTokenType.Class,
+                SemanticTokenType.Enum,
+                SemanticTokenType.Interface,
+                SemanticTokenType.Struct,
+                SemanticTokenType.TypeParameter,
+                SemanticTokenType.Event,
+                SemanticTokenType.Modifier,
+                SemanticTokenType.Regexp,
+                new SemanticTokenType("decorator"),
+                new SemanticTokenType("label")),
             TokenModifiers = new Container<SemanticTokenModifier>(
                 SemanticTokenModifier.Declaration,
                 SemanticTokenModifier.Readonly,
-                SemanticTokenModifier.DefaultLibrary),
+                SemanticTokenModifier.DefaultLibrary,
+                SemanticTokenModifier.Definition,
+                SemanticTokenModifier.Static,
+                SemanticTokenModifier.Deprecated,
+                SemanticTokenModifier.Abstract,
+                SemanticTokenModifier.Async,
+                SemanticTokenModifier.Modification,
+                SemanticTokenModifier.Documentation),
         };
 
         /// <summary>A token to highlight: where it is, on one line, and its class.</summary>
@@ -66,7 +87,7 @@ namespace MiniDsl.LanguageServer.Features
         {
             _ when token.IsLayout => null,
             "Error" => null,
-            "Keyword" => SemanticTokenType.Keyword,
+            "Keyword" => language.Classify(token, path) ?? SemanticTokenType.Keyword,
             "Punctuation" => SemanticTokenType.Operator,
             _ => language.Classify(token, path) ?? ByName(token.Kind),
         };
