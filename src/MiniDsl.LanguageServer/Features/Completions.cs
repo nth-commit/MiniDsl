@@ -27,7 +27,10 @@ namespace MiniDsl.LanguageServer.Features
             var probe = Probe(text.Substring(0, start), document.Language.CompletionWord, out var at);
             var replace = document.Lines.RangeOf(start, offset - start);
             var items = ImmutableArray.CreateBuilder<CompletionItem>();
-            foreach (var terminal in document.Language.ExpectedAt(probe, at))
+            var expected = document.FileName != null && document.Language.ExpectedAtFile is { } file
+                ? file(probe, at, document.FileName)
+                : document.Language.ExpectedAt(probe, at);
+            foreach (var terminal in expected)
             {
                 if (terminal.Length > 2 && terminal[0] == '\'')
                 {

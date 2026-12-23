@@ -99,6 +99,9 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor GrammarError = new DiagnosticDescriptor(
             "PG002", "Grammar error", "{0}: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor UnknownStart = new DiagnosticDescriptor(
+            "PG023", "Start isn't a production", "Starts names {0}, which isn't a production of {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         private static readonly DiagnosticDescriptor LookaheadConflict = new DiagnosticDescriptor(
             "PG003", "Lookahead doesn't decide a choice", "{0}, looking {1} tokens ahead: {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -314,13 +317,34 @@ namespace MiniDsl
             GrammarAnalysis analysis;
             ImmutableArray<string> syntactic;
             var terminals = kinds.Keys.ToImmutableHashSet();
-            string start;
+            ImmutableArray<string> starts;
             try
             {
                 file = Ebnf.ReadFile(grammar.Text);
-                // A whole input is the production the grammar defines first.
-                start = file.First ?? throw new GrammarException("it defines no productions");
-                var reachable = Ebnf.Reachable(file.Productions, start, terminals);
+                // A whole input is the production the grammar defines first, or one Starts names.
+                _ = file.First ?? throw new GrammarException("it defines no productions");
+                starts = target.StartsOf(file);
+                // A lexer doesn't know which productions its parser starts from, so it takes the
+                // keywords of every production outside the terminals' own.
+                var lexical = terminals.Where(file.Productions.ContainsKey)
+                    .SelectMany(t => Ebnf.Reachable(file.Productions, t, ImmutableHashSet<string>.Empty))
+                    .ToImmutableHashSet(StringComparer.Ordinal);
+                var from = target.Stage == 0 ? starts.AddRange(file.Productions.Keys.Where(p => !lexical.Contains(p) && !starts.Contains(p))) : starts;
+                var missing = starts.Where(s => !file.Productions.ContainsKey(s) || terminals.Contains(s)).ToList();
+                if (missing.Count > 0)
+                {
+                    if (parses)
+                    {
+                        foreach (var unknown in missing)
+                        {
+                            context.ReportDiagnostic(Diagnostic.Create(UnknownStart, location, unknown, target.Grammar));
+                        }
+                    }
+
+                    return;
+                }
+
+                var reachable = from.SelectMany(s => Ebnf.Reachable(file.Productions, s, terminals)).ToImmutableHashSet(StringComparer.Ordinal);
                 var undefined = reachable.Where(n => !file.Productions.ContainsKey(n)).OrderBy(n => n, StringComparer.Ordinal).ToList();
 
                 if (undefined.Count > 0)
@@ -404,7 +428,7 @@ namespace MiniDsl
 
             try
             {
-                analysis = GrammarAnalysis.Analyze(file.Productions, start, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead, allowed);
+                analysis = GrammarAnalysis.Analyze(file.Productions, starts, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead, allowed);
             }
             catch (GrammarException e)
             {
@@ -455,9 +479,14 @@ namespace MiniDsl
                     return;
                 }
 
-                if (!units.Contains(start))
+                var outside = starts.Where(s => !units.Contains(s)).ToList();
+                foreach (var start in outside)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(RootNotAUnit, location, start));
+                }
+
+                if (outside.Count > 0)
+                {
                     return;
                 }
 
@@ -649,8 +678,15 @@ namespace MiniDsl
             bool SkipWhitespace = true,
             string? Error = null,
             string? Format = null,
-            string KeywordsAllowedAs = "")
+            string KeywordsAllowedAs = "",
+            string Starts = "")
         {
+            /// <summary>The productions a whole input can be, from the parser's Starts: the first production without it.</summary>
+            public ImmutableArray<string> StartsOf(GrammarFile file) =>
+                Starts.Length == 0
+                    ? ImmutableArray.Create(file.First!)
+                    : Starts.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Distinct(StringComparer.Ordinal).ToImmutableArray();
+
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
             /// a stage after it generates nothing either. A stage after it finds an error in the
@@ -689,6 +725,7 @@ namespace MiniDsl
                     TokenType = previous.Stage == 0 ? previous.FullName + ".Token" : previous.TokenType,
                     Lookahead = previous.Stage == 1 ? previous.Lookahead : Lookahead,
                     KeywordsAllowedAs = previous.Stage == 1 ? previous.KeywordsAllowedAs : KeywordsAllowedAs,
+                    Starts = previous.Stage == 1 ? previous.Starts : Starts,
                     PreviousAccessibility = previous.Accessibility,
                     PreviousName = previous.ClassName,
                     GrammarText = previous.GrammarText,
@@ -777,6 +814,7 @@ namespace MiniDsl
                 var brackets = "";
                 var skipWhitespace = true;
                 var keywordsAllowedAs = "";
+                var starts = "";
                 var lookahead = 4;
                 string? binds = null;
                 string? bindContext = null;
@@ -823,6 +861,10 @@ namespace MiniDsl
                     {
                         keywordsAllowedAs = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
+                    else if (argument.Key == "Starts" && !argument.Value.IsNull)
+                    {
+                        starts = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
+                    }
                     else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
                         bindingUnits = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
@@ -861,7 +903,8 @@ namespace MiniDsl
                     Brackets: brackets,
                     SkipWhitespace: skipWhitespace,
                     Error: error,
-                    KeywordsAllowedAs: stage == 1 ? keywordsAllowedAs : "");
+                    KeywordsAllowedAs: stage == 1 ? keywordsAllowedAs : "",
+                    Starts: stage == 1 ? starts : "");
             }
 
             /// <summary>The <see cref="Other"/> of a MiniDsl target whose class has a format's attribute too, which reports it.</summary>

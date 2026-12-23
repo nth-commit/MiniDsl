@@ -24,6 +24,7 @@
     <!-- Generates the language TypedErrorTests reads. -->
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <AdditionalFiles Include="names.ebnf" />
+    <AdditionalFiles Include="reports.ebnf" />
   </ItemGroup>
 
   <ItemGroup>

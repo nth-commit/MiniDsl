@@ -47,7 +47,8 @@ namespace MiniDsl
         private readonly Dictionary<string, Rule> _byName;
         private readonly Dictionary<object, string> _ruleOf = new Dictionary<object, string>(ReferenceComparer.Instance);
         private readonly Dictionary<object, ImmutableArray<string>> _symbolsOf = new Dictionary<object, ImmutableArray<string>>(ReferenceComparer.Instance);
-        private readonly string _start;
+        /// <summary>The productions a whole input can be: end of file follows each.</summary>
+        private readonly ImmutableHashSet<string> _starts;
         private readonly Dictionary<string, List<Frame>> _places;
         private readonly Dictionary<string, Decision> _decisions = new Dictionary<string, Decision>(StringComparer.Ordinal);
         private readonly Dictionary<string, HashSet<string>> _last = new Dictionary<string, HashSet<string>>();
@@ -63,7 +64,7 @@ namespace MiniDsl
 
         private GrammarAnalysis(
             IReadOnlyDictionary<string, GrammarNode> productions,
-            string start,
+            IReadOnlyCollection<string> starts,
             IEnumerable<string> syntactic,
             IReadOnlyDictionary<string, string> terminals,
             int k,
@@ -73,18 +74,18 @@ namespace MiniDsl
             _allowed = allowed ?? ImmutableDictionary<string, ImmutableArray<string>>.Empty;
             _rules = Desugar(productions, syntactic.Where(productions.ContainsKey).OrderBy(n => n, StringComparer.Ordinal), terminals);
             _byName = _rules.ToDictionary(r => r.Key, r => r.Value);
-            _start = start;
+            _starts = starts.ToImmutableHashSet(StringComparer.Ordinal);
             _places = Places();
             LastAndNullable();
-            Precede(start);
+            Precede(starts);
         }
 
         /// <summary>The most tokens the analysis reads ahead to tell the options of a choice apart.</summary>
         public int K { get; }
 
         /// <param name="productions">Every production of the grammar.</param>
-        /// <param name="start">The production a file is.</param>
-        /// <param name="syntactic">The productions to analyse: those reachable from <paramref name="start"/>.</param>
+        /// <param name="starts">The productions a whole input can be.</param>
+        /// <param name="syntactic">The productions to analyse: those reachable from <paramref name="starts"/>.</param>
         /// <param name="terminals">Lexical productions the syntactic ones refer to, and the token each stands for.</param>
         /// <param name="k">How many tokens a parser may look ahead.</param>
         /// <param name="allowed">
@@ -93,12 +94,12 @@ namespace MiniDsl
         /// </param>
         public static GrammarAnalysis Analyze(
             IReadOnlyDictionary<string, GrammarNode> productions,
-            string start,
+            IReadOnlyCollection<string> starts,
             IEnumerable<string> syntactic,
             IReadOnlyDictionary<string, string> terminals,
             int k,
             IReadOnlyDictionary<string, ImmutableArray<string>>? allowed = null) =>
-            new GrammarAnalysis(productions, start, syntactic, terminals, k, allowed);
+            new GrammarAnalysis(productions, starts, syntactic, terminals, k, allowed);
 
         /// <summary>The choices whose options the next k tokens can't tell apart.</summary>
         public ImmutableArray<LookaheadConflict> Conflicts() =>
@@ -428,7 +429,7 @@ namespace MiniDsl
                     }
                     else
                     {
-                        endOfFile |= rule == _start;
+                        endOfFile |= _starts.Contains(rule);
                         foreach (var place in _places[rule])
                         {
                             todo.Push((place, 0));
@@ -722,14 +723,18 @@ namespace MiniDsl
             }
         }
 
-        private void Precede(string start)
+        private void Precede(IEnumerable<string> starts)
         {
             foreach (var pair in _rules)
             {
                 _precede[pair.Key] = new HashSet<string>(StringComparer.Ordinal);
             }
 
-            _precede[start].Add(StartOfFile);
+            foreach (var start in starts)
+            {
+                _precede[start].Add(StartOfFile);
+            }
+
             for (var changed = true; changed;)
             {
                 changed = false;

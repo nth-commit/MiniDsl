@@ -90,6 +90,15 @@ namespace MiniDsl
                     /// keyword is a keyword. A choice the keyword then leaves undecided is reported.
                     /// </summary>
                     public string[] KeywordsAllowedAs { get; set; } = new string[0];
+
+                    /// <summary>
+                    /// The productions a whole input can be, such as <c>"QueryDoc"</c> and
+                    /// <c>"ReportDoc"</c>; without it, the grammar's first production. With more than
+                    /// one, the parser has a <c>Start</c> enum and parses as the one it's given, and
+                    /// the class writes <c>ExtensionOf(Start)</c>, the ending of the name of a file
+                    /// that is each, by which a compile with a file name picks its start.
+                    /// </summary>
+                    public string[] Starts { get; set; } = new string[0];
                 }
 
                 /// <summary>

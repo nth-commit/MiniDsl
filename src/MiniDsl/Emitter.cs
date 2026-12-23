@@ -40,6 +40,9 @@ namespace MiniDsl
 
         private readonly ParserGenerator.Target _target;
         private readonly string _start;
+
+        /// <summary>The productions a whole input can be: Starts on [GeneratedParser], or the first production; <see cref="_start"/> is the first.</summary>
+        private readonly ImmutableArray<string> _starts;
         private readonly GrammarFile _file;
         private readonly ImmutableArray<string> _productions;
         private readonly ImmutableHashSet<string> _terminals;
@@ -81,7 +84,8 @@ namespace MiniDsl
             _grammarText = grammarText ?? "";
             _sweep = sweep;
             _file = file;
-            _start = file.First!;
+            _starts = target.StartsOf(file);
+            _start = _starts[0];
             _productions = productions;
             _terminals = kinds.Keys.ToImmutableHashSet();
             _kinds = kinds;
@@ -938,6 +942,8 @@ namespace MiniDsl
 
         private void Tree()
         {
+            var startArgument = _starts.Length > 1 ? ", start" : "";
+            var startParameter = _starts.Length > 1 ? ", Start start" : "";
             Line("/// <summary>What a node is: a production of the grammar, or a line that failed to parse.</summary>");
             Line("public enum Kind");
             Open();
@@ -1215,7 +1221,7 @@ namespace MiniDsl
                 /// Lexes <paramref name="text"/> with {{Lexer.Substring(Lexer.LastIndexOf('.') + 1)}}, which reports what it can't
                 /// read in <paramref name="problems"/>, then parses the tokens.
                 /// </summary>
-                public static Result Parse(string text, {{Shared}}.Problems problems) => Parse({{Lexer}}.Lex(text, problems));
+                public static Result Parse(string text, {{Shared}}.Problems problems) => Parse({{Lexer}}.Lex(text, problems));{{StartMembers()}}
 
                 /// <summary>
                 /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -1223,7 +1229,7 @@ namespace MiniDsl
                 /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{{{Token}}}, int)"/>.
                 /// An editor gives it the text up to the cursor and the word being typed there.
                 /// </summary>
-                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset)
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset{{startParameter}})
                 {
                     var tokens = {{Lexer}}.Lex(text, new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical });
                     var index = 0;
@@ -1233,7 +1239,7 @@ namespace MiniDsl
                         index++;
                     }
 
-                    return ExpectedAt(tokens, index);
+                    return ExpectedAt(tokens, index{{startArgument}});
                 }
 
                 /// <summary>
@@ -1244,7 +1250,7 @@ namespace MiniDsl
                 /// with that token read as one the lexer couldn't read, up to the first line that
                 /// fails there: they hold for the tokens before it. An editor completes with them.
                 /// </summary>
-                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int index)
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int index{{startParameter}})
                 {
                     // The token there reads as one the lexer couldn't read, which matches nothing, so
                     // every choice tests each of its options there.
@@ -1254,7 +1260,7 @@ namespace MiniDsl
                         read[index] = new {{Token}}({{TokenKind}}.Error, read[index].Text, read[index].Span, read[index].Extent);
                     }
 
-                    var parser = new Parser(read, index);
+                    var parser = new Parser(read, index{{startArgument}});
                     parser.Run();
                     return parser.Expected;
                 }
@@ -1813,7 +1819,7 @@ namespace MiniDsl
         /// </summary>
         private void Processing(string binds)
         {
-            var root = $"{Parser}.{_start}Syntax";
+            var root = RootType;
             var node = Parser + ".Node";
             var kind = Parser + ".Kind";
             var context = _target.Context;
@@ -1837,6 +1843,27 @@ namespace MiniDsl
                 private static partial {{context}} Prepare({{root}} root{{inputParameter}});
 
 
+                """;
+            var firstArgument = _starts.Length > 1 ? $", {Parser}.Start.{Id(_start)}" : "";
+            var boundStarts = _starts.Length == 1 ? "" : $$"""
+
+
+                /// <summary>What <see cref="Compile{T}(string{{(input == null ? "" : ", " + Escape(input).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives, with the text read as <paramref name="start"/>.</summary>
+                public static Compilation<T> Compile<T>(string text, {{Parser}}.Start start{{inputParameter}}, bool sweep)
+                    where T : notnull
+                {
+                    var references = new global::System.Collections.Generic.List<Reference>();
+                    return Compile<T>(text, start, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
+                }
+
+                /// <summary>
+                /// What <see cref="Compile{T}(string, {{Parser}}.Start{{(input == null ? "" : ", " + Escape(input).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives for the start
+                /// whose ending <paramref name="fileName"/> has. A name with none of their endings is
+                /// one problem, at the start of the text, and nothing else is read.
+                /// </summary>
+                public static Compilation<T> Compile<T>(string text, string fileName{{inputParameter}}, bool sweep)
+                    where T : notnull =>
+                    {{Parser}}.StartOf(fileName) is { } start ? Compile<T>(text, start{{inputArgument}}, sweep) : Rejected<T>(fileName);
                 """;
             var inputDoc = input == null ? "" : "/// <param name=\"input\">What <see cref=\"Prepare\"/> builds the context with, from outside the text.</param>\n";
             var prepared = context == null ? "" : $"Prepare(root{inputArgument})";
@@ -2014,8 +2041,8 @@ namespace MiniDsl
                     where T : notnull
                 {
                     var references = new global::System.Collections.Generic.List<Reference>();
-                    return Compile<T>(text, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
-                }
+                    return Compile<T>(text{{firstArgument}}, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
+                }{{boundStarts}}
 
                 """);
         }
@@ -2089,13 +2116,78 @@ namespace MiniDsl
                 """);
         }
 
+        /// <summary>The type of a compile's root: the start's view, or with more than one start, BindingUnit, which holds any of them.</summary>
+        private string RootType => _starts.Length > 1 ? "BindingUnit" : $"{Parser}.{_start}Syntax";
+
+        /// <summary>
+        /// With more than one start: Compile for a start and for a file name, the problem a file name
+        /// with no start's ending gives, and RootOf, the root's view. Empty with one start.
+        /// </summary>
+        private string CompilerStartMembers(string root)
+        {
+            if (_starts.Length == 1)
+            {
+                return "";
+            }
+
+            var problem = _target.Error == null
+                ? "problem"
+                : $"new {CompilerProblem}(problem.Stage, problem.Span, problem.Message, LexicalError(problem), problem.IsError, problem.Code)";
+            var cases = string.Join("\n", _starts.Select(s => $"        case {Parser}.Kind.{Id(s)}: return new BindingUnit(new {Parser}.{s}Syntax(node));"));
+            return $$"""
+
+
+                /// <summary>Lexes and parses <paramref name="text"/> as <paramref name="start"/>, with the tree as the result.</summary>
+                public static Compilation<{{root}}> Compile(string text, {{Parser}}.Start start) => Compile<{{root}}>(text, start, (root, _) => root);
+
+                /// <summary>
+                /// Lexes and parses <paramref name="text"/> as the start whose ending
+                /// <paramref name="fileName"/> has, with the tree as the result. A name with none of
+                /// their endings is one problem, at the start of the text, and nothing else is read.
+                /// </summary>
+                public static Compilation<{{root}}> Compile(string text, string fileName) =>
+                    {{Parser}}.StartOf(fileName) is { } start ? Compile(text, start) : Rejected<{{root}}>(fileName);
+
+                /// <summary>
+                /// What <see cref="{{Parser}}.ExpectedAt(string, int, {{Parser}}.Start)"/> gives for the
+                /// start whose ending <paramref name="fileName"/> has; nothing for a name with none.
+                /// </summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset, string fileName) =>
+                    {{Parser}}.StartOf(fileName) is { } start ? {{Parser}}.ExpectedAt(text, offset, start) : global::System.Array.Empty<string>();
+
+                /// <summary>A compile of a file whose name has no start's ending: an empty tree, and the problem that says so.</summary>
+                private static Compilation<TResult> Rejected<TResult>(string fileName)
+                {
+                    var endings = {{Parser}}.Extensions;
+                    var listed = endings.Count == 1 ? endings[0] : string.Join(", ", global::System.Linq.Enumerable.Take(endings, endings.Count - 1)) + " or " + endings[endings.Count - 1];
+                    var problem = new {{Shared}}.Problem({{Shared}}.Stage.Lexical, new {{Shared}}.Span(0, 0), $"{(global::System.IO.Path.GetFileName(fileName))} isn't a file {{Parser.Substring(Parser.LastIndexOf('.') + 1)}} reads: its name must end in {listed}");
+                    var empty = {{Parser}}.Parse(string.Empty, new {{Shared}}.Problems());
+                    return new Compilation<TResult>(RootOf(empty.Root), default, new[] { {{problem}} });
+                }
+
+                /// <summary>The view of <paramref name="node"/>, the root of a whole input, as a BindingUnit.</summary>
+                private static BindingUnit RootOf({{Parser}}.Node node)
+                {
+                    switch (node.Kind)
+                    {
+                {{cases}}
+                        default: throw new global::System.ArgumentOutOfRangeException(nameof(node), node.Kind, null);
+                    }
+                }
+                """;
+        }
+
         /// <summary>
         /// What [GeneratedCompiler] writes: the Compilation it gives, Compile, and ExpectedAt from the
         /// parser, for an editor; with Binds, the binding too.
         /// </summary>
         private void Compiler()
         {
-            var root = $"{Parser}.{_start}Syntax";
+            var root = RootType;
+            var startParameter = _starts.Length > 1 ? $", {Parser}.Start start" : "";
+            var startArgument = _starts.Length > 1 ? ", start" : "";
+            var firstArgument = _starts.Length > 1 ? $", {Parser}.Start.{Id(_start)}" : "";
+            var rootOf = _starts.Length > 1 ? "RootOf(parse.Root)" : $"new {root}(parse.Root)";
             if (_target.Error is { } wrong)
             {
                 TypedProblem(wrong);
@@ -2104,18 +2196,18 @@ namespace MiniDsl
             var parse = _target.Error == null
                 ? $$"""
                     var problems = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
-                    var parse = {{Parser}}.Parse(text, problems);
+                    var parse = {{Parser}}.Parse(text, problems{{startArgument}});
                     foreach (var error in parse.Diagnostics)
                     {
                         problems.Report(new {{Shared}}.Problem({{Shared}}.Stage.Syntax, error.Span, error.Message));
                     }
 
-                    var syntax = new {{root}}(parse.Root);
+                    var syntax = {{rootOf}};
                     problems.Stage = {{Shared}}.Stage.Semantic;
                 """
                 : $$"""
                     var lexical = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
-                    var parse = {{Parser}}.Parse(text, lexical);
+                    var parse = {{Parser}}.Parse(text, lexical{{startArgument}});
                     var problems = new {{ProblemSink}}();
                     foreach (var problem in lexical.Reported)
                     {
@@ -2127,7 +2219,7 @@ namespace MiniDsl
                         problems.Add(new {{CompilerProblem}}({{Shared}}.Stage.Syntax, error.Span, error.Message, SyntaxError(error)));
                     }
 
-                    var syntax = new {{root}}(parse.Root);
+                    var syntax = {{rootOf}};
                 """;
             var reported = _target.Error == null ? "problems.Reported" : "problems";
             Lines($$"""
@@ -2176,7 +2268,7 @@ namespace MiniDsl
                 }
 
                 /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result.</summary>
-                public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text, (root, _) => root);
+                public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text{{firstArgument}}, (root, _) => root);{{CompilerStartMembers(root)}}
 
                 /// <summary>
                 /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -2185,7 +2277,7 @@ namespace MiniDsl
                 /// </summary>
                 public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => {{Parser}}.ExpectedAt(text, offset);
 
-                private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<{{root}}, {{ProblemSink}}, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                private static Compilation<TResult> Compile<TResult>(string text{{startParameter}}, global::System.Func<{{root}}, {{ProblemSink}}, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
                 {{parse}}
                     var value = bind(syntax, problems);
@@ -2295,10 +2387,127 @@ namespace MiniDsl
             Line();
         }
 
+        /// <summary>
+        /// With more than one start: the Start enum, the ExtensionOf hook, StartOf, and Parse and
+        /// ExpectedAt for a start; the members without a start read the first. Empty with one start.
+        /// </summary>
+        private string StartMembers()
+        {
+            if (_starts.Length == 1)
+            {
+                return "";
+            }
+
+            var first = $"Start.{Id(_start)}";
+            var members = string.Join("\n", _starts.Select(s => $"    /// <summary>A whole input that is {Escape(s)}.</summary>\n    {Id(s)},"));
+            var all = string.Join(", ", _starts.Select(s => $"Start.{Id(s)}"));
+            var cases = string.Join("\n", _starts.Select(s => $"    Start.{Id(s)} => Kind.{Id(s)},"));
+            return $$"""
+
+
+                /// <summary>The productions a whole input can be, as Starts on [GeneratedParser] names them.</summary>
+                public enum Start
+                {
+                {{members}}
+                }
+
+                /// <summary>
+                /// The ending of the name of a file that is a whole <paramref name="start"/>, such as
+                /// <c>".query.yaml"</c>. <see cref="StartOf"/> reads a file name by it. Give each start
+                /// its own ending.
+                /// </summary>
+                private static partial string ExtensionOf(Start start);
+
+                /// <summary>Every start, in the order of <see cref="Start"/>.</summary>
+                public static global::System.Collections.Generic.IReadOnlyList<Start> Starts { get; } = new[] { {{all}} };
+
+                /// <summary>Each start's file-name ending, by <see cref="ExtensionOf"/>, in the order of <see cref="Starts"/>.</summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> Extensions
+                {
+                    get
+                    {
+                        var endings = new string[Starts.Count];
+                        for (var i = 0; i < endings.Length; i++)
+                        {
+                            endings[i] = ExtensionOf(Starts[i]);
+                            if (string.IsNullOrEmpty(endings[i]))
+                            {
+                                throw new global::System.InvalidOperationException($"ExtensionOf gives no ending for {Starts[i]}");
+                            }
+
+                            for (var j = 0; j < i; j++)
+                            {
+                                if (string.Equals(endings[i], endings[j], global::System.StringComparison.OrdinalIgnoreCase))
+                                {
+                                    throw new global::System.InvalidOperationException($"ExtensionOf gives {Starts[j]} and {Starts[i]} the same ending, {endings[i]}");
+                                }
+                            }
+                        }
+
+                        return endings;
+                    }
+                }
+
+                /// <summary>
+                /// The start of a file named <paramref name="fileName"/>: the one whose ending it has,
+                /// case aside, the longest where more than one does. Null when none does.
+                /// </summary>
+                public static Start? StartOf(string fileName)
+                {
+                    var endings = Extensions;
+                    Start? found = null;
+                    var length = 0;
+                    for (var i = 0; i < endings.Count; i++)
+                    {
+                        if (endings[i].Length > length && fileName.EndsWith(endings[i], global::System.StringComparison.OrdinalIgnoreCase))
+                        {
+                            found = Starts[i];
+                            length = endings[i].Length;
+                        }
+                    }
+
+                    return found;
+                }
+
+                /// <summary>Parses a whole input as <paramref name="start"/>. A line that fails becomes an Error node, and parsing goes on after it.</summary>
+                public static Result Parse(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, Start start) => new Parser(tokens, start: start).Run();
+
+                /// <summary>Lexes <paramref name="text"/>, which reports what it can't read in <paramref name="problems"/>, then parses the tokens as <paramref name="start"/>.</summary>
+                public static Result Parse(string text, {{Shared}}.Problems problems, Start start) => Parse({{Lexer}}.Lex(text, problems), start);
+
+                /// <summary>What <see cref="ExpectedAt(string, int, Start)"/> gives for the first start, {{Escape(_start)}}.</summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => ExpectedAt(text, offset, {{first}});
+
+                /// <summary>What <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{{{Token}}}, int, Start)"/> gives for the first start, {{Escape(_start)}}.</summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int index) => ExpectedAt(tokens, index, {{first}});
+
+                /// <summary>The kind of the root of a whole <paramref name="start"/>.</summary>
+                private static Kind KindOf(Start start) => start switch
+                {
+                {{cases}}
+                    _ => throw new global::System.ArgumentOutOfRangeException(nameof(start), start, null),
+                };
+                """;
+        }
+
         // ------------------------------------------------------------ parser
 
         private void Runtime()
         {
+            // With more than one start, the parser reads the one it was made with, as _root.
+            var single = _starts.Length == 1;
+            var rootKind = single ? $"Kind.{Id(_start)}" : "_root";
+            var isRoot = single ? $"child is Node {{ Kind: Kind.{Id(_start)} }} part" : "child is Node part && part.Kind == _root";
+            var startName = single ? _start : "the parser's start";
+            var expectedStart = single
+                ? $"Join(static labels => Expected_{_start}(labels, null))"
+                : "Join(labels => { switch (_root) { " + string.Join(" ", _starts.Select(s => $"case Kind.{Id(s)}: Expected_{s}(labels, null); break;")) + " } })";
+            var parseStart = single
+                ? $"Parse_{_start}(children, null);"
+                : "switch (_root) { " + string.Join(" ", _starts.Select(s => $"case Kind.{Id(s)}: Parse_{s}(children, null); break;")) + " }";
+            var startParameter = single ? "" : $", {_target.FullName}.Start start = {_target.FullName}.Start.{Id(_start)}";
+            var startAssign = single ? "" : "\n        _root = KindOf(start);";
+            var rootField = single ? "" : "\n\n    /// <summary>The kind of the root: the start the parser reads.</summary>\n    private readonly Kind _root;";
             var named = string.Join(" or ", new[] { GrammarAnalysis.EndOfFile }.Concat(_kinds.Keys.OrderBy(k => k, StringComparer.Ordinal)).Select(Quote));
             // A keyword that stands for the terminal, by KeywordsAllowedAs, is read as one.
             var pad = new string(' ', 12);
@@ -2381,11 +2590,11 @@ namespace MiniDsl
                         }
                     }
 
-                    public Parser(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int watch = -1)
+                    public Parser(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, int watch = -1{{startParameter}})
                     {
                         _tokens = tokens;
-                        _watch = watch;
-                    }
+                        _watch = watch;{{startAssign}}
+                    }{{rootField}}
 
                     /// <summary>
                     /// The terminals the parser tested at the watched token, in the order it first
@@ -2404,7 +2613,7 @@ namespace MiniDsl
                         while (!IsEnd(Peek(0)))
                         {
                             var at = _pos;
-                            Recover(new Failure(_pos, null, at == 0 ? Join(static labels => Expected_{{_start}}(labels, null)) : TokenLabel("{{GrammarAnalysis.EndOfFile}}")), children, _pos, children.Count, 0, Kind.{{Id(_start)}});
+                            Recover(new Failure(_pos, null, at == 0 ? {{expectedStart}} : TokenLabel("{{GrammarAnalysis.EndOfFile}}")), children, _pos, children.Count, 0, {{rootKind}});
                             if (!At(0, "{{Newline}}"))
                             {
                                 if (_pos == at)
@@ -2424,7 +2633,7 @@ namespace MiniDsl
                         var parts = new global::System.Collections.Generic.List<Element>();
                         foreach (var child in children)
                         {
-                            if (child is Node { Kind: Kind.{{Id(_start)}} } part)
+                            if ({{isRoot}})
                             {
                                 parts.AddRange(part.Children);
                             }
@@ -2434,7 +2643,7 @@ namespace MiniDsl
                             }
                         }
 
-                        var root = Make(Kind.{{Id(_start)}}, parts, 0);
+                        var root = Make({{rootKind}}, parts, 0);
                         var diagnostics = new global::System.Collections.Generic.List<Diagnostic>();
                         foreach (var error in _diagnostics)
                         {
@@ -2453,18 +2662,18 @@ namespace MiniDsl
                         return new Result(root, diagnostics);
                     }
 
-                    /// <summary>Parses {{_start}} from the current token; a line that fails is recovered at the top level.</summary>
+                    /// <summary>Parses {{startName}} from the current token; a line that fails is recovered at the top level.</summary>
                     private void Start(global::System.Collections.Generic.List<Element> children)
                     {
                         var from = _pos;
                         var mark = children.Count;
                         try
                         {
-                            Parse_{{_start}}(children, null);
+                            {{parseStart}}
                         }
                         catch (Failure failure)
                         {
-                            Recover(failure, children, from, mark, 0, Kind.{{Id(_start)}});
+                            Recover(failure, children, from, mark, 0, {{rootKind}});
                         }
                     }
 
@@ -2952,7 +3161,7 @@ namespace MiniDsl
             MisplacedLines();
 
             // Run words a line that can't start the input as what starts it.
-            _expected.Add(_start);
+            _expected.UnionWith(_starts);
             ExpectedMethods();
             _indent--;
             Line("}");

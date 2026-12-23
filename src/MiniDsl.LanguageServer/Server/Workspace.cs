@@ -28,7 +28,7 @@ namespace MiniDsl.LanguageServer.Server
         /// <returns>The document, and a token that a check of this text should stop on.</returns>
         public (Document Document, CancellationToken Check) Update(DocumentUri uri, string text)
         {
-            var document = Document.Compile(Language, text);
+            var document = Document.Compile(Language, text, uri.Path);
             lock (_lock)
             {
                 var problems = ImmutableArray<TextProblem>.Empty;

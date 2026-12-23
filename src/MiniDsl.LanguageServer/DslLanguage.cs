@@ -24,6 +24,15 @@ namespace MiniDsl.LanguageServer
         /// <summary>The generated <c>ExpectedAt(text, offset)</c>: the terminals the grammar lets stand at the token at an offset.</summary>
         public required Func<string, int, IReadOnlyList<string>> ExpectedAt { get; init; }
 
+        /// <summary>
+        /// Compiles a whole document as its file name says, for a language whose parser has more than
+        /// one start: the start is the one whose ending the name has. Null for a language with one.
+        /// </summary>
+        public Func<string, string, DocumentAnalysis>? AnalyzeFile { get; init; }
+
+        /// <summary>The generated <c>ExpectedAt(text, offset, fileName)</c>, as <see cref="ExpectedAt"/>, for the start the file name says; null with one start.</summary>
+        public Func<string, int, string, IReadOnlyList<string>>? ExpectedAtFile { get; init; }
+
         /// <summary>The productions whose nodes are document symbols: <c>[GeneratedCompiler]</c>'s <c>BindingUnits</c>.</summary>
         public ImmutableHashSet<string> BindingUnits { get; init; } = ImmutableHashSet<string>.Empty;
 

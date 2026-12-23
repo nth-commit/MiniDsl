@@ -1,0 +1,5 @@
+QueryDoc  ::= Clause ( ';' Clause )*
+Clause    ::= 'from' Name | 'where' Name
+ReportDoc ::= Line ( NEWLINE Line )*
+Line      ::= 'title' Name | 'query' QueryDoc
+Name      ::= [a-z]+

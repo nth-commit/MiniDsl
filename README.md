@@ -87,7 +87,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 ## Grammar
 
 - The grammar is W3C EBNF: `A ::= ...`, `|`, `?`, `*`, `+`, parentheses, quoted literals and `/* */` comments.
-- The first production is the start production. Productions it doesn't reach are ignored.
+- The first production is the start production, unless the parser names others with `Starts`. Productions no start reaches are ignored by the parser. The lexer doesn't know the starts, so it takes keywords from every production outside the terminals' own.
 - A terminal's production and the productions it refers to are lexical. They can use character classes (`[a-z]`, `[^"#xA]`, `#x20`) and exceptions (`A - B`: what `A` matches, unless `B` matches the same text).
 - A literal has no escapes. `'\'` is one backslash.
 - `/*= Name */` after an option names the option in the typed tree.
@@ -114,6 +114,18 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
 - `KeywordsAllowedAs = new[] { "Name" }` makes the grammar's keywords contextual. Where the grammar expects a `Name`, a keyword whose text `Name`'s production matches, such as `count`, is read as a `Name`, and the tree holds a `Name` token. Elsewhere it stays a keyword. A choice where a keyword and a `Name` can start alike is decided by lookahead as usual, or reported (PG003).
+- `Starts = new[] { "QueryDoc", "ReportDoc", "WorkflowDoc" }` lets a whole input be any of several productions of one grammar, such as a report that embeds a query. The parser gets a `Start` enum, `Parse(text, problems, Start.ReportDoc)` and `ExpectedAt(text, offset, start)`; the overloads without a start read the first. The class writes the file-name ending of each start:
+
+  ```csharp
+  private static partial string ExtensionOf(Start start) => start switch
+  {
+      Start.QueryDoc => ".query.yaml",
+      Start.ReportDoc => ".report.yaml",
+      Start.WorkflowDoc => ".workflow.yaml",
+  };
+  ```
+
+  A switch that leaves out a start gets CS8509. Disable CS8524 around it, which is about values outside the enum's names. `StartOf(fileName)` gives the start whose ending a name has, the longest where several match, and `Extensions` lists them; two starts with the same ending throw when either is first used. The compiler gets `Compile(text, start)` and `Compile(text, fileName)`, and with `Binds` `Compile<T>(text, start, …, sweep)` and `Compile<T>(text, fileName, …, sweep)`. A file name with no start's ending is one problem at the start of the text, such as `data.yaml isn't a file AutomationParser reads: its name must end in .query.yaml, .report.yaml or .workflow.yaml`, and nothing else is read. A compile's root is a `BindingUnit`, and with `BindingUnits` each start must be one (PG016). For a language server, `GeneratedLanguage.Create(typeof(Compiler), id, (text, fileName) => Compiler.Compile<T>(text, fileName, sweep: true))` compiles and completes each document as its file name says.
 - `ExpectedAt(tokens, index)` gives the terminals the grammar allows at a token, for completion.
 
 ## Compiler
@@ -153,13 +165,14 @@ Both are on NuGet.
 | PG013 | The type a stage takes isn't the stage before. |
 | PG014 | The stage before is less accessible. |
 | PG015 | The lexer comes from another version of MiniDsl. |
-| PG016 | `BindingUnits` leaves out the start production. |
+| PG016 | `BindingUnits` leaves out a start production. |
 | PG017 | A bracket pair is invalid, or isn't punctuation in the grammar. |
 | PG018 | Warning: `Brackets` or `SkipWhitespace` has no effect, because the class writes `Lex`. |
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
 | PG020 | Warning: a literal holds a backslash escape. |
 | PG021 | A format's attribute, such as `[GeneratedYamlLexer]`, marks the lexer, but the class writes `Lex` too, or MiniDsl can't write `LexRange`. |
 | PG022 | A `KeywordsAllowedAs` entry isn't a terminal with a lexical production. |
+| PG023 | A `Starts` entry isn't a production of the grammar. |
 
 ## Building
 

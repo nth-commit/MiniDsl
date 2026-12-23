@@ -22,7 +22,19 @@ namespace MiniDsl.LanguageServer
         /// its <c>Compile&lt;T&gt;(text, …, sweep: true)</c>; the binding units and <c>ExpectedAt</c> come
         /// from the class.
         /// </summary>
-        public static DslLanguage Create(Type compiler, string id, Func<string, object> compile)
+        public static DslLanguage Create(Type compiler, string id, Func<string, object> compile) =>
+            Create(compiler, id, compile, null);
+
+        /// <summary>
+        /// The language a <c>[GeneratedCompiler]</c> class compiles, when its parser has more than one
+        /// start: <paramref name="compile"/> calls its <c>Compile&lt;T&gt;(text, fileName, …, sweep: true)</c>
+        /// with the document's file name, which picks the start. Without a file name, the name is empty,
+        /// which the compile rejects.
+        /// </summary>
+        public static DslLanguage Create(Type compiler, string id, Func<string, string, object> compile) =>
+            Create(compiler, id, text => compile(text, ""), compile);
+
+        private static DslLanguage Create(Type compiler, string id, Func<string, object> compile, Func<string, string, object>? compileFile)
         {
             // Each assembly has its own [GeneratedCompiler], so the server finds it by name.
             if (compiler.GetCustomAttributesData().FirstOrDefault(a => a.AttributeType.FullName == CompilerAttribute) is not { } attribute)
@@ -38,11 +50,16 @@ namespace MiniDsl.LanguageServer
                 : Enumerable.Empty<string>();
             var expectedAt = compiler.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int) })
                 ?? throw new ArgumentException($"{compiler.Name} has no ExpectedAt(string, int): it needs [GeneratedCompiler] from this MiniDsl.", nameof(compiler));
+            var expectedAtFile = compiler.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int), typeof(string) });
             return new DslLanguage
             {
                 Id = id,
                 Analyze = text => Read(compile(text)),
                 ExpectedAt = (text, offset) => (IReadOnlyList<string>)expectedAt.Invoke(null, new object[] { text, offset })!,
+                AnalyzeFile = compileFile == null ? null : (text, fileName) => Read(compileFile(text, fileName)),
+                ExpectedAtFile = compileFile == null || expectedAtFile == null
+                    ? null
+                    : (text, offset, fileName) => (IReadOnlyList<string>)expectedAtFile.Invoke(null, new object[] { text, offset, fileName })!,
                 BindingUnits = bindingUnits.ToImmutableHashSet(StringComparer.Ordinal),
             };
         }
