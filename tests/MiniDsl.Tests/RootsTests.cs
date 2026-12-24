@@ -11,8 +11,7 @@ namespace MiniDsl.Tests
 {
     /// <summary>
     /// A compiler with [GeneratedCompilerRoot]s: Roots holds a value for each start, a compile of a
-    /// root gives its result type, a file name picks a root by its Extension, and the parser writes
-    /// ExtensionOf from them.
+    /// root gives its result type, and CompileAny takes any root.
     /// </summary>
     public class RootsTests
     {
@@ -24,7 +23,7 @@ namespace MiniDsl.Tests
             Name      ::= [a-z]+
             """;
 
-        /// <summary>A query binds to its clauses' count, a report to its lines' count. The parser writes no ExtensionOf.</summary>
+        /// <summary>A query binds to its clauses' count, a report to its lines' count.</summary>
         private const string Source = """
             using System.Linq;
             using MiniDsl;
@@ -62,9 +61,9 @@ namespace MiniDsl.Tests
 
                     public static int Query(string text) => Compile(text, Roots.QueryDoc).Value!.Clauses;
 
-                    public static string ByName(string text, string fileName)
+                    public static string Any(string text, bool isReport)
                     {
-                        var result = Compile(text, fileName, false);
+                        var result = CompileAny(text, isReport ? Roots.ReportDoc : Roots.QueryDoc, false);
                         return result.Value switch
                         {
                             BoundQuery query => $"query {query.Clauses}",
@@ -73,14 +72,14 @@ namespace MiniDsl.Tests
                         };
                     }
 
-                    public static string Endings() => string.Join(" ", DemoParser.Extensions);
+                    public static string Expected(string text) => string.Join(" ", ExpectedAt(text, 0, Roots.ReportDoc));
                 }
             }
             """;
 
         private const string Roots = """
-            [GeneratedCompilerRoot("QueryDoc", typeof(BoundQuery), Extension = ".query.demo")]
-                [GeneratedCompilerRoot("ReportDoc", typeof(BoundReport), Extension = ".report.demo")]
+            [GeneratedCompilerRoot("QueryDoc", typeof(BoundQuery))]
+                [GeneratedCompilerRoot("ReportDoc", typeof(BoundReport))]
             """;
 
         [Fact]
@@ -90,17 +89,16 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
-        public void Picks_the_root_by_the_file_name()
+        public void Compiles_any_root()
         {
-            Assert.Equal("query 1", Run("ByName", "from orders", "a.query.demo"));
-            Assert.Equal("report 2", Run("ByName", "title sales\nquery from orders", "a.report.demo"));
-            Assert.Equal("a.demo isn't a file DemoParser reads: its name must end in .query.demo or .report.demo", Run("ByName", "from orders", "a.demo"));
+            Assert.Equal("query 1", Run("Any", "from orders", false));
+            Assert.Equal("report 2", Run("Any", "title sales\nquery from orders", true));
         }
 
         [Fact]
-        public void Writes_ExtensionOf_from_the_roots()
+        public void Completes_as_a_root()
         {
-            Assert.Equal(".query.demo .report.demo", Run("Endings"));
+            Assert.Equal("'title' 'query'", Run("Expected", ""));
         }
 
         [Fact]
@@ -121,8 +119,6 @@ namespace MiniDsl.Tests
         [Theory]
         [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))]", "PG028: The parser's start ReportDoc has no [GeneratedCompilerRoot]; give each start one, or none")]
         [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport))] [GeneratedCompilerRoot(\"Clause\", typeof(BoundQuery))]", "PG027: [GeneratedCompilerRoot] names Clause, which isn't one of the parser's Starts")]
-        [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery), Extension = \".demo\")] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport), Extension = \".DEMO\")]", "PG029: [GeneratedCompilerRoot]s QueryDoc and ReportDoc have the same Extension, .DEMO")]
-        [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery), Extension = \".q\")] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport))]", "PG031: [GeneratedCompilerRoot] ReportDoc has no Extension, and another root has one; give every root one, or none")]
         [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport))]", "PG032: [GeneratedCompilerRoot] names QueryDoc twice")]
         public void Reports_roots_that_dont_fit_the_starts(string roots, string expected)
         {
@@ -151,7 +147,7 @@ namespace MiniDsl.Tests
         private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string roots, string extra, string? caller = null)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
-            var source = Source.Replace("ROOTS", roots).Replace("public static string Endings()", extra + "\n        public static string Endings()");
+            var source = Source.Replace("ROOTS", roots).Replace("public static string Expected(string text)", extra + "\n        public static string Expected(string text)");
             Compilation compilation = CSharpCompilation.Create(
                 "Roots",
                 new[] { CSharpSyntaxTree.ParseText(source, parse) }.Concat(caller == null ? new SyntaxTree[0] : new[] { CSharpSyntaxTree.ParseText(caller, parse) }),

@@ -13,7 +13,5 @@ namespace MiniDsl.Yaml.Tests
         private static partial string? ExpectedLabel(Expectation at) => null;
 
         private static partial string? FoundLabel(ColumnLexer.Token token) => null;
-
-        private static partial string ExtensionOf(Start start) => start == Start.Doc ? ".columns.yaml" : ".loose.yaml";
     }
 }

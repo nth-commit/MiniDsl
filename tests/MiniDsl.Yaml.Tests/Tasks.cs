@@ -13,14 +13,6 @@ namespace MiniDsl.Yaml.Tests
         private static partial string? ExpectedLabel(Expectation at) => null;
 
         private static partial string? FoundLabel(TaskLexer.Token token) => null;
-
-#pragma warning disable CS8524
-        private static partial string ExtensionOf(Start start) => start switch
-        {
-            Start.TaskDoc => ".task.yaml",
-            Start.PlanDoc => ".plan.yaml",
-        };
-#pragma warning restore CS8524
     }
 
     [GeneratedYamlSchema(typeof(TaskParser))]

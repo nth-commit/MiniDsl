@@ -10,8 +10,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace MiniDsl.Tests
 {
     /// <summary>
-    /// A parser with Starts: a whole input can be any of them, a compile with a file name reads the
-    /// start whose ending, by ExtensionOf, the name has, and rejects a name with none.
+    /// A parser with Starts: a whole input can be any of them, and a compile reads the start it's given.
     /// </summary>
     public class StartsTests
     {
@@ -24,7 +23,7 @@ namespace MiniDsl.Tests
             Name      ::= [a-z]+
             """;
 
-        /// <summary>A lexer, a parser with Starts and ExtensionOf, and a compiler, with Show, which gives the root's kind, each leaf and the problems.</summary>
+        /// <summary>A lexer, a parser with Starts, and a compiler, with Show, which gives the root's kind, each leaf and the problems.</summary>
         private const string Source = """
             using System.Collections.Generic;
             using System.Linq;
@@ -42,15 +41,14 @@ namespace MiniDsl.Tests
                 {
                     private static partial string? ExpectedLabel(Expectation at) => null;
                     private static partial string? FoundLabel(DemoLexer.Token token) => null;
-                    EXTENSIONS
                 }
 
                 [GeneratedCompiler(typeof(DemoParser))]
                 public static partial class DemoCompiler
                 {
-                    public static string Show(string text, string fileName)
+                    public static string Show(string text, DemoParser.Start start)
                     {
-                        var result = Compile(text, fileName);
+                        var result = Compile(text, start);
                         var root = result.Syntax.Node;
                         var leaves = Leaves(root).Select(l => $"{l.Terminal} '{l.Token.Text}'");
                         return string.Join(" | ", new[] { root.Kind.ToString() }.Concat(leaves).Concat(result.Problems.Select(p => $"{p.Span}: {p.Message}")));
@@ -70,21 +68,13 @@ namespace MiniDsl.Tests
 
         private const string Starts = ", Starts = new[] { \"QueryDoc\", \"ReportDoc\" }";
 
-        private const string Extensions = """
-            private static partial string ExtensionOf(Start start) => start switch
-                    {
-                        Start.QueryDoc => ".query.demo",
-                        Start.ReportDoc => ".report.demo",
-                    };
-            """;
-
         [Fact]
-        public void Reads_a_file_as_the_start_its_name_ends_with()
+        public void Reads_a_text_as_the_start_its_given()
         {
-            Assert.Equal("QueryDoc | 'from' 'from' | Name 'orders' | ';' ';' | 'where' 'where' | Name 'open'", Show("from orders; where open", "q/Open.query.demo"));
+            Assert.Equal("QueryDoc | 'from' 'from' | Name 'orders' | ';' ';' | 'where' 'where' | Name 'open'", Show("from orders; where open", 0));
             Assert.Equal(
                 "ReportDoc | 'title' 'title' | Name 'sales' | 'query' 'query' | 'from' 'from' | Name 'orders'",
-                Show("title sales\nquery from orders", "Sales.REPORT.demo"));
+                Show("title sales\nquery from orders", 1));
         }
 
         [Fact]
@@ -92,15 +82,7 @@ namespace MiniDsl.Tests
         {
             Assert.Equal(
                 "QueryDoc | 'title' 'title' | Name 'sales' | [0..5): Expected 'from' or 'where', found 'title'",
-                Show("title sales", "Sales.query.demo"));
-        }
-
-        [Fact]
-        public void Rejects_a_file_whose_name_has_no_starts_ending()
-        {
-            Assert.Equal(
-                "QueryDoc | [0..0): sales.demo isn't a file DemoParser reads: its name must end in .query.demo or .report.demo",
-                Show("title sales", "/x/sales.demo"));
+                Show("title sales", 0));
         }
 
         [Fact]
@@ -113,15 +95,15 @@ namespace MiniDsl.Tests
         [Fact]
         public void Reads_the_first_production_without_it()
         {
-            Assert.Empty(Diagnostics("", "", Grammar));
+            Assert.Empty(Diagnostics("", Grammar));
         }
 
         [Fact]
-        public void Requires_ExtensionOf_with_more_than_one_start()
+        public void Needs_no_file_name_endings_for_more_than_one_start()
         {
-            var (compilation, diagnostics) = Generate(Starts, "", Grammar);
+            var (compilation, diagnostics) = Generate(Starts, Grammar);
             Assert.Empty(diagnostics);
-            Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "CS8795" && d.GetMessage().Contains("ExtensionOf"));
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         }
 
         [Fact]
@@ -129,18 +111,18 @@ namespace MiniDsl.Tests
         {
             Assert.Equal(
                 new[] { "PG026: Starts names Report, which isn't a production of demo.ebnf", "PG026: Starts names Name, which isn't a production of demo.ebnf" },
-                Diagnostics(", Starts = new[] { \"QueryDoc\", \"Report\", \"Name\" }", Extensions, Grammar));
+                Diagnostics(", Starts = new[] { \"QueryDoc\", \"Report\", \"Name\" }", Grammar));
         }
 
-        private static string Show(string text, string fileName) =>
-            (string)Run("Show", text, fileName);
+        private static string Show(string text, int start) =>
+            (string)Run("Show", text, start);
 
         private static string Expected(string text, int offset, int start) =>
             (string)Run("Expected", text, offset, start);
 
         private static object Run(string method, params object[] arguments)
         {
-            var (compilation, diagnostics) = Generate(Starts, Extensions, Grammar);
+            var (compilation, diagnostics) = Generate(Starts, Grammar);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             using var stream = new MemoryStream();
             var emit = compilation.Emit(stream);
@@ -151,10 +133,8 @@ namespace MiniDsl.Tests
                 stream.Position = 0;
                 var type = context.LoadFromStream(stream).GetType("Demo.DemoCompiler")!;
                 var found = type.GetMethod(method)!;
-                if (method == "Expected")
-                {
-                    arguments[2] = System.Enum.ToObject(found.GetParameters()[2].ParameterType, arguments[2]);
-                }
+                var last = arguments.Length - 1;
+                arguments[last] = System.Enum.ToObject(found.GetParameters()[last].ParameterType, arguments[last]);
 
                 return found.Invoke(null, arguments)!;
             }
@@ -164,17 +144,18 @@ namespace MiniDsl.Tests
             }
         }
 
-        private static string[] Diagnostics(string options, string extensions, string grammar) =>
-            Generate(options, extensions, grammar).Diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}").ToArray();
+        private static string[] Diagnostics(string options, string grammar) =>
+            Generate(options, grammar).Diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}").ToArray();
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string options, string extensions, string grammar)
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string options, string grammar)
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
-            var source = Source.Replace("OPTIONS", options).Replace("EXTENSIONS", extensions);
+            var source = Source.Replace("OPTIONS", options);
             if (options.Length == 0)
             {
                 // With one start there is no Start enum to compile against.
-                source = source.Replace("public static string Expected(string text, int offset, DemoParser.Start start) => string.Join(\" \", DemoParser.ExpectedAt(text, offset, start));", "");
+                source = source.Replace("public static string Expected(string text, int offset, DemoParser.Start start) => string.Join(\" \", DemoParser.ExpectedAt(text, offset, start));", "")
+                    .Replace("Show(string text, DemoParser.Start start)", "Show(string text)").Replace("Compile(text, start)", "Compile(text)");
             }
 
             Compilation compilation = CSharpCompilation.Create(

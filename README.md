@@ -116,30 +116,19 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
 - `KeywordsAllowedAs = new[] { "Name" }` makes the grammar's keywords contextual. Where the grammar expects a `Name`, a keyword whose text `Name`'s production matches, such as `count`, is read as a `Name`, and the tree holds a `Name` token. Elsewhere it stays a keyword. A choice where a keyword and a `Name` can start alike is decided by lookahead as usual, or reported (PG003). An entry can name a production instead, such as `KeywordsAllowedAs = new[] { "Scalar", "Label" }`: then keywords stand for the terminals that production reads itself, and only there. A catch-all such as `Unknown ::= Name Scalar?` beside `'field' Scalar` then still reads `field` as the keyword, where a terminal-wide entry would make the two start alike.
-- `Starts = new[] { "QueryDoc", "ReportDoc", "WorkflowDoc" }` lets a whole input be any of several productions of one grammar, such as a report that embeds a query. The parser gets a `Start` enum, `Parse(text, problems, Start.ReportDoc)` and `ExpectedAt(text, offset, start)`; the overloads without a start read the first. The class writes the file-name ending of each start:
-
-  ```csharp
-  private static partial string ExtensionOf(Start start) => start switch
-  {
-      Start.QueryDoc => ".query.yaml",
-      Start.ReportDoc => ".report.yaml",
-      Start.WorkflowDoc => ".workflow.yaml",
-  };
-  ```
-
-  A switch that leaves out a start gets CS8509. Disable CS8524 around it, which is about values outside the enum's names. `StartOf(fileName)` gives the start whose ending a name has, the longest where several match, and `Extensions` lists them; two starts with the same ending throw when either is first used. The compiler gets `Compile(text, start)` and `Compile(text, fileName)`, and with `Binds` `Compile<T>(text, start, …, sweep)` and `Compile<T>(text, fileName, …, sweep)`. A file name with no start's ending is one problem at the start of the text, such as `data.yaml isn't a file AutomationParser reads: its name must end in .query.yaml, .report.yaml or .workflow.yaml`, and nothing else is read. A compile's root is a `BindingUnit`, and with `BindingUnits` each start must be one (PG016). For a language server, `GeneratedLanguage.Create(typeof(Compiler), id, (text, fileName) => Compiler.Compile<T>(text, fileName, sweep: true))` compiles and completes each document as its file name says. With `[GeneratedCompilerRoot]`s, `GeneratedLanguage.Create(typeof(Compiler), id, input)` does the same with no call.
-- `[GeneratedCompilerRoot("QueryDoc", typeof(CompiledQuery), Extension = ".query.yaml")]` on a compiler with `Binds`, one per start, ties each start to the type it binds to. The compiler gets `Roots`, with a value for each, and `Compile(text, Roots.QueryDoc, …)` gives a `Compilation<CompiledQuery>`: `T` comes from the root, so a wrong pair doesn't build. The overloads that take a `Start` and a separate `T` become private.
+- `Starts = new[] { "QueryDoc", "ReportDoc", "WorkflowDoc" }` lets a whole input be any of several productions of one grammar, such as a report that embeds a query. The parser gets a `Start` enum, `Parse(text, problems, Start.ReportDoc)` and `ExpectedAt(text, offset, start)`; the overloads without a start read the first. The compiler gets `Compile(text, start)`, and with `Binds` `Compile<T>(text, start, …, sweep)`. A compile's root is a `BindingUnit`, and with `BindingUnits` each start must be one (PG016). MiniDsl knows nothing of file names: which start a file is, by its name, is up to the caller, such as a language server ([MiniDsl.LanguageServer](src/MiniDsl.LanguageServer)).
+- `[GeneratedCompilerRoot("QueryDoc", typeof(CompiledQuery))]` on a compiler with `Binds`, one per start, ties each start to the type it binds to. The compiler gets `Roots`, with a value for each, and `Compile(text, Roots.QueryDoc, …)` gives a `Compilation<CompiledQuery>`: `T` comes from the root, so a wrong pair doesn't build. `ExpectedAt(text, offset, Roots.QueryDoc)` completes as a root. The overloads that take a `Start` and a separate `T` become private.
 
   ```csharp
   [GeneratedCompiler(typeof(AutomationParser), Binds = typeof(BoundNode), BindingUnits = ...)]
-  [GeneratedCompilerRoot("QueryDoc", typeof(CompiledQuery), Extension = ".query.yaml")]
-  [GeneratedCompilerRoot("ReportDoc", typeof(CompiledReport), Extension = ".report.yaml")]
+  [GeneratedCompilerRoot("QueryDoc", typeof(CompiledQuery))]
+  [GeneratedCompilerRoot("ReportDoc", typeof(CompiledReport))]
   public static partial class AutomationCompiler;
 
   var query = AutomationCompiler.Compile(yaml, AutomationCompiler.Roots.QueryDoc, input);
   ```
 
-  With an `Extension` on every root, the parser writes `ExtensionOf` itself. `RootFor(fileName)` gives an `AnyRoot`, a union of the roots, and `Compile(text, fileName, …, sweep)` and `CompileAny(text, root, …, sweep)` give a union of the results, here `AutomationResult(CompiledQuery, CompiledReport)`, which a switch covers. The build reports a root that isn't a start (PG027), a start with no root (PG028), two roots with one ending (PG029), roots without `Binds` (PG030), some roots with an ending and some without (PG031), and a root named twice (PG032).
+  With more than one root, `AnyRoot` is a union of the roots, and `CompileAny(text, root, …, sweep)` gives a union of the results, here `AutomationResult(CompiledQuery, CompiledReport)`, which a switch covers. The build reports a root that isn't a start (PG027), a start with no root (PG028), roots without `Binds` (PG030), and a root named twice (PG032).
 - `MaxDepth` (default 64) is how many levels deep a text can nest. A level is a production read inside itself, such as an expression in brackets in an expression. A text that nests deeper gets a syntax error with `TooDeep` set. Without a limit (0), deep enough text overflows the stack, which ends the process. In a production that ends with itself, such as `List ::= Item List?`, each item is a level, so write `Item+`.
 - `Operators` names the productions with levels of precedence under them. See [Operators](#operators).
 - `ExpectedAt(tokens, index)` gives the terminals the grammar allows at a token, for completion.

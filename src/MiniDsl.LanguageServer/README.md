@@ -11,13 +11,24 @@ var calc = GeneratedLanguage.Create(typeof(CalcGrammar), "calc", text => CalcGra
 await DslServer.RunOverStdioAsync(calc);
 ```
 
-A compiler with `[GeneratedCompilerRoot]`s needs no call. The server compiles each document as the root whose `Extension` its file name ends with, and passes the compiler's input when it has one:
+A compiler with `[GeneratedCompilerRoot]`s needs no call. With one root, every document is that root:
 
 ```csharp
-var automation = GeneratedLanguage.Create(typeof(AutomationCompiler), "automation", input);
+var queries = GeneratedLanguage.Create(typeof(QueryCompiler), "query", input);
 ```
 
-With one root, every document is that root. A file name with no root's ending is one problem at the start of the text.
+With more than one, the host gives each root's file-name ending, by a switch over the compiler's `AnyRoot`. The server compiles and completes each document as the root whose ending its name has, case aside, the longest where more than one does:
+
+```csharp
+var automation = GeneratedLanguage.Create(typeof(AutomationCompiler), "automation", (AutomationCompiler.AnyRoot root) => root switch
+{
+    AutomationCompiler.QueryDocRoot => ".query.yaml",
+    AutomationCompiler.ReportDocRoot => ".report.yaml",
+    _ => "",
+}, input);
+```
+
+A file name with no root's ending is one problem at the start of the text, such as `data.yaml isn't a file this server reads: its name must end in .query.yaml or .report.yaml`. Leave `input` out for a compiler without an Input.
 
 [samples/Calc.LanguageServer](../../samples/Calc.LanguageServer) runs Calc. Nosfy's host is `src/Nosfy.LanguageServer` in the Nosfy repository. A host can set the optional hooks of `DslLanguage` with `with`: the kind of each symbol, the semantic token of a keyword or a named terminal from the nodes around it, completions for a named terminal, such as the variables a `Name` can be, a slower check of the document, and a run.
 

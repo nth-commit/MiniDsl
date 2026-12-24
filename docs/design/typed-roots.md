@@ -9,6 +9,10 @@ Status: built. `GeneratedCompilerRootAttribute` in SharedTypes, `RootsHold` in P
 - The tree-only `Compile(text, start)` and `Compile(text, fileName)` stay. They give the tree, with
   no result type to pair.
 - A root named twice is PG032.
+- Later, file names left MiniDsl. `Extension`, PG029, PG031, `ExtensionOf`, `StartOf`, `Extensions`,
+  `RootFor` and every compile by a file name are gone. A language server host maps each `AnyRoot`
+  to its ending, and `GeneratedLanguage.Create` picks the root by a document's name. The sections
+  below that mention them describe the draft.
 
 ## Problem
 

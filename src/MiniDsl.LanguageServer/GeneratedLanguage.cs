@@ -20,58 +20,140 @@ namespace MiniDsl.LanguageServer
         /// <summary>
         /// The language a <c>[GeneratedCompiler]</c> class compiles. <paramref name="compile"/> calls
         /// its <c>Compile&lt;T&gt;(text, …, sweep: true)</c>; the binding units and <c>ExpectedAt</c> come
-        /// from the class.
+        /// from the class. A compiler whose parser has more than one start reads its first here.
         /// </summary>
         public static DslLanguage Create(Type compiler, string id, Func<string, object> compile) =>
-            Create(compiler, id, compile, null);
+            Base(compiler, id, compile);
 
         /// <summary>
-        /// The language a <c>[GeneratedCompiler]</c> class compiles, when its parser has more than one
-        /// start: <paramref name="compile"/> calls its <c>Compile&lt;T&gt;(text, fileName, …, sweep: true)</c>
-        /// with the document's file name, which picks the start. Without a file name, the name is empty,
-        /// which the compile rejects.
-        /// </summary>
-        public static DslLanguage Create(Type compiler, string id, Func<string, string, object> compile) =>
-            Create(compiler, id, text => compile(text, ""), compile);
-
-        /// <summary>
-        /// The language a <c>[GeneratedCompiler]</c> class with <c>[GeneratedCompilerRoot]</c>s compiles:
-        /// the server calls its generated compile with each document's file name, which picks the root
-        /// by its Extension, and with <paramref name="input"/> when the compiler has an Input. With one
-        /// root, every document is that root.
+        /// The language a <c>[GeneratedCompiler]</c> class with one <c>[GeneratedCompilerRoot]</c>
+        /// compiles: every document is that root. <paramref name="input"/> goes to the compile when the
+        /// compiler has an Input.
         /// </summary>
         public static DslLanguage Create(Type compiler, string id, object? input = null)
         {
-            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
-            var arguments = input == null ? 0 : 1;
-            var roots = compiler.GetNestedType("Roots", BindingFlags.Public | BindingFlags.NonPublic)?.GetFields(flags)
-                ?? throw new ArgumentException(
-                    $"{compiler.FullName} has no [GeneratedCompilerRoot]: give it one for each start, or pass Create the compile to call.",
-                    nameof(compiler));
-
-            // Compile(text, fileName[, input], sweep), which more than one root has.
-            var byFile = compiler.GetMethods(flags).FirstOrDefault(m =>
-                m.Name == "Compile" && !m.IsGenericMethod && m.GetParameters() is var p && p.Length == 3 + arguments
-                && p[0].ParameterType == typeof(string) && p[1].ParameterType == typeof(string) && p[^1].ParameterType == typeof(bool));
-            if (byFile != null)
+            var roots = RootsOf(compiler);
+            if (roots.Length != 1)
             {
-                return Create(compiler, id, (text, fileName) => byFile.Invoke(null, Arguments(text, fileName, input))!);
+                throw new ArgumentException(
+                    $"{compiler.FullName} has {roots.Length} roots: give Create the file-name ending of each, by its AnyRoot.",
+                    nameof(compiler));
             }
 
-            // Compile<T>(text, root[, input], sweep), for the one root.
-            var root = roots.Single().GetValue(null)!;
-            var result = root.GetType().BaseType!.GetGenericArguments()[0];
-            var byRoot = compiler.GetMethods(flags).Single(m =>
-                    m.Name == "Compile" && m.IsGenericMethod && m.GetParameters() is var p && p.Length == 3 + arguments
-                    && p[1].ParameterType.IsGenericType && p[1].ParameterType.GetGenericTypeDefinition().Name.StartsWith("Root", StringComparison.Ordinal))
-                .MakeGenericMethod(result);
-            return Create(compiler, id, text => byRoot.Invoke(null, Arguments(text, root, input))!);
+            var root = roots[0];
+            var compile = CompileOf(compiler, root, input);
+            var expectedAt = ExpectedAtOf(compiler, root);
+            return Base(compiler, id, compile) with { ExpectedAt = expectedAt };
         }
 
-        private static object?[] Arguments(string text, object second, object? input) =>
-            input == null ? new object?[] { text, second, true } : new object?[] { text, second, input, true };
+        /// <summary>
+        /// The language a <c>[GeneratedCompiler]</c> class with <c>[GeneratedCompilerRoot]</c>s
+        /// compiles: each document is the root whose ending, as <paramref name="extensionOf"/> gives it
+        /// for each of the compiler's <c>AnyRoot</c>s, its file name has, case aside, the longest where
+        /// more than one does. A file name with none is one problem, at the start of the text.
+        /// <paramref name="input"/> goes to the compile when the compiler has an Input.
+        /// </summary>
+        public static DslLanguage Create<TAnyRoot>(Type compiler, string id, Func<TAnyRoot, string> extensionOf, object? input = null)
+        {
+            var roots = RootsOf(compiler);
+            var files = roots
+                .Select(root => (Root: root, Ending: extensionOf(AnyRootOf<TAnyRoot>(root))))
+                .ToList();
+            foreach (var (root, ending) in files)
+            {
+                if (string.IsNullOrEmpty(ending))
+                {
+                    throw new ArgumentException($"The ending of {root.GetType().Name} is empty: give each root one.", nameof(extensionOf));
+                }
 
-        private static DslLanguage Create(Type compiler, string id, Func<string, object> compile, Func<string, string, object>? compileFile)
+                if (files.First(f => string.Equals(f.Ending, ending, StringComparison.OrdinalIgnoreCase)).Root != root)
+                {
+                    throw new ArgumentException($"Two roots have the ending {ending}: give each its own.", nameof(extensionOf));
+                }
+            }
+
+            var compiles = files.Select(f => (f.Ending, Compile: CompileOf(compiler, f.Root, input), ExpectedAt: ExpectedAtOf(compiler, f.Root))).ToList();
+            var listed = compiles.Count == 1
+                ? compiles[0].Ending
+                : string.Join(", ", compiles.Take(compiles.Count - 1).Select(c => c.Ending)) + " or " + compiles[^1].Ending;
+
+            (string Ending, Func<string, object> Compile, Func<string, int, IReadOnlyList<string>> ExpectedAt)? Of(string fileName) =>
+                compiles.Where(c => fileName.EndsWith(c.Ending, StringComparison.OrdinalIgnoreCase)).OrderByDescending(c => c.Ending.Length).Cast<(string, Func<string, object>, Func<string, int, IReadOnlyList<string>>)?>().FirstOrDefault();
+
+            DocumentAnalysis AnalyzeFile(string text, string fileName)
+            {
+                if (Of(fileName) is { } found)
+                {
+                    return Read(found.Compile(text));
+                }
+
+                // A name with no root's ending: the tree of nothing, and the problem that says so.
+                var empty = Read(compiles[0].Compile(string.Empty));
+                var name = System.IO.Path.GetFileName(fileName);
+                var problem = new TextProblem("Lexical", new TextSpan(0, 0), $"{name} isn't a file this server reads: its name must end in {listed}", true, null);
+                return empty with { Problems = ImmutableArray.Create(problem), References = ImmutableArray<TextReference>.Empty };
+            }
+
+            return Base(compiler, id, text => throw new InvalidOperationException("A document of more than one root is read by its file name")) with
+            {
+                Analyze = text => AnalyzeFile(text, ""),
+                AnalyzeFile = AnalyzeFile,
+                ExpectedAtFile = (text, offset, fileName) => Of(fileName) is { } found ? found.ExpectedAt(text, offset) : Array.Empty<string>(),
+            };
+        }
+
+        /// <summary>The values of the compiler's generated Roots class, in the order of its [GeneratedCompilerRoot]s.</summary>
+        private static object[] RootsOf(Type compiler) =>
+            compiler.GetNestedType("Roots", BindingFlags.Public)?.GetFields(BindingFlags.Public | BindingFlags.Static).Select(f => f.GetValue(null)!).ToArray()
+            ?? throw new ArgumentException(
+                $"{compiler.FullName} has no [GeneratedCompilerRoot]: give it one for each start, or give Create the compile to call.",
+                nameof(compiler));
+
+        /// <summary>A root as the compiler's AnyRoot, by the union's conversion from it.</summary>
+        private static TAnyRoot AnyRootOf<TAnyRoot>(object root)
+        {
+            var type = typeof(TAnyRoot);
+            if (type.GetMethod("op_Implicit", BindingFlags.Public | BindingFlags.Static, new[] { root.GetType() }) is { } conversion)
+            {
+                return (TAnyRoot)conversion.Invoke(null, new[] { root })!;
+            }
+
+            if (type.GetConstructor(new[] { root.GetType() }) is { } constructor)
+            {
+                return (TAnyRoot)constructor.Invoke(new[] { root });
+            }
+
+            throw new ArgumentException($"{type.Name} isn't the AnyRoot of {root.GetType().DeclaringType?.Name}: give Create its AnyRoot.", nameof(root));
+        }
+
+        /// <summary>The generated Compile&lt;T&gt;(text, root[, input], sweep) for <paramref name="root"/>, with sweep.</summary>
+        private static Func<string, object> CompileOf(Type compiler, object root, object? input)
+        {
+            var result = ResultOf(root);
+            var count = input == null ? 3 : 4;
+            var method = compiler.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .SingleOrDefault(m => m.Name == "Compile" && m.IsGenericMethod && m.GetParameters() is var p && p.Length == count && IsRoot(p[1].ParameterType))
+                ?.MakeGenericMethod(result)
+                ?? throw new ArgumentException(
+                    input == null ? $"{compiler.Name} takes an input: give Create one." : $"{compiler.Name} takes no input: give Create none.",
+                    nameof(input));
+            return text => method.Invoke(null, input == null ? new object?[] { text, root, true } : new object?[] { text, root, input, true })!;
+        }
+
+        /// <summary>The generated ExpectedAt&lt;T&gt;(text, offset, root) for <paramref name="root"/>.</summary>
+        private static Func<string, int, IReadOnlyList<string>> ExpectedAtOf(Type compiler, object root)
+        {
+            var method = compiler.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Single(m => m.Name == "ExpectedAt" && m.IsGenericMethod && m.GetParameters().Length == 3)
+                .MakeGenericMethod(ResultOf(root));
+            return (text, offset) => (IReadOnlyList<string>)method.Invoke(null, new object[] { text, offset, root })!;
+        }
+
+        private static Type ResultOf(object root) => root.GetType().BaseType!.GetGenericArguments()[0];
+
+        private static bool IsRoot(Type type) => type.IsGenericType && type.GetGenericTypeDefinition().Name == "Root`1";
+
+        private static DslLanguage Base(Type compiler, string id, Func<string, object> compile)
         {
             // Each assembly has its own [GeneratedCompiler], so the server finds it by name.
             if (compiler.GetCustomAttributes(inherit: false).FirstOrDefault(a => a.GetType().FullName == CompilerAttribute) is not { } attribute)
@@ -86,16 +168,11 @@ namespace MiniDsl.LanguageServer
             var bindingUnits = (string[]?)Get(attribute, "BindingUnits") ?? Array.Empty<string>();
             var expectedAt = compiler.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int) })
                 ?? throw new ArgumentException($"{compiler.Name} has no ExpectedAt(string, int): it needs [GeneratedCompiler] from this MiniDsl.", nameof(compiler));
-            var expectedAtFile = compiler.GetMethod("ExpectedAt", BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(int), typeof(string) });
             return new DslLanguage
             {
                 Id = id,
                 Analyze = text => Read(compile(text)),
                 ExpectedAt = (text, offset) => (IReadOnlyList<string>)expectedAt.Invoke(null, new object[] { text, offset })!,
-                AnalyzeFile = compileFile == null ? null : (text, fileName) => Read(compileFile(text, fileName)),
-                ExpectedAtFile = compileFile == null || expectedAtFile == null
-                    ? null
-                    : (text, offset, fileName) => (IReadOnlyList<string>)expectedAtFile.Invoke(null, new object[] { text, offset, fileName })!,
                 BindingUnits = bindingUnits.ToImmutableHashSet(StringComparer.Ordinal),
             };
         }

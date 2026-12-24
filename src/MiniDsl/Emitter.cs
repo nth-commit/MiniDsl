@@ -1943,15 +1943,6 @@ namespace MiniDsl
                     var references = new global::System.Collections.Generic.List<Reference>();
                     return Compile<T>(text, start, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
                 }
-
-                /// <summary>
-                /// What <see cref="Compile{T}(string, {{Parser}}.Start{{(input == null ? "" : ", " + Escape(input).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives for the start
-                /// whose ending <paramref name="fileName"/> has. A name with none of their endings is
-                /// one problem, at the start of the text, and nothing else is read.
-                /// </summary>
-                {{access}} static Compilation<T> Compile<T>(string text, string fileName{{inputParameter}}, bool sweep)
-                    where T : notnull =>
-                    {{Parser}}.StartOf(fileName) is { } start ? Compile<T>(text, start{{inputArgument}}, sweep) : Rejected<T>(fileName);
                 """;
             var rootMembers = hasRoots ? RootMembers(inputParameter, inputArgument) : "";
             var inputDoc = input == null ? "" : "/// <param name=\"input\">What <see cref=\"Prepare\"/> builds the context with, from outside the text.</param>\n";
@@ -2139,7 +2130,7 @@ namespace MiniDsl
         /// <summary>
         /// With [GeneratedCompilerRoot]s: Root&lt;T&gt;, a type for each root and Roots, which holds one of
         /// each, and Compile&lt;T&gt; for a root. With more than one start also AnyRoot, the union of the
-        /// results, RootFor a file name, and Compile for any root and for a file name.
+        /// results, and CompileAny for any root.
         /// </summary>
         private string RootMembers(string inputParameter, string inputArgument)
         {
@@ -2168,6 +2159,7 @@ namespace MiniDsl
             var compile = many
                 ? $"Compile<T>(text, root.Start{inputArgument}, sweep)"
                 : $"Compile<T>(text{inputArgument}, sweep)";
+            var expectedAt = many ? $"{Parser}.ExpectedAt(text, offset, root.Start)" : $"{Parser}.ExpectedAt(text, offset)";
             var text = $$"""
 
 
@@ -2194,6 +2186,11 @@ namespace MiniDsl
                 public static Compilation<T> Compile<T>(string text, Root<T> root{{inputParameter}}, bool sweep = false)
                     where T : notnull =>
                     {{compile}};
+
+                /// <summary>The words of what may come at <paramref name="offset"/> of <paramref name="text"/>, read as <paramref name="root"/>, as a completion offers them.</summary>
+                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt<T>(string text, int offset, Root<T> root)
+                    where T : notnull =>
+                    {{expectedAt}};
                 """;
             if (!many)
             {
@@ -2210,33 +2207,17 @@ namespace MiniDsl
 
                 """;
             var rootCases = string.Join("\n", roots.Select((r, i) => $"    {Id(r.Production)}Root root{i} => Widen(Compile<{r.Result}>(text, root{i}{inputArgument}, sweep), value => ({resultType})value),"));
-            var fileCases = string.Join("\n", roots.Select(r => $"    {Parser}.Start.{Id(r.Production)} => (AnyRoot)Roots.{Id(r.Production)},"));
             return text + $$"""
 
-                /// <summary>Any root: what a file name picks, by <see cref="RootFor"/>.</summary>
+                /// <summary>Any root, such as the one a language server picks by a file's name.</summary>
                 public union AnyRoot({{string.Join(", ", roots.Select(r => Id(r.Production) + "Root"))}});
                 {{resultUnion}}
-                /// <summary>The root of a file named <paramref name="fileName"/>: the one whose Extension it ends with. Null when none does.</summary>
-                public static AnyRoot? RootFor(string fileName) => {{Parser}}.StartOf(fileName) switch
-                {
-                {{fileCases}}
-                    _ => (AnyRoot?)null,
-                };
-
                 /// <summary>What <see cref="Compile{T}(string, Root{T}{{(inputParameter.Length == 0 ? "" : ", " + Escape(_target.Input!).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives for any root.</summary>
                 public static Compilation<{{resultType}}> CompileAny(string text, AnyRoot root{{inputParameter}}, bool sweep) => root switch
                 {
                 {{rootCases}}
                     _ => throw new global::System.ArgumentException("A default AnyRoot is no root", nameof(root)),
                 };
-
-                /// <summary>
-                /// What <see cref="CompileAny(string, AnyRoot{{(inputParameter.Length == 0 ? "" : ", " + Escape(_target.Input!).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives for the root whose
-                /// Extension <paramref name="fileName"/> ends with. A name with none of their endings is
-                /// one problem, at the start of the text, and nothing else is read.
-                /// </summary>
-                public static Compilation<{{resultType}}> Compile(string text, string fileName{{inputParameter}}, bool sweep) =>
-                    RootFor(fileName) is var found && found.HasValue ? CompileAny(text, found.GetValueOrDefault(){{inputArgument}}, sweep) : Rejected<{{resultType}}>(fileName);
 
                 /// <summary>A compile of one root as a compile of any.</summary>
                 private static Compilation<{{resultType}}> Widen<T>(Compilation<T> compilation, global::System.Func<T, {{resultType}}> widen)
@@ -2318,8 +2299,7 @@ namespace MiniDsl
         private string RootType => _starts.Length > 1 ? "BindingUnit" : $"{Parser}.{_start}Syntax";
 
         /// <summary>
-        /// With more than one start: Compile for a start and for a file name, the problem a file name
-        /// with no start's ending gives, and RootOf, the root's view. Empty with one start.
+        /// With more than one start: Compile for a start, and RootOf, the root's view. Empty with one start.
         /// </summary>
         private string CompilerStartMembers(string root)
         {
@@ -2337,31 +2317,6 @@ namespace MiniDsl
 
                 /// <summary>Lexes and parses <paramref name="text"/> as <paramref name="start"/>, with the tree as the result.</summary>
                 public static Compilation<{{root}}> Compile(string text, {{Parser}}.Start start) => Compile<{{root}}>(text, start, (root, _) => root);
-
-                /// <summary>
-                /// Lexes and parses <paramref name="text"/> as the start whose ending
-                /// <paramref name="fileName"/> has, with the tree as the result. A name with none of
-                /// their endings is one problem, at the start of the text, and nothing else is read.
-                /// </summary>
-                public static Compilation<{{root}}> Compile(string text, string fileName) =>
-                    {{Parser}}.StartOf(fileName) is { } start ? Compile(text, start) : Rejected<{{root}}>(fileName);
-
-                /// <summary>
-                /// What <see cref="{{Parser}}.ExpectedAt(string, int, {{Parser}}.Start)"/> gives for the
-                /// start whose ending <paramref name="fileName"/> has; nothing for a name with none.
-                /// </summary>
-                public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset, string fileName) =>
-                    {{Parser}}.StartOf(fileName) is { } start ? {{Parser}}.ExpectedAt(text, offset, start) : global::System.Array.Empty<string>();
-
-                /// <summary>A compile of a file whose name has no start's ending: an empty tree, and the problem that says so.</summary>
-                private static Compilation<TResult> Rejected<TResult>(string fileName)
-                {
-                    var endings = {{Parser}}.Extensions;
-                    var listed = endings.Count == 1 ? endings[0] : string.Join(", ", global::System.Linq.Enumerable.Take(endings, endings.Count - 1)) + " or " + endings[endings.Count - 1];
-                    var problem = new {{Shared}}.Problem({{Shared}}.Stage.Lexical, new {{Shared}}.Span(0, 0), $"{(global::System.IO.Path.GetFileName(fileName))} isn't a file {{Parser.Substring(Parser.LastIndexOf('.') + 1)}} reads: its name must end in {listed}");
-                    var empty = {{Parser}}.Parse(string.Empty, new {{Shared}}.Problems());
-                    return new Compilation<TResult>(RootOf(empty.Root), default, new[] { {{problem}} });
-                }
 
                 /// <summary>The view of <paramref name="node"/>, the root of a whole input, as a BindingUnit.</summary>
                 private static BindingUnit RootOf({{Parser}}.Node node)
@@ -2586,7 +2541,7 @@ namespace MiniDsl
         }
 
         /// <summary>
-        /// With more than one start: the Start enum, the ExtensionOf hook, StartOf, and Parse and
+        /// With more than one start: the Start enum, and Parse and
         /// ExpectedAt for a start; the members without a start read the first. Empty with one start.
         /// </summary>
         private string StartMembers()
@@ -2600,17 +2555,6 @@ namespace MiniDsl
             var members = string.Join("\n", _starts.Select(s => $"    /// <summary>A whole input that is {Escape(s)}.</summary>\n    {Id(s)},"));
             var all = string.Join(", ", _starts.Select(s => $"Start.{Id(s)}"));
             var cases = string.Join("\n", _starts.Select(s => $"    Start.{Id(s)} => Kind.{Id(s)},"));
-            // With an ending for every start from the compiler's [GeneratedCompilerRoot]s, the parser writes ExtensionOf.
-            var roots = _target.RootsList;
-            var written = _starts.All(s => roots.Any(r => r.Production == s && r.Extension != null));
-            var extensionOf = written
-                ? "private static string ExtensionOf(Start start) => start switch\n{\n"
-                    + string.Join("\n", _starts.Select(s => $"    Start.{Id(s)} => {Quote(roots.First(r => r.Production == s).Extension!)},"))
-                    + "\n    _ => throw new global::System.ArgumentOutOfRangeException(nameof(start), start, null),\n};"
-                : "private static partial string ExtensionOf(Start start);";
-            var extensionDoc = written
-                ? "/// <c>Extension</c> of its [GeneratedCompilerRoot]."
-                : "/// <c>\".query.yaml\"</c>. <see cref=\"StartOf\"/> reads a file name by it. Give each start\n/// its own ending.";
             return $$"""
 
 
@@ -2620,62 +2564,8 @@ namespace MiniDsl
                 {{members}}
                 }
 
-                /// <summary>
-                /// The ending of the name of a file that is a whole <paramref name="start"/>: the
-                {{extensionDoc}}
-                /// </summary>
-                {{extensionOf}}
-
                 /// <summary>Every start, in the order of <see cref="Start"/>.</summary>
                 public static global::System.Collections.Generic.IReadOnlyList<Start> Starts { get; } = new[] { {{all}} };
-
-                /// <summary>Each start's file-name ending, by <see cref="ExtensionOf"/>, in the order of <see cref="Starts"/>.</summary>
-                public static global::System.Collections.Generic.IReadOnlyList<string> Extensions
-                {
-                    get
-                    {
-                        var endings = new string[Starts.Count];
-                        for (var i = 0; i < endings.Length; i++)
-                        {
-                            endings[i] = ExtensionOf(Starts[i]);
-                            if (string.IsNullOrEmpty(endings[i]))
-                            {
-                                throw new global::System.InvalidOperationException($"ExtensionOf gives no ending for {Starts[i]}");
-                            }
-
-                            for (var j = 0; j < i; j++)
-                            {
-                                if (string.Equals(endings[i], endings[j], global::System.StringComparison.OrdinalIgnoreCase))
-                                {
-                                    throw new global::System.InvalidOperationException($"ExtensionOf gives {Starts[j]} and {Starts[i]} the same ending, {endings[i]}");
-                                }
-                            }
-                        }
-
-                        return endings;
-                    }
-                }
-
-                /// <summary>
-                /// The start of a file named <paramref name="fileName"/>: the one whose ending it has,
-                /// case aside, the longest where more than one does. Null when none does.
-                /// </summary>
-                public static Start? StartOf(string fileName)
-                {
-                    var endings = Extensions;
-                    Start? found = null;
-                    var length = 0;
-                    for (var i = 0; i < endings.Count; i++)
-                    {
-                        if (endings[i].Length > length && fileName.EndsWith(endings[i], global::System.StringComparison.OrdinalIgnoreCase))
-                        {
-                            found = Starts[i];
-                            length = endings[i].Length;
-                        }
-                    }
-
-                    return found;
-                }
 
                 /// <summary>Parses a whole input as <paramref name="start"/>. A line that fails becomes an Error node, and parsing goes on after it.</summary>
                 public static Result Parse(global::System.Collections.Generic.IReadOnlyList<{{Token}}> tokens, Start start) => new Parser(tokens, start: start).Run();

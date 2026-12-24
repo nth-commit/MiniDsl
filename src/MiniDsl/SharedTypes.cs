@@ -96,9 +96,7 @@ namespace MiniDsl
                     /// <summary>
                     /// The productions a whole input can be, such as <c>"QueryDoc"</c> and
                     /// <c>"ReportDoc"</c>; without it, the grammar's first production. With more than
-                    /// one, the parser has a <c>Start</c> enum and parses as the one it's given, and
-                    /// the class writes <c>ExtensionOf(Start)</c>, the ending of the name of a file
-                    /// that is each, by which a compile with a file name picks its start.
+                    /// one, the parser has a <c>Start</c> enum and parses as the one it's given.
                     /// </summary>
                     public string[] Starts { get; set; } = new string[0];
 
@@ -205,13 +203,6 @@ namespace MiniDsl
 
                     /// <summary>What the production binds to, which a compile of it gives.</summary>
                     public global::System.Type Result { get; }
-
-                    /// <summary>
-                    /// The ending of the name of a file that is this root, such as <c>".query.yaml"</c>,
-                    /// by which a compile with a file name picks it. Give every root one, or none; with
-                    /// them, the parser writes <c>ExtensionOf</c> itself.
-                    /// </summary>
-                    public string? Extension { get; set; }
                 }
             }
             """;
