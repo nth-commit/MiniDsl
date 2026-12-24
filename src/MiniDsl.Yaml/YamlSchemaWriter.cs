@@ -62,6 +62,13 @@ namespace MiniDsl.Yaml
             return value;
         }
 
+        /// <summary>
+        /// The items of a sequence that a production's choice gives, as the hooks give them for the
+        /// production's <paramref name="place"/>; null when none is kept.
+        /// </summary>
+        public JsonObject? HookItems(TPlace place, params JsonObject?[] items) =>
+            items.Any(i => i != null) ? Hook(place, AnyOf(items)) : null;
+
         /// <summary>A reference to the production <paramref name="name"/>, built once, with its place's hooks.</summary>
         public JsonObject Ref(string name, TPlace place, Func<JsonObject> build)
         {

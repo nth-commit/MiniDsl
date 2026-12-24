@@ -107,6 +107,14 @@ namespace MiniDsl.Yaml.Tests
         }
 
         [Fact]
+        public void Hooks_a_production_whose_choice_gives_the_items_of_a_sequence()
+        {
+            // Item ::= Word | KEY 'from' Word | KEY 'to' Word: its unkeyed option is what range's items are.
+            var range = Task(new ItemHooks())["properties"]!["range"]!.ToJsonString();
+            Assert.Contains("""{"type":"array","items":{"enum":["mon","tue"],"description":"A day."}}""", range);
+        }
+
+        [Fact]
         public void Leaves_out_a_place_the_hooks_exclude()
         {
             Assert.Equal(S, At(Task(new WithoutMisshapen()), "$defs.owner"));
@@ -190,6 +198,14 @@ namespace MiniDsl.Yaml.Tests
                 TaskSchema.Place.OwnerTaskKey => new JsonObject { ["enum"] = new JsonArray("ana", "bo") },
                 _ => schema,
             };
+        }
+
+        private sealed class ItemHooks : TaskSchema.Hooks
+        {
+            public override string? Describe(TaskSchema.Place place) => place == TaskSchema.Place.Item ? "A day." : null;
+
+            public override JsonObject Value(TaskSchema.Place place, JsonObject schema) =>
+                place == TaskSchema.Place.Item ? new JsonObject { ["enum"] = new JsonArray("mon", "tue") } : schema;
         }
 
         private sealed class WithoutMisshapen : TaskSchema.Hooks

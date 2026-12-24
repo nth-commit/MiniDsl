@@ -371,8 +371,8 @@ namespace MiniDsl.Yaml.Generator
             private string Block(GrammarNode element)
             {
                 var entries = new List<string>();
-                var items = new List<string>();
-                foreach (var (option, place) in Flatten(element, null))
+                var items = new List<(string Code, string? Owner)>();
+                foreach (var (option, place, owner) in Flatten(element, null))
                 {
                     if (option.Count >= 1 && option[0] is Reference { Name: Key })
                     {
@@ -382,12 +382,23 @@ namespace MiniDsl.Yaml.Generator
                     }
                     else
                     {
-                        items.Add($"w.Includes(Place.{place}) ? w.Hook(Place.{place}, {Value(option)}) : null");
+                        items.Add(($"w.Includes(Place.{place}) ? w.Hook(Place.{place}, {Value(option)}) : null", owner));
                     }
                 }
 
+                // The items a production's choice gives are that production's value, so its hooks see them together.
                 var all = new List<string> { $"new global::MiniDsl.Yaml.YamlSchemaEntry<Place>[] {{ {string.Join(", ", entries)} }}" };
-                all.AddRange(items);
+                foreach (var group in items.GroupBy(i => i.Owner))
+                {
+                    if (group.Key is null)
+                    {
+                        all.AddRange(group.Select(i => i.Code));
+                    }
+                    else
+                    {
+                        all.Add($"w.HookItems(Place.{group.Key}, {string.Join(", ", group.Select(i => i.Code))})");
+                    }
+                }
                 return $"w.Block({string.Join(", ", all)})";
             }
 
@@ -395,7 +406,7 @@ namespace MiniDsl.Yaml.Generator
             /// The options of an entry, each with its place: a production whose options start with KEY is
             /// read through, so its options are entries of the same mapping.
             /// </summary>
-            private IEnumerable<(IReadOnlyList<GrammarNode> Items, string Place)> Flatten(GrammarNode node, string? production, ImmutableHashSet<string>? seen = null)
+            private IEnumerable<(IReadOnlyList<GrammarNode> Items, string Place, string? Owner)> Flatten(GrammarNode node, string? production, ImmutableHashSet<string>? seen = null)
             {
                 seen ??= ImmutableHashSet<string>.Empty;
                 if (node is Reference r && IsProduction(r.Name) && !seen.Contains(r.Name))
@@ -414,23 +425,23 @@ namespace MiniDsl.Yaml.Generator
                             }
                             else
                             {
-                                yield return (Items(a.Options[i]), PlaceOf(r.Name, i, a.Options[i]) ?? r.Name);
+                                yield return (Items(a.Options[i]), PlaceOf(r.Name, i, a.Options[i]) ?? r.Name, r.Name);
                             }
                         }
                     }
                     else if (_keyed.Contains(r.Name))
                     {
-                        yield return (Items(body), r.Name);
+                        yield return (Items(body), r.Name, null);
                     }
                     else
                     {
-                        yield return (new[] { node }, r.Name);
+                        yield return (new[] { node }, r.Name, null);
                     }
 
                     yield break;
                 }
 
-                yield return (Items(node), production ?? "?");
+                yield return (Items(node), production ?? "?", null);
             }
 
             /// <summary>The place of a production's option: its own, or for a lone reference, the production it names.</summary>
