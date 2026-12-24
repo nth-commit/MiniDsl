@@ -1,0 +1,31 @@
+params:
+  principal:
+    type: number
+    default: 250000
+  rate:
+    type: nunber  # no such type
+    default: 0.05
+  years:
+    type: integer
+    default: thirty  # not an integer
+  currency:
+    type: text
+    defualt: NZD  # no such key
+  lender:
+    type: text
+    default: Kiwibank
+
+let:
+  monthly_rate: rate / 12
+  months: years * 12
+  payment: principal * monthly_rt / (1 - pow(1 + monthly_rate, -months))  # no such value
+  total: payment * monthz  # no such value
+  interest: total - principal - fees  # defined below
+  fees: max(25, total * 0.01)
+  label: round(payment) + currency  # round takes 2 arguments
+  ratio: principal / lender  # lender is text
+  bad: (total +  # doesn't parse
+
+print:
+  - round(payment, 2)
+  - intrest  # no such value

@@ -1,9 +1,0 @@
-from: orders
-fields:
-  current: orders.total
-  previous: orders.previous_total
-  "change": percent_change(current, previous)
-  flagged: >-
-    abs(change)
-    + 1
-where: 'change > 10'

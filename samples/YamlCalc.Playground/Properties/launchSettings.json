@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "YamlPlus.Playground": {
+    "YamlCalc.Playground": {
       "commandName": "Project",
       "applicationUrl": "http://localhost:5294"
     }

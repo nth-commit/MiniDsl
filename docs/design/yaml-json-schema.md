@@ -1,7 +1,7 @@
 # JSON Schema from a MiniDsl.Yaml grammar
 
 Status: built. `GeneratedYamlSchemaAttribute`, `YamlSchemaHooks`, `YamlSchemaWriter` and
-`YamlSchemaGenerator` in MiniDsl.Yaml; tests in `YamlSchemaTests` and `YamlPlusSampleTests`.
+`YamlSchemaGenerator` in MiniDsl.Yaml; tests in `YamlSchemaTests` and `YamlCalcSampleTests`.
 
 ## Goal
 

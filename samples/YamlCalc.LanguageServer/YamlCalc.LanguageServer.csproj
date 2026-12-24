@@ -1,19 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    YamlPlus's language server: MiniDsl.LanguageServer with the YamlPlus sample's
-    compiler, over stdio. Run it from an editor for query YAML files.
+    YamlCalc's language server: MiniDsl.LanguageServer with the YamlCalc sample's
+    compiler, over stdio. Run it from an editor for calculation YAML files.
   -->
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>YamlPlus.LanguageServer</RootNamespace>
+    <RootNamespace>YamlCalc.LanguageServer</RootNamespace>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../YamlPlus/YamlPlus.csproj" />
+    <ProjectReference Include="../YamlCalc/YamlCalc.csproj" />
     <ProjectReference Include="../../src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
   </ItemGroup>
 

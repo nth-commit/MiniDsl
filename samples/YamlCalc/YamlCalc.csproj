@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    YamlPlus, a query language in YAML: MiniDsl.Yaml reads the YAML and gives its structure as
-    tokens, and LexRange reads the expressions inside scalars. Fields defined in `fields` can be
-    used by later fields and by `where`. Give it a file per argument.
+    YamlCalc, a calculation in YAML: params with types and defaults, lets that compute values from
+    them, and what to print. MiniDsl.Yaml reads the YAML and gives its structure as tokens, and
+    LexRange reads the expressions inside scalars. Give it a file, then a name and a value for each param to set.
   -->
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>YamlPlus</RootNamespace>
+    <RootNamespace>YamlCalc</RootNamespace>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -17,7 +17,7 @@
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />
-    <AdditionalFiles Include="query.ebnf" />
+    <AdditionalFiles Include="calc.ebnf" />
     <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
     <ProjectReference Include="../../src/MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj"
                       OutputItemType="Analyzer"

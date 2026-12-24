@@ -1,0 +1,25 @@
+params:
+  principal:
+    type: number
+    default: 250000
+  rate:
+    type: number
+    default: 0.05
+  years:
+    type: integer
+    default: 30
+  currency:
+    type: text
+    default: NZD
+
+let:
+  monthly_rate: rate / 12
+  months: years * 12
+  payment: principal * monthly_rate / (1 - pow(1 + monthly_rate, -months))
+  total: payment * months
+  interest: total - principal
+
+print:
+  - round(payment, 2)
+  - round(interest, 2)
+  - currency + ' ' + round(total, 2)

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.WebAssembly">
 
   <!--
-    YamlPlus's playground: MiniDsl.Playground with the YamlPlus sample's language.
+    YamlCalc's playground: MiniDsl.Playground with the YamlCalc sample's language.
     `dotnet run` serves it; `dotnet publish` writes it to bin/Release/net10.0/publish/wwwroot.
   -->
 
@@ -9,14 +9,14 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <PlaygroundLanguage>yaml</PlaygroundLanguage>
-    <PlaygroundName>YamlPlus</PlaygroundName>
-    <PlaygroundCreate>YamlPlus.LanguageServer.YamlPlusLanguage.Create</PlaygroundCreate>
+    <PlaygroundName>YamlCalc</PlaygroundName>
+    <PlaygroundCreate>YamlCalc.LanguageServer.YamlCalcLanguage.Create</PlaygroundCreate>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../YamlPlus.LanguageServer/YamlPlus.LanguageServer.csproj" />
-    <PlaygroundExample Include="../YamlPlus.LanguageServer/examples/tour.yaml" />
-    <PlaygroundExample Include="../YamlPlus.LanguageServer/examples/broken.yaml" />
+    <ProjectReference Include="../YamlCalc.LanguageServer/YamlCalc.LanguageServer.csproj" />
+    <PlaygroundExample Include="../YamlCalc.LanguageServer/examples/loan.yaml" />
+    <PlaygroundExample Include="../YamlCalc.LanguageServer/examples/broken.yaml" />
   </ItemGroup>
 
   <!-- From a package, NuGet imports this itself; from the checkout, the project imports it. -->

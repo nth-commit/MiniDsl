@@ -174,9 +174,9 @@ static string Show(ExpressionChoice? expression) => expression switch
 
 ## Language server and playground
 
-- [MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) serves any `[GeneratedCompiler]` class over LSP. It gives diagnostics, document symbols, semantic tokens, completion, go to definition and find references. `GeneratedLanguage.Create(typeof(CalcCompiler), ...)` makes the language. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc, and [samples/YamlPlus.LanguageServer](samples/YamlPlus.LanguageServer) for YamlPlus.
-- [MiniDsl.Playground](src/MiniDsl.Playground) builds a static site with an editor, where the language server runs in the browser. [samples/Calc.Playground](samples/Calc.Playground) is Calc's, published at https://nth-commit.github.io/MiniDsl/. [samples/YamlPlus.Playground](samples/YamlPlus.Playground) is YamlPlus's.
-- [MiniDsl.Yaml](src/MiniDsl.Yaml) reads YAML with SharpYaml for a lexer marked `[GeneratedYamlLexer]`. Its generator writes the lexer's `Lex` over it. Mappings and sequences become indented blocks, keys the grammar quotes become keywords, and scalars are read with `LexRange`, with positions in the YAML. [samples/YamlPlus](samples/YamlPlus) is a query language in YAML built on it, with a language server and a playground.
+- [MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) serves any `[GeneratedCompiler]` class over LSP. It gives diagnostics, document symbols, semantic tokens, completion, go to definition and find references. `GeneratedLanguage.Create(typeof(CalcCompiler), ...)` makes the language. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc, and [samples/YamlCalc.LanguageServer](samples/YamlCalc.LanguageServer) for YamlCalc.
+- [MiniDsl.Playground](src/MiniDsl.Playground) builds a static site with an editor, where the language server runs in the browser. [samples/Calc.Playground](samples/Calc.Playground) is Calc's, published at https://nth-commit.github.io/MiniDsl/. [samples/YamlCalc.Playground](samples/YamlCalc.Playground) is YamlCalc's.
+- [MiniDsl.Yaml](src/MiniDsl.Yaml) reads YAML with SharpYaml for a lexer marked `[GeneratedYamlLexer]`. Its generator writes the lexer's `Lex` over it. Mappings and sequences become indented blocks, keys the grammar quotes become keywords, and scalars are read with `LexRange`, with positions in the YAML. [samples/YamlCalc](samples/YamlCalc) is a calculation format in YAML built on it, with a language server and a playground.
 
 Both are on NuGet.
 
