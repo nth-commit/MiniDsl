@@ -3986,6 +3986,16 @@ namespace MiniDsl
                             Open();
                         }
 
+                        // When options share a first token and it is here, the mistake is the token after it,
+                        // before a line no option starts is read as a headed option.
+                        foreach (var (token, next) in SecondTokens(a).Where(x => single.All(y => y.Token != x.Token)))
+                        {
+                            Line($"if (At(0, {Quote(token)}))");
+                            Open();
+                            WantsLambda($"throw new Failure(_pos + 1, Position.{Place(node)}, Join(", next, "));");
+                            Close();
+                        }
+
                         // A token on the line that no option starts with: when one option is a line
                         // and a block under it, its line is wrong and its block is still read.
                         var headed = a.Options.Where(o => o.Value is Sequence s && HeaderEnd(s) > 0 && !IsNullable(o)).ToList();
@@ -3997,15 +4007,6 @@ namespace MiniDsl
                             Close();
                             Line("else");
                             Open();
-                        }
-
-                        // When options share a first token and it is here, the mistake is the token after it.
-                        foreach (var (token, next) in SecondTokens(a).Where(x => single.All(y => y.Token != x.Token)))
-                        {
-                            Line($"if (At(0, {Quote(token)}))");
-                            Open();
-                            WantsLambda($"throw new Failure(_pos + 1, Position.{Place(node)}, Join(", next, "));");
-                            Close();
                         }
 
                         WantsLambda(

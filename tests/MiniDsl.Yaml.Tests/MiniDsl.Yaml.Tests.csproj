@@ -27,6 +27,7 @@
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
     <AdditionalFiles Include="shop.ebnf" />
     <AdditionalFiles Include="tasks.ebnf" />
+    <AdditionalFiles Include="columns.ebnf" />
   </ItemGroup>
 
   <ItemGroup>

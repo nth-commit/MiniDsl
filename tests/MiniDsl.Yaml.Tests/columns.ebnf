@@ -1,0 +1,22 @@
+/* Columns in YAML, for KeyErrorTests: a column's value is keys or, misshapen, a list, both of which start with INDENT; every mapping has a catch-all for unknown keys; and one column key, where, is a line with a block under it. A loose document has only unknown keys. */
+Doc       ::= Entry ( NEWLINE Entry )*
+Entry     ::= KEY 'columns' INDENT ( Column ( NEWLINE Column )* )? DEDENT
+            | KEY 'label' Scalar?
+            | KEY 'from' Scalar?
+            | Unknown
+Unknown   ::= KEY Word Node?
+Column    ::= KEY Name ColumnValue?
+ColumnValue ::= Scalar | INDENT ColumnKey ( NEWLINE ColumnKey )* DEDENT | INDENT DEDENT | Misshapen
+ColumnKey ::= KEY 'field' Scalar?
+            | KEY 'by' Scalar?
+            | KEY 'where' INDENT ( Unknown ( NEWLINE Unknown )* )? DEDENT
+            | Unknown
+Misshapen ::= INDENT Node ( NEWLINE Node )* DEDENT
+Node      ::= Scalar | INDENT ( Item ( NEWLINE Item )* )? DEDENT
+Item      ::= Node | KEY MapKey Node?
+MapKey    ::= Word
+Name      ::= Word
+Scalar    ::= Word+
+LooseDoc  ::= ( Unknown ( NEWLINE Unknown )* )?
+
+Word      ::= [^#x0]+
