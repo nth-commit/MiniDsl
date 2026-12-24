@@ -79,6 +79,8 @@ print:
 5:6 Lexical: While parsing a flow sequence, did not find expected ',' or ']'.
 ```
 
+So is a key a mapping already has, at any depth, at the repeat: `3:1 Lexical: The key 'let' appears more than once here`. Its tokens are as any key's, so the binder still reads both; one that builds a dictionary of keys should keep the first.
+
 ## Architecture
 
 [SharpYaml](https://github.com/xoofx/SharpYaml) reads the YAML. `YamlLexer` turns it into the language's tokens, so the language's grammar can type the YAML's structure and the expressions its values hold. The binder then checks the YAML as it checks any MiniDsl language: one problem per line, `binding.Read` between nodes, and positions in the YAML.

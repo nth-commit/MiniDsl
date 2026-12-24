@@ -80,8 +80,8 @@ namespace MiniDsl.Tests
                 "c: 9",
                 Run("""
                     "params": { "a": { type: number, 'default': 4 } }
-                    let: { b: 'a + 1' }
                     'let':
+                      b: 'a + 1'
                       c: >-
                         a
                         + b

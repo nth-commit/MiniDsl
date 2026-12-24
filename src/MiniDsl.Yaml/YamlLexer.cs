@@ -17,6 +17,7 @@ namespace MiniDsl.Yaml
     /// <item>A key whose text the grammar quotes is that keyword, quoted in the YAML or not.</item>
     /// <item>With KEY among the grammar's terminals, each key of a mapping has a KEY before it, empty, at its start, so a grammar can tell a key from a value and a mapping from a sequence.</item>
     /// <item>Any other scalar is what the language's LexRange reads in its value.</item>
+    /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". Its tokens are as any key's.</item>
     /// </list>
     /// So the grammar lists NEWLINE, INDENT and DEDENT, and the generated parser recovers from a
     /// broken entry as it does from a broken line.
@@ -71,6 +72,11 @@ namespace MiniDsl.Yaml
                             break;
                         case Scalar scalar:
                             var isKey = open.Count > 0 && open.Peek().AtKey;
+                            if (isKey && !open.Peek().Keys.Add(scalar.Value))
+                            {
+                                language.Error(Content(text, span), $"The key '{scalar.Value}' appears more than once here");
+                            }
+
                             Node(open, tokens, language, span.Start);
                             if (isKey && language.MarksKeys)
                             {
@@ -112,6 +118,9 @@ namespace MiniDsl.Yaml
             public bool IsMapping { get; }
 
             public int Nodes { get; set; }
+
+            /// <summary>The keys the mapping has had so far, each as its value, quotes aside.</summary>
+            public HashSet<string> Keys { get; } = new HashSet<string>(System.StringComparer.Ordinal);
 
             /// <summary>Whether the next node is a key: in a mapping, every other node is.</summary>
             public bool AtKey => IsMapping && Nodes % 2 == 0;
