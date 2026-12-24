@@ -171,4 +171,34 @@ namespace MiniDsl
         /// </summary>
         public global::System.Type? Error { get; set; }
     }
+
+    /// <summary>
+    /// A production a whole input can be, on a [GeneratedCompiler] class: one of its parser's
+    /// Starts, and the type it binds to. The compiler gets a root for it in <c>Roots</c>, and
+    /// <c>Compile(text, Roots.X)</c> gives that type. With more than one start, give every
+    /// start one.
+    /// </summary>
+    [global::Microsoft.CodeAnalysis.Embedded]
+    [global::System.AttributeUsage(global::System.AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+    internal sealed class GeneratedCompilerRootAttribute : global::System.Attribute
+    {
+        public GeneratedCompilerRootAttribute(string production, global::System.Type result)
+        {
+            Production = production;
+            Result = result;
+        }
+
+        /// <summary>The production, one of the parser's Starts.</summary>
+        public string Production { get; }
+
+        /// <summary>What the production binds to, which a compile of it gives.</summary>
+        public global::System.Type Result { get; }
+
+        /// <summary>
+        /// The ending of the name of a file that is this root, such as <c>".query.yaml"</c>,
+        /// by which a compile with a file name picks it. Give every root one, or none; with
+        /// them, the parser writes <c>ExtensionOf</c> itself.
+        /// </summary>
+        public string? Extension { get; set; }
+    }
 }

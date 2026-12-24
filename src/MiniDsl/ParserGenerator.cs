@@ -25,6 +25,7 @@ namespace MiniDsl
         private const string ParserAttributeName = "MiniDsl.GeneratedParserAttribute";
 
         private const string CompilerAttributeName = "MiniDsl.GeneratedCompilerAttribute";
+        private const string RootAttributeName = "MiniDsl.GeneratedCompilerRootAttribute";
 
         /// <summary>The attributes in the order of the stages: lexer, parser, compiler.</summary>
         private static readonly string[] AttributeNames = { LexerAttributeName, ParserAttributeName, CompilerAttributeName };
@@ -74,6 +75,24 @@ namespace MiniDsl
 
         private static readonly DiagnosticDescriptor LevelAsBindingUnit = new DiagnosticDescriptor(
             "PG012", "BindingUnits names a level of operators", "BindingUnits names '{0}', a level under {1}, which a text has no node of unless it uses its operators; name {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor RootNotAStart = new DiagnosticDescriptor(
+            "PG027", "Root isn't a start", "[GeneratedCompilerRoot] names {0}, which isn't one of the parser's Starts", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor StartWithoutRoot = new DiagnosticDescriptor(
+            "PG028", "Start without a root", "The parser's start {0} has no [GeneratedCompilerRoot]; give each start one, or none", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor RootsShareExtension = new DiagnosticDescriptor(
+            "PG029", "Roots share an ending", "[GeneratedCompilerRoot]s {0} and {1} have the same Extension, {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor RootWithoutBinds = new DiagnosticDescriptor(
+            "PG030", "Root needs Binds", "[GeneratedCompilerRoot] needs Binds on [GeneratedCompiler]; a root names what its production binds to", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor RootWithoutExtension = new DiagnosticDescriptor(
+            "PG031", "Root without an ending", "[GeneratedCompilerRoot] {0} has no Extension, and another root has one; give every root one, or none", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor RootTwice = new DiagnosticDescriptor(
+            "PG032", "Root given twice", "[GeneratedCompilerRoot] names {0} twice", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor RootNotAUnit = new DiagnosticDescriptor(
             "PG016", "Root isn't a binding unit", "BindingUnits leaves out {0}, the production a compile binds first; name it too", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -185,7 +204,8 @@ namespace MiniDsl
             // consts say what a lexer in this one says by its source and the grammar file.
             var linkedParsers = parsers
                 .Combine(context.CompilationProvider).Select((pair, _) => pair.Left.Resolve(pair.Right))
-                .Combine(allLexers).Select((pair, _) => pair.Left.Link(pair.Right));
+                .Combine(allLexers).Select((pair, _) => pair.Left.Link(pair.Right))
+                .Combine(compilers.Collect()).Select((pair, _) => pair.Left.WithRoots(pair.Right));
             var linkedCompilers = compilers.Combine(linkedParsers.Collect()).Select((pair, _) => pair.Left.Link(pair.Right));
 
             context.RegisterSourceOutput(lexers.Combine(grammars), (spc, pair) => Generate(spc, pair.Left, pair.Right));
@@ -391,6 +411,12 @@ namespace MiniDsl
                 return;
             }
 
+            if (target.Stage == 2 && target.Roots.Length > 0 && !RootsHold(context, target, location, starts))
+            {
+                // The compiler is then written as without roots, so its own methods still build.
+                target = target with { Roots = "" };
+            }
+
             if (lexes)
             {
                 foreach (var (production, literal, escape) in Escapes(file))
@@ -550,6 +576,60 @@ namespace MiniDsl
 
             var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep, allowed: allowed).Emit();
             context.AddSource($"{target.ClassName}.{(parses ? "Parser" : "Compiler")}.g.cs", SourceText.From(source, Encoding.UTF8));
+        }
+
+        /// <summary>Whether a compiler's [GeneratedCompilerRoot]s are right for its parser's <paramref name="starts"/>, reporting what isn't.</summary>
+        private static bool RootsHold(SourceProductionContext context, Target target, Location location, ImmutableArray<string> starts)
+        {
+            var roots = target.RootsList;
+            var holds = true;
+            void Report(DiagnosticDescriptor descriptor, params object[] arguments)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(descriptor, location, arguments));
+                holds = false;
+            }
+
+            if (target.Binds == null)
+            {
+                Report(RootWithoutBinds);
+                return false;
+            }
+
+            foreach (var twice in roots.GroupBy(r => r.Production).Where(g => g.Count() > 1))
+            {
+                Report(RootTwice, twice.Key);
+            }
+
+            foreach (var root in roots.Where(r => !starts.Contains(r.Production)))
+            {
+                Report(RootNotAStart, root.Production);
+            }
+
+            foreach (var start in starts.Where(s => roots.All(r => r.Production != s)))
+            {
+                Report(StartWithoutRoot, start);
+            }
+
+            if (roots.Any(r => r.Extension != null))
+            {
+                foreach (var root in roots.Where(r => r.Extension == null))
+                {
+                    Report(RootWithoutExtension, root.Production);
+                }
+            }
+
+            for (var i = 0; i < roots.Length; i++)
+            {
+                for (var j = 0; j < i; j++)
+                {
+                    if (roots[i].Extension != null && string.Equals(roots[i].Extension, roots[j].Extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Report(RootsShareExtension, roots[j].Production, roots[i].Production, roots[i].Extension!);
+                    }
+                }
+            }
+
+            return holds;
         }
 
         /// <summary>What a class is written from when its grammar can't be read: no productions.</summary>
@@ -787,8 +867,23 @@ namespace MiniDsl
             string KeywordsAllowedAs = "",
             string Starts = "",
             int MaxDepth = 0,
-            string Operators = "")
+            string Operators = "",
+            string Roots = "")
         {
+            /// <summary>The [GeneratedCompilerRoot]s of a compiler, or of the compiler a parser has: production, result type, and ending or null.</summary>
+            public ImmutableArray<(string Production, string Result, string? Extension)> RootsList =>
+                Roots.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => line.Split('\t'))
+                    .Select(parts => (parts[0], parts[1], parts[2].Length == 0 ? null : parts[2]))
+                    .ToImmutableArray();
+
+            /// <summary>
+            /// The parser with the roots of the compiler that names it, from <paramref name="compilers"/>:
+            /// with an ending for each, it writes ExtensionOf itself.
+            /// </summary>
+            public Target WithRoots(ImmutableArray<Target> compilers) =>
+                compilers.FirstOrDefault(c => c.Previous == FullName && c.Roots.Length > 0) is { } compiler ? this with { Roots = compiler.Roots } : this;
+
             /// <summary>The productions a whole input can be, from the parser's Starts: the first production without it.</summary>
             public ImmutableArray<string> StartsOf(GrammarFile file) =>
                 Starts.Length == 0
@@ -990,6 +1085,12 @@ namespace MiniDsl
                     }
                 }
 
+                var roots = stage != 2 ? "" : string.Join("\n", symbol.GetAttributes()
+                    .Where(a => a.AttributeClass?.ToDisplayString() == RootAttributeName && a.ConstructorArguments.Length == 2)
+                    .Select(a => string.Join("\t",
+                        a.ConstructorArguments[0].Value as string ?? "",
+                        (a.ConstructorArguments[1].Value as ITypeSymbol)?.ToDisplayString(GivenType) ?? "object",
+                        a.NamedArguments.FirstOrDefault(n => n.Key == "Extension").Value.Value as string ?? "")));
                 var syntax = (ClassDeclarationSyntax)context.TargetNode;
                 var location = syntax.Identifier.GetLocation();
                 var lines = location.GetLineSpan();
@@ -1025,7 +1126,8 @@ namespace MiniDsl
                     KeywordsAllowedAs: stage == 1 ? keywordsAllowedAs : "",
                     Starts: stage == 1 ? starts : "",
                     MaxDepth: maxDepth,
-                    Operators: operators);
+                    Operators: operators,
+                    Roots: roots);
             }
 
             /// <summary>The <see cref="Other"/> of a MiniDsl target whose class has a format's attribute too, which reports it.</summary>

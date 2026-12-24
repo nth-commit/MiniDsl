@@ -1929,11 +1929,15 @@ namespace MiniDsl
 
                 """;
             var firstArgument = _starts.Length > 1 ? $", {Parser}.Start.{Id(_start)}" : "";
+            // With [GeneratedCompilerRoot]s, a root picks the production and the result type, so the
+            // overloads where they are apart are private.
+            var hasRoots = _target.RootsList.Length > 0;
+            var access = hasRoots ? "private" : "public";
             var boundStarts = _starts.Length == 1 ? "" : $$"""
 
 
                 /// <summary>What <see cref="Compile{T}(string{{(input == null ? "" : ", " + Escape(input).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives, with the text read as <paramref name="start"/>.</summary>
-                public static Compilation<T> Compile<T>(string text, {{Parser}}.Start start{{inputParameter}}, bool sweep)
+                {{access}} static Compilation<T> Compile<T>(string text, {{Parser}}.Start start{{inputParameter}}, bool sweep)
                     where T : notnull
                 {
                     var references = new global::System.Collections.Generic.List<Reference>();
@@ -1945,10 +1949,11 @@ namespace MiniDsl
                 /// whose ending <paramref name="fileName"/> has. A name with none of their endings is
                 /// one problem, at the start of the text, and nothing else is read.
                 /// </summary>
-                public static Compilation<T> Compile<T>(string text, string fileName{{inputParameter}}, bool sweep)
+                {{access}} static Compilation<T> Compile<T>(string text, string fileName{{inputParameter}}, bool sweep)
                     where T : notnull =>
                     {{Parser}}.StartOf(fileName) is { } start ? Compile<T>(text, start{{inputArgument}}, sweep) : Rejected<T>(fileName);
                 """;
+            var rootMembers = hasRoots ? RootMembers(inputParameter, inputArgument) : "";
             var inputDoc = input == null ? "" : "/// <param name=\"input\">What <see cref=\"Prepare\"/> builds the context with, from outside the text.</param>\n";
             var prepared = context == null ? "" : $"Prepare(root{inputArgument})";
             var unitCases = string.Join("\n", Units.Select(u => $"            case {kind}.{Id(u)}: return new BindingUnit(new {Parser}.{ViewOf(u)}(node));"));
@@ -2121,14 +2126,123 @@ namespace MiniDsl
                 /// reported, as an editor does. Without it, a node binds only when the root reads it,
                 /// directly or through others, so a part nothing uses isn't checked.
                 /// </param>
-                public static Compilation<T> Compile<T>(string text{{inputParameter}}, bool sweep)
+                {{access}} static Compilation<T> Compile<T>(string text{{inputParameter}}, bool sweep)
                     where T : notnull
                 {
                     var references = new global::System.Collections.Generic.List<Reference>();
                     return Compile<T>(text{{firstArgument}}, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
-                }{{boundStarts}}
+                }{{boundStarts}}{{rootMembers}}
 
                 """);
+        }
+
+        /// <summary>
+        /// With [GeneratedCompilerRoot]s: Root&lt;T&gt;, a type for each root and Roots, which holds one of
+        /// each, and Compile&lt;T&gt; for a root. With more than one start also AnyRoot, the union of the
+        /// results, RootFor a file name, and Compile for any root and for a file name.
+        /// </summary>
+        private string RootMembers(string inputParameter, string inputArgument)
+        {
+            var roots = _target.RootsList;
+            var many = _starts.Length > 1;
+            var startMember = many ? $$"""
+
+                        internal {{Parser}}.Start Start { get; }
+                """ : "";
+            var baseConstructor = many ? $"private protected Root({Parser}.Start start) => Start = start;" : "private protected Root() { }";
+            var types = string.Join("\n", roots.Select(r => $$"""
+
+                    /// <summary>The root {{Escape(r.Production)}}, which binds to a <see cref="{{Escape(r.Result).Replace("<", "{").Replace(">", "}")}}"/>. <see cref="Roots.{{Id(r.Production)}}"/> is the one there is.</summary>
+                    public sealed class {{Id(r.Production)}}Root : Root<{{r.Result}}>
+                    {
+                        internal {{Id(r.Production)}}Root()
+                            : base({{(many ? $"{Parser}.Start.{Id(r.Production)}" : "")}})
+                        {
+                        }
+                    }
+                """));
+            var instances = string.Join("\n", roots.Select(r => $"""
+                        /// <summary>A whole input that is {Escape(r.Production)}.</summary>
+                        public static readonly {Id(r.Production)}Root {Id(r.Production)} = new {Id(r.Production)}Root();
+                """));
+            var compile = many
+                ? $"Compile<T>(text, root.Start{inputArgument}, sweep)"
+                : $"Compile<T>(text{inputArgument}, sweep)";
+            var text = $$"""
+
+
+                /// <summary>A production a whole input can be, whose compile gives a <typeparamref name="T"/>. <see cref="Roots"/> holds every one.</summary>
+                public abstract class Root<T>
+                    where T : notnull
+                {
+                    {{baseConstructor}}
+                {{startMember}}
+                }
+                {{types}}
+
+                /// <summary>Every root, by its production, as [GeneratedCompilerRoot] names them.</summary>
+                public static class Roots
+                {
+                {{instances}}
+                }
+
+                /// <summary>
+                /// Lexes and parses <paramref name="text"/> as <paramref name="root"/>, then binds the
+                /// tree with <see cref="Process"/>, from the root. The result is what the root binds to.
+                /// </summary>
+                /// <param name="sweep">Whether to bind every node that binds on its own, so every node's problems are reported, as an editor does.</param>
+                public static Compilation<T> Compile<T>(string text, Root<T> root{{inputParameter}}, bool sweep = false)
+                    where T : notnull =>
+                    {{compile}};
+                """;
+            if (!many)
+            {
+                return text;
+            }
+
+            var results = roots.Select(r => r.Result).Distinct(StringComparer.Ordinal).ToList();
+            var resultName = (_target.ClassName.EndsWith("Compiler", StringComparison.Ordinal) ? _target.ClassName.Substring(0, _target.ClassName.Length - "Compiler".Length) : _target.ClassName) + "Result";
+            var resultType = results.Count == 1 ? results[0] : resultName;
+            var resultUnion = results.Count == 1 ? "" : $$"""
+
+                /// <summary>What a compile of any root gives: one of the roots' results.</summary>
+                public union {{resultName}}({{string.Join(", ", results)}});
+
+                """;
+            var rootCases = string.Join("\n", roots.Select((r, i) => $"    {Id(r.Production)}Root root{i} => Widen(Compile<{r.Result}>(text, root{i}{inputArgument}, sweep), value => ({resultType})value),"));
+            var fileCases = string.Join("\n", roots.Select(r => $"    {Parser}.Start.{Id(r.Production)} => (AnyRoot)Roots.{Id(r.Production)},"));
+            return text + $$"""
+
+                /// <summary>Any root: what a file name picks, by <see cref="RootFor"/>.</summary>
+                public union AnyRoot({{string.Join(", ", roots.Select(r => Id(r.Production) + "Root"))}});
+                {{resultUnion}}
+                /// <summary>The root of a file named <paramref name="fileName"/>: the one whose Extension it ends with. Null when none does.</summary>
+                public static AnyRoot? RootFor(string fileName) => {{Parser}}.StartOf(fileName) switch
+                {
+                {{fileCases}}
+                    _ => (AnyRoot?)null,
+                };
+
+                /// <summary>What <see cref="Compile{T}(string, Root{T}{{(inputParameter.Length == 0 ? "" : ", " + Escape(_target.Input!).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives for any root.</summary>
+                public static Compilation<{{resultType}}> CompileAny(string text, AnyRoot root{{inputParameter}}, bool sweep) => root switch
+                {
+                {{rootCases}}
+                    _ => throw new global::System.ArgumentException("A default AnyRoot is no root", nameof(root)),
+                };
+
+                /// <summary>
+                /// What <see cref="CompileAny(string, AnyRoot{{(inputParameter.Length == 0 ? "" : ", " + Escape(_target.Input!).Replace("<", "{").Replace(">", "}"))}}, bool)"/> gives for the root whose
+                /// Extension <paramref name="fileName"/> ends with. A name with none of their endings is
+                /// one problem, at the start of the text, and nothing else is read.
+                /// </summary>
+                public static Compilation<{{resultType}}> Compile(string text, string fileName{{inputParameter}}, bool sweep) =>
+                    RootFor(fileName) is var found && found.HasValue ? CompileAny(text, found.GetValueOrDefault(){{inputArgument}}, sweep) : Rejected<{{resultType}}>(fileName);
+
+                /// <summary>A compile of one root as a compile of any.</summary>
+                private static Compilation<{{resultType}}> Widen<T>(Compilation<T> compilation, global::System.Func<T, {{resultType}}> widen)
+                    where T : notnull =>
+                    new Compilation<{{resultType}}>(compilation.Syntax, compilation.Value is { } value ? widen(value) : default, compilation.Problems, compilation.References);
+                """;
         }
 
         /// <summary>A test that a kind is one of <paramref name="productions"/>, or Misplaced: false when there are none.</summary>
@@ -2486,6 +2600,17 @@ namespace MiniDsl
             var members = string.Join("\n", _starts.Select(s => $"    /// <summary>A whole input that is {Escape(s)}.</summary>\n    {Id(s)},"));
             var all = string.Join(", ", _starts.Select(s => $"Start.{Id(s)}"));
             var cases = string.Join("\n", _starts.Select(s => $"    Start.{Id(s)} => Kind.{Id(s)},"));
+            // With an ending for every start from the compiler's [GeneratedCompilerRoot]s, the parser writes ExtensionOf.
+            var roots = _target.RootsList;
+            var written = _starts.All(s => roots.Any(r => r.Production == s && r.Extension != null));
+            var extensionOf = written
+                ? "private static string ExtensionOf(Start start) => start switch\n{\n"
+                    + string.Join("\n", _starts.Select(s => $"    Start.{Id(s)} => {Quote(roots.First(r => r.Production == s).Extension!)},"))
+                    + "\n    _ => throw new global::System.ArgumentOutOfRangeException(nameof(start), start, null),\n};"
+                : "private static partial string ExtensionOf(Start start);";
+            var extensionDoc = written
+                ? "/// <c>Extension</c> of its [GeneratedCompilerRoot]."
+                : "/// <c>\".query.yaml\"</c>. <see cref=\"StartOf\"/> reads a file name by it. Give each start\n/// its own ending.";
             return $$"""
 
 
@@ -2496,11 +2621,10 @@ namespace MiniDsl
                 }
 
                 /// <summary>
-                /// The ending of the name of a file that is a whole <paramref name="start"/>, such as
-                /// <c>".query.yaml"</c>. <see cref="StartOf"/> reads a file name by it. Give each start
-                /// its own ending.
+                /// The ending of the name of a file that is a whole <paramref name="start"/>: the
+                {{extensionDoc}}
                 /// </summary>
-                private static partial string ExtensionOf(Start start);
+                {{extensionOf}}
 
                 /// <summary>Every start, in the order of <see cref="Start"/>.</summary>
                 public static global::System.Collections.Generic.IReadOnlyList<Start> Starts { get; } = new[] { {{all}} };
