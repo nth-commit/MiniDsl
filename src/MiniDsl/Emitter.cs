@@ -4316,14 +4316,71 @@ namespace MiniDsl
                     _ => null,
                 }, First: FirstTokens(_analysis.FirstOf(Symbols(x.Option)))))
                 .ToList();
-            foreach (var group in leads.Where(x => x.Token != null).GroupBy(x => x.Token!, StringComparer.Ordinal))
+            foreach (var token in leads.Where(x => x.Token != null).Select(x => x.Token!).Distinct(StringComparer.Ordinal))
             {
-                if (group.Count() < 2 || leads.Any(x => x.Token != group.Key && x.First.Contains(group.Key)))
+                // Every option that can start with the token, a production that starts with it included.
+                var options = choice.Options.Where((_, i) => leads[i].First.Contains(token)).ToList();
+                if (options.Count < 2)
                 {
                     continue;
                 }
 
-                yield return (group.Key, group.SelectMany(x => ExpectedItems(x.Items.Skip(1))).ToList());
+                var next = options.Select(o => AfterToken(o, token, ImmutableHashSet<string>.Empty)).ToList();
+                if (next.Any(n => n == null))
+                {
+                    continue;
+                }
+
+                yield return (token, next.SelectMany(n => n!).ToList());
+            }
+        }
+
+        /// <summary>
+        /// What <paramref name="node"/> expects after it reads <paramref name="token"/> first, or null
+        /// when that isn't plain: the token can be the last it reads, or it starts some other way.
+        /// </summary>
+        private List<Want>? AfterToken(GrammarNode node, string token, ImmutableHashSet<string> within)
+        {
+            switch (node.Value)
+            {
+                case Sequence s:
+                    var first = AfterToken(s.Items[0], token, within);
+                    if (first == null)
+                    {
+                        return null;
+                    }
+
+                    if (first.Count > 0)
+                    {
+                        return first;
+                    }
+
+                    var rest = s.Items.Skip(1).ToList();
+                    return rest.Count == 0 || rest.All(IsNullable) ? null : ExpectedItems(rest);
+                case Literal l when Symbol(l) == token:
+                case Reference r when r.Name == token:
+                    // Read the token; a sequence it starts says what comes after it.
+                    return new List<Want>();
+                case Reference r when !IsTerminal(r.Name) && !within.Contains(r.Name) && _file.Productions.ContainsKey(r.Name):
+                    var inner = AfterToken(_file.Productions[r.Name], token, within.Add(r.Name));
+                    return inner is { Count: 0 } ? null : inner;
+                case Alternatives a:
+                    var options = a.Options.Where(o => FirstTokens(_analysis.FirstOf(Symbols(o))).Contains(token)).ToList();
+                    var wants = new List<Want>();
+                    foreach (var option in options)
+                    {
+                        var after = AfterToken(option, token, within);
+                        if (after is null or { Count: 0 })
+                        {
+                            return null;
+                        }
+
+                        wants.AddRange(after);
+                    }
+
+                    return options.Count == 0 ? null : wants;
+                default:
+                    return null;
             }
         }
 
