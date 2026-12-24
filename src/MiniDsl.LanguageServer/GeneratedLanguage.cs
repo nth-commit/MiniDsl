@@ -34,6 +34,43 @@ namespace MiniDsl.LanguageServer
         public static DslLanguage Create(Type compiler, string id, Func<string, string, object> compile) =>
             Create(compiler, id, text => compile(text, ""), compile);
 
+        /// <summary>
+        /// The language a <c>[GeneratedCompiler]</c> class with <c>[GeneratedCompilerRoot]</c>s compiles:
+        /// the server calls its generated compile with each document's file name, which picks the root
+        /// by its Extension, and with <paramref name="input"/> when the compiler has an Input. With one
+        /// root, every document is that root.
+        /// </summary>
+        public static DslLanguage Create(Type compiler, string id, object? input = null)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+            var arguments = input == null ? 0 : 1;
+            var roots = compiler.GetNestedType("Roots", BindingFlags.Public | BindingFlags.NonPublic)?.GetFields(flags)
+                ?? throw new ArgumentException(
+                    $"{compiler.FullName} has no [GeneratedCompilerRoot]: give it one for each start, or pass Create the compile to call.",
+                    nameof(compiler));
+
+            // Compile(text, fileName[, input], sweep), which more than one root has.
+            var byFile = compiler.GetMethods(flags).FirstOrDefault(m =>
+                m.Name == "Compile" && !m.IsGenericMethod && m.GetParameters() is var p && p.Length == 3 + arguments
+                && p[0].ParameterType == typeof(string) && p[1].ParameterType == typeof(string) && p[^1].ParameterType == typeof(bool));
+            if (byFile != null)
+            {
+                return Create(compiler, id, (text, fileName) => byFile.Invoke(null, Arguments(text, fileName, input))!);
+            }
+
+            // Compile<T>(text, root[, input], sweep), for the one root.
+            var root = roots.Single().GetValue(null)!;
+            var result = root.GetType().BaseType!.GetGenericArguments()[0];
+            var byRoot = compiler.GetMethods(flags).Single(m =>
+                    m.Name == "Compile" && m.IsGenericMethod && m.GetParameters() is var p && p.Length == 3 + arguments
+                    && p[1].ParameterType.IsGenericType && p[1].ParameterType.GetGenericTypeDefinition().Name.StartsWith("Root", StringComparison.Ordinal))
+                .MakeGenericMethod(result);
+            return Create(compiler, id, text => byRoot.Invoke(null, Arguments(text, root, input))!);
+        }
+
+        private static object?[] Arguments(string text, object second, object? input) =>
+            input == null ? new object?[] { text, second, true } : new object?[] { text, second, input, true };
+
         private static DslLanguage Create(Type compiler, string id, Func<string, object> compile, Func<string, string, object>? compileFile)
         {
             // Each assembly has its own [GeneratedCompiler], so the server finds it by name.

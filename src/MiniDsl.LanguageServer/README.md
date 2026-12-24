@@ -11,6 +11,14 @@ var calc = GeneratedLanguage.Create(typeof(CalcGrammar), "calc", text => CalcGra
 await DslServer.RunOverStdioAsync(calc);
 ```
 
+A compiler with `[GeneratedCompilerRoot]`s needs no call. The server compiles each document as the root whose `Extension` its file name ends with, and passes the compiler's input when it has one:
+
+```csharp
+var automation = GeneratedLanguage.Create(typeof(AutomationCompiler), "automation", input);
+```
+
+With one root, every document is that root. A file name with no root's ending is one problem at the start of the text.
+
 [samples/Calc.LanguageServer](../../samples/Calc.LanguageServer) runs Calc. Nosfy's host is `src/Nosfy.LanguageServer` in the Nosfy repository. A host can set the optional hooks of `DslLanguage` with `with`: the kind of each symbol, the semantic token of a keyword or a named terminal from the nodes around it, completions for a named terminal, such as the variables a `Name` can be, a slower check of the document, and a run.
 
 `MessageServer` is the same server for a transport that carries whole JSON-RPC messages, such as a page's `postMessage` to a Web Worker. A host passes it each message as a string, with `Receive`, and gives it a callback that sends each of the server's. It answers the same requests with the same code as the stdio server, and needs no threads of its own, so it runs in .NET on WebAssembly. [MiniDsl.Playground](../MiniDsl.Playground) runs it in a browser's Web Worker, behind a Monaco editor.
