@@ -121,7 +121,7 @@ A lexer for another token type can call `YamlLexer.Lex(text, tokens)` itself, wi
 
 ## JSON Schema
 
-A class marked `[GeneratedYamlSchema(typeof(CalcParser))]` gives the JSON Schema of the language's YAML, from its grammar. The lexer must list `KEY` among its `ExtraTerminals` (YS001). A block whose entries start with `KEY` is an object, with a property for each quoted key; any other block is an array. A catch-all such as `Unknown ::= KEY Name Expr?` beside quoted keys allows no other keys. A production with structure used as a value is a `$ref`, and any other value is a YAML scalar.
+A class marked `[GeneratedYamlSchema(typeof(CalcParser))]` gives the JSON Schema of the language's YAML, from its grammar. The lexer must list `KEY` among its `ExtraTerminals` (YS001). A block whose entries start with `KEY` is an object, with a property for each quoted key; any other block is an array. A catch-all such as `Unknown ::= KEY Name Expr?` beside quoted keys allows no other keys. A production with structure used as a value is a `$ref`, and any other value is a YAML scalar. A `$defs` entry is named in snake_case, such as `field_value` for `FieldValue`; `DefinitionNames = YamlSchemaNaming.Production` keeps the production's name. Two productions with one name after that are YS003.
 
 The grammar gives the structure. `Hooks`, keyed by the generated `Place` enum, adds the rest: descriptions, required keys, which places to leave out, and a value's schema, such as an enum or values known only at runtime:
 

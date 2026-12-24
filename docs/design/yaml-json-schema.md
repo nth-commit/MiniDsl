@@ -84,6 +84,10 @@ The schema is for YAML after it is read into JSON values, as an agent or editor 
 Scalars default to any YAML scalar. `limit: 10` reads as the number 10, so a default of `string`
 would reject a valid file. A hook narrows a value's schema.
 
+A `$defs` entry is named after its production in snake_case (`FieldValue` is `field_value`), unless
+`DefinitionNames = YamlSchemaNaming.Production` keeps the name as the grammar writes it. Two
+productions that get the same name are an error, YS003.
+
 `$defs` holds only the productions the finished schema still refers to, so a hook that replaces a
 value leaves no unused definition.
 

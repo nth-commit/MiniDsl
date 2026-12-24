@@ -27,4 +27,10 @@ namespace MiniDsl.Yaml.Tests
     public static partial class TaskSchema
     {
     }
+
+    /// <summary>TaskSchema with its definitions named as the grammar's productions.</summary>
+    [GeneratedYamlSchema(typeof(TaskParser), DefinitionNames = YamlSchemaNaming.Production)]
+    public static partial class TaskProductionSchema
+    {
+    }
 }

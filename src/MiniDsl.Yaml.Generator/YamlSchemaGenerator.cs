@@ -24,6 +24,10 @@ namespace MiniDsl.Yaml.Generator
         private static readonly DiagnosticDescriptor NoGrammar = new DiagnosticDescriptor(
             "YS002", "The grammar can't be read", "{0}: {1}", "YamlSchemaGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor NamesClash = new DiagnosticDescriptor(
+            "YS003", "Definition names clash", "{0}: the productions {1} and {2} would both be the definition {3}; rename one",
+            "YamlSchemaGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             var schemas = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -64,6 +68,16 @@ namespace MiniDsl.Yaml.Generator
                     return;
                 }
 
+                var clash = file.Productions.Keys
+                    .GroupBy(p => DefinitionName(p, target.SnakeCase), StringComparer.Ordinal)
+                    .FirstOrDefault(g => g.Count() > 1);
+                if (clash != null)
+                {
+                    var both = clash.OrderBy(p => p, StringComparer.Ordinal).ToList();
+                    output.ReportDiagnostic(Diagnostic.Create(NamesClash, target.Location, target.Grammar, both[0], both[1], clash.Key));
+                    return;
+                }
+
                 output.AddSource(target.HintName + ".Schema.g.cs", SourceText.From(new Writer(target, file).Emit(), Encoding.UTF8));
             });
         }
@@ -78,6 +92,10 @@ namespace MiniDsl.Yaml.Generator
             var lexer = parsed?.ConstructorArguments.FirstOrDefault().Value as INamedTypeSymbol;
             var yaml = lexer?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "MiniDsl.Yaml.GeneratedYamlLexerAttribute");
             var keys = yaml != null && Strings(yaml, "ExtraTerminals").Contains("KEY");
+            // SnakeCase is 0, the default; Production is 1.
+            var snake = symbol.GetAttributes()
+                .First(a => a.AttributeClass?.ToDisplayString() == "MiniDsl.Yaml.GeneratedYamlSchemaAttribute")
+                .NamedArguments.All(n => n.Key != "DefinitionNames" || n.Value.Value is not int naming || naming == 0);
             return new Target(
                 symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
                 symbol.Name,
@@ -85,7 +103,8 @@ namespace MiniDsl.Yaml.Generator
                 parser?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "?",
                 keys ? yaml!.ConstructorArguments.FirstOrDefault().Value as string : null,
                 parsed == null ? ImmutableArray<string>.Empty : Strings(parsed, "Starts"),
-                location);
+                location,
+                snake);
         }
 
         private static ImmutableArray<string> Strings(AttributeData attribute, string name) =>
@@ -96,14 +115,42 @@ namespace MiniDsl.Yaml.Generator
                 .Select(s => s!)
                 .ToImmutableArray();
 
-        private sealed record Target(string? Namespace, string ClassName, string Accessibility, string Parser, string? Grammar, ImmutableArray<string> Starts, Location Location)
+        /// <summary>
+        /// The name of <paramref name="production"/>'s definition: the name itself, or with
+        /// <paramref name="snake"/> its words in lowercase joined by underscores, such as
+        /// <c>field_value</c> for FieldValue and <c>http_body</c> for HTTPBody.
+        /// </summary>
+        internal static string DefinitionName(string production, bool snake)
+        {
+            if (!snake)
+            {
+                return production;
+            }
+
+            var text = new StringBuilder();
+            for (var i = 0; i < production.Length; i++)
+            {
+                var c = production[i];
+                if (char.IsUpper(c) && i > 0 && production[i - 1] != '_'
+                    && (char.IsLower(production[i - 1]) || char.IsDigit(production[i - 1]) || (i + 1 < production.Length && char.IsLower(production[i + 1]))))
+                {
+                    text.Append('_');
+                }
+
+                text.Append(char.ToLowerInvariant(c));
+            }
+
+            return text.ToString();
+        }
+
+        private sealed record Target(string? Namespace, string ClassName, string Accessibility, string Parser, string? Grammar, ImmutableArray<string> Starts, Location Location, bool SnakeCase = false)
         {
             public string HintName => Namespace is null ? ClassName : Namespace + "." + ClassName;
 
             // A location isn't equatable across runs; the class's name and attribute are what count.
             public bool Equals(Target? other) =>
                 other != null && Namespace == other.Namespace && ClassName == other.ClassName && Accessibility == other.Accessibility &&
-                Parser == other.Parser && Grammar == other.Grammar && Starts.SequenceEqual(other.Starts);
+                Parser == other.Parser && Grammar == other.Grammar && Starts.SequenceEqual(other.Starts) && SnakeCase == other.SnakeCase;
 
             public override int GetHashCode() => (Namespace, ClassName, Parser, Grammar).GetHashCode();
         }
@@ -253,7 +300,7 @@ namespace MiniDsl.Yaml.Generator
             private string Reference(string production)
             {
                 _pending.Enqueue(production);
-                return $"w.Ref(\"{production}\", Place.{production}, () => {Method(production)}(w))";
+                return $"w.Ref(\"{DefinitionName(production, _target.SnakeCase)}\", Place.{production}, () => {Method(production)}(w))";
             }
 
             private static string Method(string production) => "Production_" + production;

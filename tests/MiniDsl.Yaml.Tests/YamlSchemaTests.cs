@@ -61,11 +61,19 @@ namespace MiniDsl.Yaml.Tests
         }
 
         [Fact]
+        public void Names_definitions_as_the_productions_when_asked()
+        {
+            var schema = TaskProductionSchema.Of(TaskParser.Start.TaskDoc);
+            Assert.Equal("""{"$ref":"#/$defs/Owner"}""", At(schema, "properties.owner"));
+            Assert.Equal($$$"""{"anyOf":[{{{S}}},{"$ref":"#/$defs/Misshapen"}]}""", At(schema, "$defs.Owner"));
+        }
+
+        [Fact]
         public void Refers_to_a_production_with_structure()
         {
             var schema = Task();
-            Assert.Equal("""{"$ref":"#/$defs/Owner"}""", At(schema, "properties.owner"));
-            Assert.Equal($$$"""{"anyOf":[{{{S}}},{"$ref":"#/$defs/Misshapen"}]}""", At(schema, "$defs.Owner"));
+            Assert.Equal("""{"$ref":"#/$defs/owner"}""", At(schema, "properties.owner"));
+            Assert.Equal($$$"""{"anyOf":[{{{S}}},{"$ref":"#/$defs/misshapen"}]}""", At(schema, "$defs.owner"));
         }
 
         /// <summary>A production inside itself, through a block of either kind, refers to itself.</summary>
@@ -73,19 +81,19 @@ namespace MiniDsl.Yaml.Tests
         public void Refers_to_a_production_inside_itself()
         {
             var schema = Task();
-            Assert.Equal("""{"$ref":"#/$defs/Note"}""", At(schema, "properties.note"));
+            Assert.Equal("""{"$ref":"#/$defs/note"}""", At(schema, "properties.note"));
             Assert.Equal(
-                $$$"""{"anyOf":[{{{S}}},{"anyOf":[{"type":"object","additionalProperties":{"anyOf":[{"$ref":"#/$defs/Note"},{"type":"null"}]}},{"type":"array","items":{"$ref":"#/$defs/Note"}}]}]}""",
-                At(schema, "$defs.Note"));
+                $$$"""{"anyOf":[{{{S}}},{"anyOf":[{"type":"object","additionalProperties":{"anyOf":[{"$ref":"#/$defs/note"},{"type":"null"}]}},{"type":"array","items":{"$ref":"#/$defs/note"}}]}]}""",
+                At(schema, "$defs.note"));
         }
 
         [Fact]
         public void Gives_each_start_its_own_schema_and_reuses_a_start_inside_another()
         {
             var plan = TaskSchema.Of(TaskParser.Start.PlanDoc);
-            Assert.Equal("""{"$ref":"#/$defs/TaskDoc"}""", At(plan, "properties.task"));
-            Assert.Equal("""{"$ref":"#/$defs/TaskDoc"}""", At(plan, "properties.then"));
-            Assert.Equal("\"object\"", At(plan, "$defs.TaskDoc.type"));
+            Assert.Equal("""{"$ref":"#/$defs/task_doc"}""", At(plan, "properties.task"));
+            Assert.Equal("""{"$ref":"#/$defs/task_doc"}""", At(plan, "properties.then"));
+            Assert.Equal("\"object\"", At(plan, "$defs.task_doc.type"));
         }
 
         [Fact]
@@ -101,7 +109,7 @@ namespace MiniDsl.Yaml.Tests
         [Fact]
         public void Leaves_out_a_place_the_hooks_exclude()
         {
-            Assert.Equal(S, At(Task(new WithoutMisshapen()), "$defs.Owner"));
+            Assert.Equal(S, At(Task(new WithoutMisshapen()), "$defs.owner"));
         }
 
         [Fact]

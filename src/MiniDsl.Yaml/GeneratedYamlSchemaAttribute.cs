@@ -16,5 +16,22 @@ namespace MiniDsl.Yaml
 
         /// <summary>The parser, marked [GeneratedParser], whose grammar the schema describes.</summary>
         public Type Parser { get; }
+
+        /// <summary>
+        /// How a production's name becomes the name of its <c>$defs</c> entry, and of the
+        /// <c>$ref</c>s to it. By default it is snake_case, as YAML keys usually are, such as
+        /// <c>field_value</c> for FieldValue.
+        /// </summary>
+        public YamlSchemaNaming DefinitionNames { get; set; } = YamlSchemaNaming.SnakeCase;
+    }
+
+    /// <summary>How a production's name becomes the name of its definition in a schema.</summary>
+    public enum YamlSchemaNaming
+    {
+        /// <summary>Lowercase words joined by underscores, such as <c>field_value</c>. The default.</summary>
+        SnakeCase,
+
+        /// <summary>The production's name as the grammar writes it, such as <c>FieldValue</c>.</summary>
+        Production,
     }
 }
