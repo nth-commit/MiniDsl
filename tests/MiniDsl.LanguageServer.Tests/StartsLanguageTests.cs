@@ -44,7 +44,7 @@ namespace MiniDsl.LanguageServer.Tests
         {
             var document = Document.Compile(Reports, "title sales", "/work/sales.yaml");
             Assert.Equal(
-                new[] { new TextProblem("Lexical", new TextSpan(0, 0), "sales.yaml isn't a file this server reads: its name must end in .query.demo or .report.demo", true, null) },
+                new[] { new TextProblem("File", new TextSpan(0, 0), "sales.yaml isn't a file this server reads: its name must end in .query.demo or .report.demo", true, null) },
                 document.Analysis.Problems);
         }
 

@@ -90,7 +90,7 @@ namespace MiniDsl.LanguageServer
                 // A name with no root's ending: the tree of nothing, and the problem that says so.
                 var empty = Read(compiles[0].Compile(string.Empty));
                 var name = System.IO.Path.GetFileName(fileName);
-                var problem = new TextProblem("Lexical", new TextSpan(0, 0), $"{name} isn't a file this server reads: its name must end in {listed}", true, null);
+                var problem = new TextProblem("File", new TextSpan(0, 0), $"{name} isn't a file this server reads: its name must end in {listed}", true, null);
                 return empty with { Problems = ImmutableArray.Create(problem), References = ImmutableArray<TextReference>.Empty };
             }
 
