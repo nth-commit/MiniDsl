@@ -174,8 +174,16 @@ namespace MiniDsl.LanguageServer
                 Analyze = text => Read(compile(text)),
                 ExpectedAt = (text, offset) => (IReadOnlyList<string>)expectedAt.Invoke(null, new object[] { text, offset })!,
                 BindingUnits = bindingUnits.ToImmutableHashSet(StringComparer.Ordinal),
+                LineStartCompletionWord = IsYaml(attribute) ? "x:" : null,
             };
         }
+
+        /// <summary>Whether the compiler's parser reads a lexer marked [GeneratedYamlLexer], found by name, as MiniDsl.Yaml is another package.</summary>
+        private static bool IsYaml(object compilerAttribute) =>
+            Get(compilerAttribute, "Parser") is Type parser
+            && parser.GetCustomAttributes(inherit: false).FirstOrDefault(a => a.GetType().FullName == "MiniDsl.GeneratedParserAttribute") is { } parsed
+            && Get(parsed, "Lexer") is Type lexer
+            && lexer.GetCustomAttributes(inherit: false).Any(a => a.GetType().FullName == "MiniDsl.Yaml.GeneratedYamlLexerAttribute");
 
         /// <summary>A generated <c>Compilation&lt;T&gt;</c>, read: its tree, problems and references.</summary>
         public static DocumentAnalysis Read(object compilation)

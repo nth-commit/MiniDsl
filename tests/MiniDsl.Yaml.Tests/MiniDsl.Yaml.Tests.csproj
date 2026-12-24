@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
+    <ProjectReference Include="../../src/MiniDsl.LanguageServer/MiniDsl.LanguageServer.csproj" />
     <!-- The generator writes ShopLexer's Lex, and YamlLexGeneratorTests run it on lexers of their own. -->
     <ProjectReference Include="../../src/MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj"
                       OutputItemType="Analyzer"

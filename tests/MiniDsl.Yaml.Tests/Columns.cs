@@ -14,4 +14,9 @@ namespace MiniDsl.Yaml.Tests
 
         private static partial string? FoundLabel(ColumnLexer.Token token) => null;
     }
+
+    [GeneratedCompiler(typeof(ColumnParser))]
+    public static partial class ColumnCompiler
+    {
+    }
 }

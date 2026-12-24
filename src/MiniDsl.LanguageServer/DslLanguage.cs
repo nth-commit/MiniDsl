@@ -39,6 +39,14 @@ namespace MiniDsl.LanguageServer
         /// <summary>A word the language reads as one token, which completion puts at the cursor when no word is there.</summary>
         public string CompletionWord { get; init; } = "x";
 
+        /// <summary>
+        /// What completion puts at the cursor instead of <see cref="CompletionWord"/> when only
+        /// spaces come before the word on its line; null for the same word. In YAML a line starts with
+        /// a key, so a YAML language's is <c>x:</c>, which <see cref="GeneratedLanguage.Create(System.Type, string, System.Func{string, object})"/>
+        /// sets for a lexer marked [GeneratedYamlLexer].
+        /// </summary>
+        public string? LineStartCompletionWord { get; init; }
+
         /// <summary>The kind of a symbol; null gives the default, File for the root and Object for the rest.</summary>
         public Func<SyntaxNode, SymbolKind?> SymbolKindOf { get; init; } = _ => null;
 

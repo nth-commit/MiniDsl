@@ -371,7 +371,8 @@ namespace Demo
 
         /// <summary>
         /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
-        /// that starts at <paramref name="offset"/> or after it, layout aside: see
+        /// that starts at <paramref name="offset"/> or after it, layout and empty tokens before
+        /// another at the same place, such as a YAML key's KEY, aside: see
         /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{global::Demo.CalcLexer.Token}, int)"/>.
         /// An editor gives it the text up to the cursor and the word being typed there.
         /// </summary>
@@ -380,7 +381,8 @@ namespace Demo
             var tokens = global::Demo.CalcLexer.Lex(text, new global::Demo.CalcLexer.Problems { Stage = global::Demo.CalcLexer.Stage.Lexical });
             var index = 0;
             while (index < tokens.Count - 1
-                && (tokens[index].Span.Start < offset || Matches(tokens[index], "NEWLINE") || Matches(tokens[index], "INDENT") || Matches(tokens[index], "DEDENT")))
+                && (tokens[index].Span.Start < offset || Matches(tokens[index], "NEWLINE") || Matches(tokens[index], "INDENT") || Matches(tokens[index], "DEDENT")
+                    || (tokens[index].Span.Length == 0 && tokens[index + 1].Span.Start == tokens[index].Span.Start)))
             {
                 index++;
             }

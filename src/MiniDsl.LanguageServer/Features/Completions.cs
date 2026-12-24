@@ -24,7 +24,16 @@ namespace MiniDsl.LanguageServer.Features
         {
             var text = document.Text;
             var start = WordStart(text, offset);
-            var probe = Probe(text.Substring(0, start), document.Language.CompletionWord, out var at);
+            var lineStart = start;
+            while (lineStart > 0 && text[lineStart - 1] is ' ' or '\t')
+            {
+                lineStart--;
+            }
+
+            var word = (lineStart == 0 || text[lineStart - 1] is '\n' or '\r') && document.Language.LineStartCompletionWord is { } key
+                ? key
+                : document.Language.CompletionWord;
+            var probe = Probe(text.Substring(0, start), word, out var at);
             var replace = document.Lines.RangeOf(start, offset - start);
             var items = ImmutableArray.CreateBuilder<CompletionItem>();
             var expected = document.FileName != null && document.Language.ExpectedAtFile is { } file
