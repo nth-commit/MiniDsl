@@ -50,11 +50,14 @@ namespace YamlPlus
 
         private static readonly string[] SectionKeys = { "from", "fields", "where", "limit" };
 
-        /// <summary>What a key that isn't a section says: the section it is closest to, if one is a letter or two away.</summary>
-        private static string Unknown(string key)
+        /// <summary>What a key that isn't a section says, with the section it is closest to.</summary>
+        private static string Unknown(string key) => $"Unknown section '{key}'" + Suggest(key, SectionKeys);
+
+        /// <summary>". Did you mean 'x'?", for the name <paramref name="text"/> is closest to, if one is a letter or two away; or nothing.</summary>
+        private static string Suggest(string text, IEnumerable<string> names)
         {
-            var closest = SectionKeys.OrderBy(s => Distance(key, s)).First();
-            return Distance(key, closest) <= 2 ? $"Unknown section '{key}'. Did you mean '{closest}'?" : $"Unknown section '{key}'";
+            var closest = names.Where(n => n != text).OrderBy(n => Distance(text, n)).FirstOrDefault();
+            return closest != null && Distance(text, closest) <= 2 ? $". Did you mean '{closest}'?" : "";
         }
 
         private static int Distance(string a, string b)
@@ -134,14 +137,14 @@ namespace YamlPlus
                 var name = names[0];
                 return scope.Field(name.Text) is { } field ? binding.Read<BoundField>(field, name.Span).Select(bound => bound.Type)
                     : scope.IsDefinedBelow(name.Text) ? Bound<ValueType>.Error(name.Span, $"'{name.Text}' is defined below; define it before using it")
-                    : Bound<ValueType>.Error(name.Span, $"There is no field '{name.Text}'");
+                    : Bound<ValueType>.Error(name.Span, $"There is no field '{name.Text}'" + Suggest(name.Text, scope.Above));
             }
 
             if (names.Count == 2 && scope.Fields.Source?.Text == names[0].Text && Schema.Sources.TryGetValue(names[0].Text, out var columns))
             {
                 return columns.TryGetValue(names[1].Text, out var type)
                     ? Bound<ValueType>.Of(type)
-                    : Bound<ValueType>.Error(names[1].Span, $"'{names[0].Text}' has no column '{names[1].Text}'");
+                    : Bound<ValueType>.Error(names[1].Span, $"'{names[0].Text}' has no column '{names[1].Text}'" + Suggest(names[1].Text, columns.Keys));
             }
 
             return Bound<ValueType>.Error(path.Node.Span, $"'{string.Join(".", names.Select(n => n.Text))}' isn't a field or a column of the source");
@@ -157,7 +160,7 @@ namespace YamlPlus
             var name = string.Join(".", path.Names.Select(n => n.Text));
             if (!Functions.TryGetValue(name, out var arity))
             {
-                return Bound<ValueType>.Error(path.Node.Span, $"There is no function '{name}'");
+                return Bound<ValueType>.Error(path.Node.Span, $"There is no function '{name}'" + Suggest(name, Functions.Keys));
             }
 
             var arguments = Bound.All(call.Exprs, expr => Expr(expr, scope, binding).SelectMany(
@@ -198,6 +201,10 @@ namespace YamlPlus
         /// <summary>The last field named <paramref name="name"/> above <see cref="At"/>, if there is one.</summary>
         public FieldSyntax? Field(string name) =>
             Fields.All.LastOrDefault(f => f.Name?.Text == name && f.Node.Span.Start < At);
+
+        /// <summary>The names of the fields above <see cref="At"/>.</summary>
+        public IEnumerable<string> Above =>
+            Fields.All.Where(f => f.Node.Span.Start < At && f.Name != null).Select(f => f.Name!.Text);
 
         public bool IsDefinedBelow(string name) =>
             Fields.All.Any(f => f.Name?.Text == name && f.Node.Span.Start >= At);

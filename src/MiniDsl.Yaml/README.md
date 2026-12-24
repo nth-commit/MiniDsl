@@ -11,6 +11,43 @@ MiniDsl.Yaml turns a YAML format into a [MiniDsl](https://github.com/nth-commit/
 - 📐 **JSON Schema:** the grammar gives a schema of the format for agents and editors, and hooks add descriptions, required keys and values known only at runtime. See [JSON Schema](#json-schema).
 - 💡 **Language server:** MiniDsl.LanguageServer gives the format diagnostics and completions as you type.
 
+## Example
+
+[YamlPlus](https://github.com/nth-commit/MiniDsl/tree/main/samples/YamlPlus) is a query language in YAML. Its grammar types the keys, and the expressions inside the values: a field can use the source's columns, the fields above it, and functions. This query has a mistake of each kind:
+
+```yaml
+from: orders
+fields:
+  current: orders.total
+  previous: orders.previous_totl              # no such column
+  change: percent_chnge(current, previous)    # no such function
+  growth: change + curent                     # no such field
+  margin: current +                           # an expression that doesn't parse
+wher: change > 10                             # no such section
+```
+
+The compiler reports one problem per line, at its line and column in the YAML:
+
+```
+4:20 Semantic: 'orders' has no column 'previous_totl'. Did you mean 'previous_total'?
+5:11 Semantic: There is no function 'percent_chnge'. Did you mean 'percent_change'?
+6:20 Semantic: There is no field 'curent'. Did you mean 'current'?
+7:20 Syntax: Expected Name or Number, found the end of the mapping
+8:1 Semantic: Unknown section 'wher'. Did you mean 'where'?
+```
+
+YAML that SharpYaml can't read is reported the same way, as a lexical problem:
+
+```yaml
+fields:
+  current: [orders.total
+where: current > 10
+```
+
+```
+4:6 Lexical: While parsing a flow sequence, did not find expected ',' or ']'.
+```
+
 ## Architecture
 
 [SharpYaml](https://github.com/xoofx/SharpYaml) reads the YAML. `YamlLexer` turns it into the language's tokens, so the language's grammar can type the YAML's structure and the expressions its values hold. The binder then checks the YAML as it checks any MiniDsl language: one problem per line, `binding.Read` between nodes, and positions in the YAML.

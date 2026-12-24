@@ -74,7 +74,7 @@ namespace MiniDsl.Tests
         {
             Assert.Equal(
                 "  3:10 Semantic: 'later' is defined below; define it before using it\n"
-                + "  4:17 Semantic: 'orders' has no column 'totl'\n"
+                + "  4:17 Semantic: 'orders' has no column 'totl'. Did you mean 'total'?\n"
                 + "  6:8 Semantic: Only numbers add, but this is a Text\n"
                 + "  7:11 Semantic: 'abs' takes 1 argument, but has 2\n"
                 + "  8:18 Lexical: Can't read '??'\n"
@@ -162,6 +162,28 @@ namespace MiniDsl.Tests
             Assert.Equal(
                 "  4:6 Lexical: While parsing a flow sequence, did not find expected ',' or ']'.",
                 Run("from: orders\nfields:\n  current: [orders.total\nwhere: current > 1\n"));
+        }
+
+        /// <summary>The example in MiniDsl.Yaml's README: a problem a line, each with the name it is closest to.</summary>
+        [Fact]
+        public void Reports_the_README_example()
+        {
+            Assert.Equal(
+                "  4:20 Semantic: 'orders' has no column 'previous_totl'. Did you mean 'previous_total'?\n" +
+                "  5:11 Semantic: There is no function 'percent_chnge'. Did you mean 'percent_change'?\n" +
+                "  6:20 Semantic: There is no field 'curent'. Did you mean 'current'?\n" +
+                "  7:20 Syntax: Expected Name or Number, found the end of the mapping\n" +
+                "  8:1 Semantic: Unknown section 'wher'. Did you mean 'where'?",
+                Run("""
+                    from: orders
+                    fields:
+                      current: orders.total
+                      previous: orders.previous_totl
+                      change: percent_chnge(current, previous)
+                      growth: change + curent
+                      margin: current +
+                    wher: change > 10
+                    """));
         }
 
         [Fact]
