@@ -28,6 +28,36 @@ namespace MiniDsl.Yaml.Tests
             Assert.Equal("", YamlPaths.At("", 0));
         }
 
+        [Theory]
+        [InlineData("from", "from")]
+        [InlineData("  total: count", "total")]
+        [InlineData("  - field", "field")]
+        [InlineData("    value", "value")]
+        [InlineData("a: 2", "a")]
+        public void Gives_the_key_that_starts_at_an_offset_after_spaces_and_a_dash(string at, string key)
+        {
+            Assert.Equal(key, YamlPaths.KeyAt(Query, Query.IndexOf(at)));
+        }
+
+        [Fact]
+        public void Gives_no_key_where_none_starts()
+        {
+            Assert.Null(YamlPaths.KeyAt(Query, Query.IndexOf("orders")));
+            Assert.Null(YamlPaths.KeyAt(Query, Query.IndexOf("x, y")));
+            Assert.Null(YamlPaths.KeyAt(Query, Query.Length));
+        }
+
+        [Fact]
+        public void Gives_the_keys_of_the_mapping_at_a_path_in_order()
+        {
+            Assert.Equal(new[] { "from", "fields", "where", "last" }, YamlPaths.Keys(Query, ""));
+            Assert.Equal(new[] { "total", "total" }, YamlPaths.Keys(Query, "fields"));
+            Assert.Equal(new[] { "field", "value" }, YamlPaths.Keys(Query, "where[0]"));
+            Assert.Equal(new[] { "a", "a" }, YamlPaths.Keys(Query, "where[0].value"));
+            Assert.Empty(YamlPaths.Keys(Query, "last"));
+            Assert.Empty(YamlPaths.Keys(Query, "nowhere"));
+        }
+
         [Fact]
         public void Names_a_place_after_an_error_by_the_place_it_is_in()
         {

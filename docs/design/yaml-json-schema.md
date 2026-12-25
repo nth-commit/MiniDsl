@@ -1,7 +1,8 @@
 # JSON Schema from a MiniDsl.Yaml grammar
 
-Status: built. `GeneratedYamlSchemaAttribute`, `YamlSchemaHooks`, `YamlSchemaWriter` and
-`YamlSchemaGenerator` in MiniDsl.Yaml; tests in `YamlSchemaTests` and `YamlCalcSampleTests`.
+Status: built. `GeneratedYamlSchemaAttribute`, `ExclusiveKeysAttribute`, `YamlSchemaHooks`,
+`YamlSchemaWriter`, `YamlKeys` and `YamlSchemaGenerator` in MiniDsl.Yaml; tests in `YamlSchemaTests`,
+`YamlKeysTests` and `YamlCalcSampleTests`.
 
 ## Goal
 
@@ -58,6 +59,7 @@ For a class marked `[GeneratedYamlSchema(typeof(Parser))]`, MiniDsl.Yaml's gener
   (`Owner2`). A name already taken gets a number.
 - `Hooks`: an abstract class over `YamlSchemaHooks<Place>`.
 - `Of`: builds the schema with a `YamlSchemaWriter<Place>`, calling the hooks at each place.
+- `Keys`: the same walk, for the keys of each mapping. See [Keys](#keys).
 
 The generator reads the grammar itself, with MiniDsl's EBNF reader compiled into it, from the file the
 parser's lexer names in `[GeneratedYamlLexer]`. MiniDsl core is unchanged.
@@ -113,11 +115,72 @@ a scalar production wherever it is a value, and to a start's whole schema.
 
 A schema with runtime values is built for each request, with a hooks object that holds them.
 
+## Exclusive keys
+
+Some keys of a mapping go one at a time: a step reads a source, a step above it or a join. That is a
+fact of the grammar, so it goes on an attribute beside `[GeneratedYamlSchema]`, one for each group:
+
+```csharp
+[GeneratedYamlSchema(typeof(AutomationParser))]
+[ExclusiveKeys("StepEntry", "source", "step", "join", Required = true)]
+[ExclusiveKeys("ReportParamKey", "value", "default", Required = true)]
+public static partial class AutomationSchema;
+```
+
+A group names a choice production and quoted keys of its options. A key alone would be ambiguous
+(`step` can be a key of several mappings), and a path names one place in one kind of document, while a
+choice can sit in several. `Required = false`, the default, allows none of the keys.
+
+- **Schema.** The object a group's options are keys of gets `oneOf` a branch `{ "required": [key] }`
+  for each key. A group that isn't required gets one more branch, `{ "not": { "anyOf": [...] } }`,
+  that has none of them. A mapping with two or more groups gets `allOf` of one `oneOf` each. A key a
+  hook leaves out leaves the group.
+- **Checking.** `YamlKeys.Check(text)` gives each mapping of a document that breaks a group: a
+  `TooManyKeys` with the group's keys it has, at the second, or a `MissingKey`, at the mapping. These
+  read the YAML, not the tree, so a syntax error elsewhere doesn't hide them. The language words them.
+- Not covered: keys that go together (`last` needs `unit`). Those stay in the binder.
+
+## Keys
+
+The generated `Keys(start, hooks)`, beside `Of(start, hooks)`, gives a `YamlKeys`: the keys the grammar
+allows at each mapping of a document. It runs the same walk as `Of`, with the hooks' `Includes` and
+`IsCatchAll`, and without their `Value`, so it is the grammar's shape and not a hook's replacement. A
+language words its errors from what it gives:
+
+- `Allowed(mappingPath)`: the keys of the mapping at a path such as `steps[1].join`; `""` is the top.
+  Null where the grammar has no mapping.
+- `Unknown(keyPath, present, allowed)`: an `UnknownName` for a key its mapping doesn't have. `Visible`
+  is the mapping's keys, or the language's `allowed`. `Closest` is the one within two edits, and fewer
+  edits than it is long, nearest first. `Elsewhere` is the other places the key is allowed, as
+  `NamePlace`s:
+  - the places that share the longest prefix of the key's path win; more than two as close are too
+    many to name, an empty list;
+  - a place at the top is `""`, and it alone is named when it is among the closest;
+  - a place is written as the grammar has it, `steps[*].join.left`, with `[*]` for any item and `*`
+    for any entry of a mapping of names;
+  - a place below the mapping, under a key whose exclusive group has another key the mapping has,
+    gets that key as `ExcludedBy`;
+  - a production inside itself is read twice down one path.
+- `UnknownAt(text, offset, allowed)`: the same for the key that starts at an offset, after spaces and
+  a sequence's `- `, as a syntax error at a key gives it, with `present` read from the text. Null when
+  no key starts there.
+- `YamlKeys.None`: no grammar, for a document that has none.
+
+A catch-all such as `Unknown ::= KEY Name Node?` with `KeywordsAllowedAs = new[] { "Unknown" }` reads a
+key of another mapping too, keywords included: where lookahead can't tell a keyword's own option from
+the catch-all, the keyword is its own option's, and any other key is the catch-all's. So a misplaced
+key is a binder's error, which `Unknown` can explain, and not a syntax error.
+
+`YamlPaths.KeyAt(text, offset)` and `YamlPaths.Keys(text, mappingPath)` give the key at an offset and a
+mapping's keys, read from the text.
+
 ## Errors
 
 - **YS001:** the parser's lexer isn't marked `[GeneratedYamlLexer]` with `KEY` among its
   `ExtraTerminals`. Without `KEY`, nothing tells a mapping from a sequence.
 - **YS002:** the grammar file is missing or can't be read.
+- **YS004:** an `[ExclusiveKeys]` production isn't a choice of options with quoted keys, a key isn't
+  one of its quoted keys, or it names no keys.
 
 ## Package
 

@@ -153,4 +153,26 @@ sealed class CalcSchemaHooks(IReadOnlyList<string> names) : CalcSchema.Hooks
 JsonObject schema = CalcSchema.Of(new CalcSchemaHooks(names));
 ```
 
-A parser with `Starts` gives `Of(start, hooks)`. A place is a production, such as `Let`, or an option of a choice, named by its `/*= Name */` and the production (`ParamsSection`) or its quoted key and the production. [docs/design/yaml-json-schema.md](https://github.com/nth-commit/MiniDsl/blob/main/docs/design/yaml-json-schema.md) has every rule.
+Keys that go one at a time, such as a step's `source`, `step` and `join`, go on an attribute for each group, naming a choice and quoted keys of its options. The schema says so with `oneOf`. A production that isn't such a choice, or a key that isn't one of its quoted keys, is YS004:
+
+```csharp
+[GeneratedYamlSchema(typeof(QueryParser))]
+[ExclusiveKeys("StepEntry", "source", "step", "join", Required = true)]
+public static partial class QuerySchema;
+```
+
+A parser with `Starts` gives `Of(start, hooks)` and `Keys(start, hooks)`. A place is a production, such as `Let`, or an option of a choice, named by its `/*= Name */` and the production (`ParamsSection`) or its quoted key and the production. [docs/design/yaml-json-schema.md](https://github.com/nth-commit/MiniDsl/blob/main/docs/design/yaml-json-schema.md) has every rule.
+
+## Unknown keys
+
+`Keys(hooks)`, generated beside `Of`, gives a `YamlKeys`: the keys the grammar allows at each mapping, by the same walk, with the hooks' `Includes` and `IsCatchAll` and without their values. It gives facts, and the language words its errors from them:
+
+```csharp
+YamlKeys keys = QuerySchema.Keys(QueryParser.Start.Query, hooks);
+UnknownName? unknown = keys.UnknownAt(yaml, problem.Span.Start);   // the key a syntax error is at
+// unknown.Visible: the mapping's keys; unknown.Closest: "source" for "soruce";
+// unknown.Elsewhere: e.g. steps[*].source, ExcludedBy "join" when the step has a join.
+IReadOnlyList<YamlKeyGroupProblem> problems = keys.Check(yaml);  // TooManyKeys, MissingKey
+```
+
+A catch-all such as `Unknown ::= KEY Name Node?`, with `KeywordsAllowedAs = new[] { "Unknown" }`, reads a key of another mapping as well, keywords included, so a misplaced key is the binder's to report. `UnknownName.Of(name, visible, elsewhere)` gives the same facts for any other kind of name. `YamlPaths.KeyAt(text, offset)` and `YamlPaths.Keys(text, mappingPath)` read a key and a mapping's keys from the text.

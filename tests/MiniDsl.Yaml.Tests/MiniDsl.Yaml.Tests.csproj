@@ -29,6 +29,7 @@
     <AdditionalFiles Include="shop.ebnf" />
     <AdditionalFiles Include="tasks.ebnf" />
     <AdditionalFiles Include="columns.ebnf" />
+    <AdditionalFiles Include="steps.ebnf" />
   </ItemGroup>
 
   <ItemGroup>

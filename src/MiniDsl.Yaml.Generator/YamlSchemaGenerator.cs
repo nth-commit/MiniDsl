@@ -28,6 +28,10 @@ namespace MiniDsl.Yaml.Generator
             "YS003", "Definition names clash", "{0}: the productions {1} and {2} would both be the definition {3}; rename one",
             "YamlSchemaGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor BadGroup = new DiagnosticDescriptor(
+            "YS004", "Exclusive keys don't fit the grammar", "{0}: [ExclusiveKeys(\"{1}\", ...)]: {2}",
+            "YamlSchemaGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             var schemas = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -78,8 +82,54 @@ namespace MiniDsl.Yaml.Generator
                     return;
                 }
 
-                output.AddSource(target.HintName + ".Schema.g.cs", SourceText.From(new Writer(target, file).Emit(), Encoding.UTF8));
+                var groups = new List<KeyGroup>();
+                for (var i = 0; i < target.Groups.Length; i++)
+                {
+                    if (Misfit(file, target.Groups[i]) is { } misfit)
+                    {
+                        output.ReportDiagnostic(Diagnostic.Create(BadGroup, target.GroupLocations[i], target.Grammar, target.Groups[i].Production, misfit));
+                    }
+                    else
+                    {
+                        groups.Add(target.Groups[i]);
+                    }
+                }
+
+                output.AddSource(target.HintName + ".Schema.g.cs", SourceText.From(new Writer(target, file, groups).Emit(), Encoding.UTF8));
             });
+        }
+
+        /// <summary>
+        /// Why <paramref name="group"/> doesn't fit the grammar: its production isn't a choice of
+        /// options with quoted keys, or a key isn't one of them. Null when it fits.
+        /// </summary>
+        private static string? Misfit(GrammarFile file, KeyGroup group)
+        {
+            if (!file.Productions.TryGetValue(group.Production, out var body) || body is not Alternatives choice)
+            {
+                return $"{group.Production} isn't a choice of options with quoted keys";
+            }
+
+            var quoted = choice.Options
+                .Select(o => o is Sequence s ? s.Items : ImmutableArray.Create(o))
+                .Select(items => items.Length >= 2 && items[0] is Reference { Name: "KEY" } && items[1] is Literal key ? key.Text : null)
+                .Where(k => k != null)
+                .Select(k => k!)
+                .ToList();
+            if (quoted.Count == 0)
+            {
+                return $"{group.Production} isn't a choice of options with quoted keys";
+            }
+
+            if (group.Keys.Length == 0)
+            {
+                return "it names no keys";
+            }
+
+            var unknown = group.Keys.Where(k => !quoted.Contains(k)).ToList();
+            return unknown.Count > 0
+                ? $"{string.Join(", ", unknown.Select(k => $"'{k}'"))} {(unknown.Count == 1 ? "isn't a quoted key" : "aren't quoted keys")} of {group.Production}'s options, which are {string.Join(", ", quoted.Select(k => $"'{k}'"))}"
+                : null;
         }
 
         /// <summary>The schema class, its parser's starts and grammar; Grammar is null when the parser doesn't read YAML with KEY.</summary>
@@ -96,6 +146,16 @@ namespace MiniDsl.Yaml.Generator
             var snake = symbol.GetAttributes()
                 .First(a => a.AttributeClass?.ToDisplayString() == "MiniDsl.Yaml.GeneratedYamlSchemaAttribute")
                 .NamedArguments.All(n => n.Key != "DefinitionNames" || n.Value.Value is not int naming || naming == 0);
+            var exclusive = symbol.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "MiniDsl.Yaml.ExclusiveKeysAttribute").ToList();
+            var groups = exclusive
+                .Select(a => new KeyGroup(
+                    a.ConstructorArguments.Length > 0 ? a.ConstructorArguments[0].Value as string ?? "" : "",
+                    a.ConstructorArguments.Length > 1 && !a.ConstructorArguments[1].IsNull
+                        ? a.ConstructorArguments[1].Values.Select(v => v.Value as string).Where(k => k != null).Select(k => k!).ToImmutableArray()
+                        : ImmutableArray<string>.Empty,
+                    a.NamedArguments.Any(n => n.Key == "Required" && n.Value.Value is true)))
+                .ToImmutableArray();
+            var groupLocations = exclusive.Select(a => a.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location).ToImmutableArray();
             return new Target(
                 symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
                 symbol.Name,
@@ -104,7 +164,9 @@ namespace MiniDsl.Yaml.Generator
                 keys ? yaml!.ConstructorArguments.FirstOrDefault().Value as string : null,
                 parsed == null ? ImmutableArray<string>.Empty : Strings(parsed, "Starts"),
                 location,
-                snake);
+                snake,
+                groups,
+                groupLocations);
         }
 
         private static ImmutableArray<string> Strings(AttributeData attribute, string name) =>
@@ -143,14 +205,26 @@ namespace MiniDsl.Yaml.Generator
             return text.ToString();
         }
 
-        private sealed record Target(string? Namespace, string ClassName, string Accessibility, string Parser, string? Grammar, ImmutableArray<string> Starts, Location Location, bool SnakeCase = false)
+        /// <summary>An [ExclusiveKeys] group: a choice production, its keys, and whether a mapping must have one.</summary>
+        private sealed record KeyGroup(string Production, ImmutableArray<string> Keys, bool Required)
+        {
+            public bool Equals(KeyGroup? other) =>
+                other != null && Production == other.Production && Keys.SequenceEqual(other.Keys) && Required == other.Required;
+
+            public override int GetHashCode() => (Production, Keys.Length, Required).GetHashCode();
+        }
+
+        private sealed record Target(
+            string? Namespace, string ClassName, string Accessibility, string Parser, string? Grammar, ImmutableArray<string> Starts, Location Location,
+            bool SnakeCase, ImmutableArray<KeyGroup> Groups, ImmutableArray<Location> GroupLocations)
         {
             public string HintName => Namespace is null ? ClassName : Namespace + "." + ClassName;
 
-            // A location isn't equatable across runs; the class's name and attribute are what count.
+            // A location isn't equatable across runs; the class's name and attributes are what count.
             public bool Equals(Target? other) =>
                 other != null && Namespace == other.Namespace && ClassName == other.ClassName && Accessibility == other.Accessibility &&
-                Parser == other.Parser && Grammar == other.Grammar && Starts.SequenceEqual(other.Starts) && SnakeCase == other.SnakeCase;
+                Parser == other.Parser && Grammar == other.Grammar && Starts.SequenceEqual(other.Starts) && SnakeCase == other.SnakeCase &&
+                Groups.SequenceEqual(other.Groups);
 
             public override int GetHashCode() => (Namespace, ClassName, Parser, Grammar).GetHashCode();
         }
@@ -170,11 +244,13 @@ namespace MiniDsl.Yaml.Generator
             private readonly HashSet<string> _structural;
             private readonly HashSet<string> _keyed;
             private readonly Queue<string> _pending = new Queue<string>();
+            private readonly IReadOnlyList<KeyGroup> _groups;
 
-            public Writer(Target target, GrammarFile file)
+            public Writer(Target target, GrammarFile file, IReadOnlyList<KeyGroup> groups)
             {
                 _target = target;
                 _file = file;
+                _groups = groups;
                 var taken = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var production in file.Productions.Keys.OrderBy(p => p, StringComparer.Ordinal))
                 {
@@ -243,6 +319,16 @@ namespace MiniDsl.Yaml.Generator
                                 return w.Document({{Root(starts[0])}});
                             }
 
+                            /// <summary>
+                            /// The keys of a document's mappings, by the grammar's shape: the hooks say which places
+                            /// are in it and which are catch-alls, and their values are left out.
+                            /// </summary>
+                            {{_target.Accessibility}} static global::MiniDsl.Yaml.YamlKeys Keys(Hooks? hooks = null)
+                            {
+                                var w = {{writer}}.Shape(hooks ?? new Defaults());
+                                return w.Keys({{Root(starts[0])}});
+                            }
+
                         """);
                 }
                 else
@@ -253,6 +339,20 @@ namespace MiniDsl.Yaml.Generator
                             {
                                 var w = new {{writer}}(hooks ?? new Defaults());
                                 return w.Document(start switch
+                                {
+                        {{string.Join("\n", starts.Select(s => $"            {_target.Parser}.Start.{s} => {Root(s)},"))}}
+                                    _ => throw new global::System.ArgumentOutOfRangeException(nameof(start)),
+                                });
+                            }
+
+                            /// <summary>
+                            /// The keys of the mappings of a document that is <paramref name="start"/>, by the grammar's
+                            /// shape: the hooks say which places are in it and which are catch-alls, and their values are left out.
+                            /// </summary>
+                            {{_target.Accessibility}} static global::MiniDsl.Yaml.YamlKeys Keys({{_target.Parser}}.Start start, Hooks? hooks = null)
+                            {
+                                var w = {{writer}}.Shape(hooks ?? new Defaults());
+                                return w.Keys(start switch
                                 {
                         {{string.Join("\n", starts.Select(s => $"            {_target.Parser}.Start.{s} => {Root(s)},"))}}
                                     _ => throw new global::System.ArgumentOutOfRangeException(nameof(start)),
@@ -372,10 +472,16 @@ namespace MiniDsl.Yaml.Generator
             {
                 var entries = new List<string>();
                 var items = new List<(string Code, string? Owner)>();
+                var owners = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (option, place, owner) in Flatten(element, null))
                 {
                     if (option.Count >= 1 && option[0] is Reference { Name: Key })
                     {
+                        if (owner != null)
+                        {
+                            owners.Add(owner);
+                        }
+
                         var key = option.Count >= 2 && option[1] is Literal l ? $"\"{l.Text}\"" : "null";
                         var value = Value(option.Skip(2).ToList());
                         entries.Add($"new global::MiniDsl.Yaml.YamlSchemaEntry<Place>({key}, Place.{place}, () => {value})");
@@ -388,6 +494,13 @@ namespace MiniDsl.Yaml.Generator
 
                 // The items a production's choice gives are that production's value, so its hooks see them together.
                 var all = new List<string> { $"new global::MiniDsl.Yaml.YamlSchemaEntry<Place>[] {{ {string.Join(", ", entries)} }}" };
+                var groups = _groups.Where(g => owners.Contains(g.Production)).ToList();
+                if (groups.Count > 0)
+                {
+                    var written = groups.Select(g => $"new global::MiniDsl.Yaml.YamlKeyGroup({(g.Required ? "true" : "false")}, {string.Join(", ", g.Keys.Select(k => $"\"{k}\""))})");
+                    all.Add($"new global::MiniDsl.Yaml.YamlKeyGroup[] {{ {string.Join(", ", written)} }}");
+                }
+
                 foreach (var group in items.GroupBy(i => i.Owner))
                 {
                     if (group.Key is null)

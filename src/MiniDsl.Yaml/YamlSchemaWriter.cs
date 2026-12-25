@@ -25,6 +25,21 @@ namespace MiniDsl.Yaml
         public Func<JsonObject> Value { get; }
     }
 
+    /// <summary>An exclusive group of a mapping's quoted keys, from [ExclusiveKeys]: only one of <see cref="Keys"/>, and with <see cref="Required"/> one.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public readonly struct YamlKeyGroup
+    {
+        public YamlKeyGroup(bool required, params string[] keys)
+        {
+            Required = required;
+            Keys = keys;
+        }
+
+        public bool Required { get; }
+
+        public string[] Keys { get; }
+    }
+
     /// <summary>
     /// Builds a JSON Schema for the code MiniDsl.Yaml's generator writes, calling the hooks at each
     /// place. A schema class makes one for each schema it gives.
@@ -36,7 +51,28 @@ namespace MiniDsl.Yaml
         private readonly Dictionary<string, JsonObject?> _definitions = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         private readonly List<string> _order = new List<string>();
 
-        public YamlSchemaWriter(YamlSchemaHooks<TPlace> hooks) => _hooks = hooks;
+        /// <summary>Whether the hooks give a place's value; without, the schema is the grammar's shape.</summary>
+        private readonly bool _values;
+
+        public YamlSchemaWriter(YamlSchemaHooks<TPlace> hooks)
+            : this(hooks, values: true)
+        {
+        }
+
+        private YamlSchemaWriter(YamlSchemaHooks<TPlace> hooks, bool values)
+        {
+            _hooks = hooks;
+            _values = values;
+        }
+
+        /// <summary>
+        /// A writer of the grammar's shape, for <see cref="Keys"/>: the hooks say which places are
+        /// in it and which are catch-alls, and no value is replaced.
+        /// </summary>
+        public static YamlSchemaWriter<TPlace> Shape(YamlSchemaHooks<TPlace> hooks) => new YamlSchemaWriter<TPlace>(hooks, values: false);
+
+        /// <summary>The keys of the document whose shape is <paramref name="root"/>.</summary>
+        public YamlKeys Keys(JsonObject root) => YamlKeys.Of(Document(root));
 
         /// <summary>Whether the hooks keep <paramref name="place"/> in the schema.</summary>
         public bool Includes(TPlace place) => _hooks.Includes(place);
@@ -53,7 +89,7 @@ namespace MiniDsl.Yaml
         /// <summary><paramref name="schema"/> as the hooks give it for <paramref name="place"/>, with its description.</summary>
         public JsonObject Hook(TPlace place, JsonObject schema)
         {
-            var value = _hooks.Value(place, schema);
+            var value = _values ? _hooks.Value(place, schema) : schema;
             if (_hooks.Describe(place) is { } description && !value.ContainsKey("description"))
             {
                 value["description"] = description;
@@ -100,11 +136,14 @@ namespace MiniDsl.Yaml
         /// <paramref name="items"/>, or, where a block can be either, one of the two. A null item is
         /// left out.
         /// </summary>
-        public JsonObject Block(YamlSchemaEntry<TPlace>[] entries, params JsonObject?[] items)
+        public JsonObject Block(YamlSchemaEntry<TPlace>[] entries, params JsonObject?[] items) => Block(entries, new YamlKeyGroup[0], items);
+
+        /// <summary><see cref="Block(YamlSchemaEntry{TPlace}[], JsonObject?[])"/>, whose object has exclusive <paramref name="groups"/> of keys.</summary>
+        public JsonObject Block(YamlSchemaEntry<TPlace>[] entries, YamlKeyGroup[] groups, params JsonObject?[] items)
         {
             var kept = entries.Where(e => _hooks.Includes(e.Place)).ToList();
             var element = items.Where(i => i != null).ToList();
-            var obj = kept.Count > 0 ? Object(kept) : null;
+            var obj = kept.Count > 0 ? Object(kept, groups) : null;
             var array = element.Count > 0 ? new JsonObject { ["type"] = "array", ["items"] = AnyOf(element.ToArray()) } : null;
             return AnyOf(obj, array);
         }
@@ -187,7 +226,7 @@ namespace MiniDsl.Yaml
             }
         }
 
-        private JsonObject Object(List<YamlSchemaEntry<TPlace>> entries)
+        private JsonObject Object(List<YamlSchemaEntry<TPlace>> entries, YamlKeyGroup[] groups)
         {
             var quoted = entries.Where(e => e.Key != null).ToList();
             var properties = new JsonObject();
@@ -217,8 +256,39 @@ namespace MiniDsl.Yaml
                 schema["required"] = required;
             }
 
+            // Only one key of a group: oneOf a branch that requires each, and for a group that
+            // needn't have one, a branch that has none of them.
+            var exclusive = new List<JsonObject>();
+            foreach (var group in groups)
+            {
+                var keys = group.Keys.Where(k => properties.ContainsKey(k)).Distinct(StringComparer.Ordinal).ToList();
+                if (keys.Count < (group.Required ? 1 : 2))
+                {
+                    continue;
+                }
+
+                var branches = new JsonArray(keys.Select(k => (JsonNode?)Requires(k)).ToArray());
+                if (!group.Required)
+                {
+                    branches.Add(new JsonObject { ["not"] = new JsonObject { ["anyOf"] = new JsonArray(keys.Select(k => (JsonNode?)Requires(k)).ToArray()) } });
+                }
+
+                exclusive.Add(new JsonObject { ["oneOf"] = branches });
+            }
+
+            if (exclusive.Count == 1)
+            {
+                schema["oneOf"] = exclusive[0]["oneOf"]!.DeepClone();
+            }
+            else if (exclusive.Count > 1)
+            {
+                schema["allOf"] = new JsonArray(exclusive.ToArray<JsonNode?>());
+            }
+
             schema["additionalProperties"] = any.Length == 0 ? false : AnyOf(any);
             return schema;
         }
+
+        private static JsonObject Requires(string key) => new JsonObject { ["required"] = new JsonArray(key) };
     }
 }

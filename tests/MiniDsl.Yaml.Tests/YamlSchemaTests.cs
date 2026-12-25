@@ -127,6 +127,87 @@ namespace MiniDsl.Yaml.Tests
         }
 
         [Fact]
+        public void Gives_a_required_group_of_keys_one_of_each()
+        {
+            var schema = StepsSchema.Of(StepsParser.Start.Query);
+            Assert.Equal("""[{"required":["source"]},{"required":["step"]},{"required":["join"]}]""", At(schema, "$defs.step.oneOf"));
+        }
+
+        [Fact]
+        public void Gives_a_group_of_keys_one_of_each_or_none()
+        {
+            var schema = StepsSchema.Of(StepsParser.Start.Query);
+            Assert.Equal(
+                """[{"required":["default"]},{"required":["value"]},{"not":{"anyOf":[{"required":["default"]},{"required":["value"]}]}}]""",
+                At(schema, "$defs.param_body.oneOf"));
+        }
+
+        [Fact]
+        public void Gives_each_of_a_mappings_groups_its_own_oneOf()
+        {
+            var schema = StepsTwoGroupsSchema.Of(StepsParser.Start.Query);
+            Assert.Equal(
+                """[{"oneOf":[{"required":["source"]},{"required":["step"]},{"required":["join"]}]},""" +
+                """{"oneOf":[{"required":["group_by"]},{"required":["sort"]},{"not":{"anyOf":[{"required":["group_by"]},{"required":["sort"]}]}}]}]""",
+                At(schema, "$defs.step.allOf"));
+            var problems = StepsTwoGroupsSchema.Keys(StepsParser.Start.Query).Check("steps:\n  - group_by: [a]\n    sort: []\n");
+            Assert.Equal(new[] { "MissingKey source, step, join", "TooManyKeys group_by, sort" }, problems.Select(p => $"{p.GetType().Name} {string.Join(", ", p.Group)}"));
+        }
+
+        [Fact]
+        public void Leaves_out_of_a_group_a_key_the_hooks_exclude()
+        {
+            var schema = StepsSchema.Of(StepsParser.Start.Query, new WithoutJoin());
+            Assert.Equal("""[{"required":["source"]},{"required":["step"]}]""", At(schema, "$defs.step.oneOf"));
+        }
+
+        [Fact]
+        public void Gives_the_keys_the_shape_of_the_grammar_not_the_values_the_hooks_give()
+        {
+            var keys = StepsSchema.Keys(StepsParser.Start.Query, new StepsAsScalars());
+            Assert.Equal(new[] { "step", "key", "source", "where", "group_by", "sort", "fields" }, keys.Allowed("steps[0]"));
+        }
+
+        [Theory]
+        [InlineData("StepEntry\", \"source\", \"stop", "'stop' isn't a quoted key of StepEntry's options, which are 'source', 'step'")]
+        [InlineData("Step\", \"source", "Step isn't a choice of options with quoted keys")]
+        [InlineData("Nowhere\", \"source", "Nowhere isn't a choice of options with quoted keys")]
+        [InlineData("StepEntry", "it names no keys")]
+        public void Reports_a_group_that_doesnt_fit_the_grammar(string arguments, string reason)
+        {
+            const string grammar = """
+                Query     ::= Step ( NEWLINE Step )*
+                Step      ::= KEY 'id' INDENT StepEntry ( NEWLINE StepEntry )* DEDENT
+                StepEntry ::= KEY 'source' Word | KEY 'step' Word | Unknown
+                Unknown   ::= KEY Word Word?
+                Word      ::= [a-z]+
+                """;
+            var source = $$"""
+                using MiniDsl;
+                using MiniDsl.Yaml;
+
+                namespace Demo
+                {
+                    [GeneratedYamlLexer("steps.ebnf", ExtraTerminals = new[] { "KEY", "Word" })]
+                    public static partial class StepsLexer { }
+
+                    [GeneratedParser(typeof(StepsLexer), KeywordsAllowedAs = new[] { "Unknown" })]
+                    public static partial class StepsParser
+                    {
+                        private static partial string? ExpectedLabel(Expectation at) => null;
+                        private static partial string? FoundLabel(StepsLexer.Token token) => null;
+                    }
+
+                    [GeneratedYamlSchema(typeof(StepsParser))]
+                    [ExclusiveKeys("StepEntry", "source", "step", Required = true)]
+                    [ExclusiveKeys("{{arguments}}")]
+                    public static partial class StepsSchema { }
+                }
+                """;
+            Assert.Equal(new[] { $"YS004: steps.ebnf: [ExclusiveKeys(\"{arguments.Split('"')[0]}\", ...)]: {reason}" }, Generate(source, "/demo/steps.ebnf", grammar));
+        }
+
+        [Fact]
         public void Reports_a_parser_whose_lexer_marks_no_keys()
         {
             const string source = """
@@ -149,6 +230,14 @@ namespace MiniDsl.Yaml.Tests
                     public static partial class ShopSchema { }
                 }
                 """;
+            Assert.Equal(
+                new[] { "YS001: ShopSchema's parser, global::Demo.ShopParser, must read the tokens of a lexer marked [GeneratedYamlLexer] with KEY among its ExtraTerminals" },
+                Generate(source, "/demo/shop.ebnf", "Shop ::= Entry ( NEWLINE Entry )*\nEntry ::= 'name' Word\nWord ::= [a-z]+\n"));
+        }
+
+        /// <summary>The diagnostics of the generators on <paramref name="source"/>, with a grammar at <paramref name="path"/>.</summary>
+        private static string[] Generate(string source, string path, string grammar)
+        {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             var references = ((string)System.AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                 .Split(Path.PathSeparator)
@@ -159,12 +248,10 @@ namespace MiniDsl.Yaml.Tests
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             CSharpGeneratorDriver.Create(
                     new[] { new ParserGenerator().AsSourceGenerator(), new MiniDsl.Yaml.Generator.YamlLexGenerator().AsSourceGenerator(), new MiniDsl.Yaml.Generator.YamlSchemaGenerator().AsSourceGenerator() },
-                    ImmutableArray.Create<AdditionalText>(new Grammar("/demo/shop.ebnf", "Shop ::= Entry ( NEWLINE Entry )*\nEntry ::= 'name' Word\nWord ::= [a-z]+\n")),
+                    ImmutableArray.Create<AdditionalText>(new Grammar(path, grammar)),
                     parse)
                 .RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics);
-            Assert.Equal(
-                new[] { "YS001: ShopSchema's parser, global::Demo.ShopParser, must read the tokens of a lexer marked [GeneratedYamlLexer] with KEY among its ExtraTerminals" },
-                diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
+            return diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}").ToArray();
         }
 
         private sealed class Grammar : AdditionalText
@@ -211,6 +298,20 @@ namespace MiniDsl.Yaml.Tests
         private sealed class WithoutMisshapen : TaskSchema.Hooks
         {
             public override bool Includes(TaskSchema.Place place) => place != TaskSchema.Place.Misshapen;
+        }
+
+        private sealed class WithoutJoin : StepsSchema.Hooks
+        {
+            public override bool Includes(StepsSchema.Place place) => place != StepsSchema.Place.JoinStepEntry;
+        }
+
+        /// <summary>A step's value replaced whole, as a language can for a place it knows better: the keys keep the grammar's.</summary>
+        private sealed class StepsAsScalars : StepsSchema.Hooks
+        {
+            public override bool Includes(StepsSchema.Place place) => place != StepsSchema.Place.JoinStepEntry;
+
+            public override JsonObject Value(StepsSchema.Place place, JsonObject schema) =>
+                place == StepsSchema.Place.Step ? new JsonObject { ["type"] = "string" } : schema;
         }
 
         private sealed class NoCatchAll : TaskSchema.Hooks
