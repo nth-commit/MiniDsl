@@ -371,8 +371,7 @@ namespace Demo
 
         /// <summary>
         /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
-        /// that starts at <paramref name="offset"/> or after it, layout and empty tokens before
-        /// another at the same place, such as a YAML key's KEY, aside: see
+        /// that starts at <paramref name="offset"/> or after it, layout aside: see
         /// <see cref="ExpectedAt(global::System.Collections.Generic.IReadOnlyList{global::Demo.CalcLexer.Token}, int)"/>.
         /// An editor gives it the text up to the cursor and the word being typed there.
         /// </summary>
@@ -381,8 +380,7 @@ namespace Demo
             var tokens = global::Demo.CalcLexer.Lex(text, new global::Demo.CalcLexer.Problems { Stage = global::Demo.CalcLexer.Stage.Lexical });
             var index = 0;
             while (index < tokens.Count - 1
-                && (tokens[index].Span.Start < offset || Matches(tokens[index], "NEWLINE") || Matches(tokens[index], "INDENT") || Matches(tokens[index], "DEDENT")
-                    || (tokens[index].Span.Length == 0 && tokens[index + 1].Span.Start == tokens[index].Span.Start)))
+                && (tokens[index].Span.Start < offset || Matches(tokens[index], "NEWLINE") || Matches(tokens[index], "INDENT") || Matches(tokens[index], "DEDENT")))
             {
                 index++;
             }
@@ -774,7 +772,7 @@ namespace Demo
             public Result Run()
             {
                 var children = new global::System.Collections.Generic.List<Element>();
-                Start(children);
+                ParseRoot(children);
 
                 // A line the input can't go on with is reported and skipped, and the input is
                 // read on after it, from the start: before anything is read, a line that can't
@@ -795,7 +793,7 @@ namespace Demo
                     }
 
                     children.Add(new Leaf(Advance(), "NEWLINE"));
-                    Start(children);
+                    ParseRoot(children);
                 }
 
                 // The input's parts, and the lines between them, are one node.
@@ -832,7 +830,7 @@ namespace Demo
             }
 
             /// <summary>Parses File from the current token; a line that fails is recovered at the top level.</summary>
-            private void Start(global::System.Collections.Generic.List<Element> children)
+            private void ParseRoot(global::System.Collections.Generic.List<Element> children)
             {
                 var from = _pos;
                 var mark = children.Count;

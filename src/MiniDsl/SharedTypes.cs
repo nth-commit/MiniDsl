@@ -97,10 +97,12 @@ namespace MiniDsl
 
                     /// <summary>
                     /// The productions a whole input can be, such as <c>"QueryDoc"</c> and
-                    /// <c>"ReportDoc"</c>; without it, the grammar's first production. With more than
-                    /// one, the parser has a <c>Start</c> enum and parses as the one it's given.
+                    /// <c>"ReportDoc"</c>; without it, the grammar's first production. With a schema,
+                    /// the documents a text can be: names of its $defs, or of the schema itself; without
+                    /// it, the schema itself. With more than one, the parser has a <c>Root</c> enum and
+                    /// parses as the one it's given.
                     /// </summary>
-                    public string[] Starts { get; set; } = new string[0];
+                    public string[] Roots { get; set; } = new string[0];
 
                     /// <summary>
                     /// How many levels deep a text can nest. A level is a production read inside itself,
@@ -187,9 +189,9 @@ namespace MiniDsl
 
                 /// <summary>
                 /// A production a whole input can be, on a [GeneratedCompiler] class: one of its parser's
-                /// Starts, and the type it binds to. The compiler gets a root for it in <c>Roots</c>, and
-                /// <c>Compile(text, Roots.X)</c> gives that type. With more than one start, give every
-                /// start one.
+                /// Roots, and the type it binds to. The compiler gets a value for it in <c>Roots</c>, and
+                /// <c>Compile(text, Roots.X)</c> gives that type. With more than one root, give every
+                /// root one.
                 /// </summary>
                 [global::Microsoft.CodeAnalysis.Embedded]
                 [global::System.AttributeUsage(global::System.AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
@@ -201,7 +203,7 @@ namespace MiniDsl
                         Result = result;
                     }
 
-                    /// <summary>The production, one of the parser's Starts.</summary>
+                    /// <summary>The production, one of the parser's Roots.</summary>
                     public string Production { get; }
 
                     /// <summary>What the production binds to, which a compile of it gives.</summary>

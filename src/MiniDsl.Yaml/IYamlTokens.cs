@@ -3,24 +3,18 @@ using System.Collections.Generic;
 namespace MiniDsl.Yaml
 {
     /// <summary>
-    /// What <see cref="YamlLexer"/> needs from a language: its tokens, its keywords, its LexRange,
+    /// What <see cref="YamlLexer"/> needs from a language: its tokens, its LexRange,
     /// and where it reports problems. A language's Lex implements it over its generated
     /// <c>Token</c>, <c>TokenKind</c>, <c>LexRange</c> and <c>Problems</c>.
     /// </summary>
     /// <typeparam name="TToken">The language's token.</typeparam>
     public interface IYamlTokens<TToken>
     {
-        /// <summary>A token of the YAML's structure, of the language's NEWLINE, INDENT, DEDENT, Error or EndOfFile kind.</summary>
+        /// <summary>A token of the YAML's structure, of the language's NEWLINE, INDENT, DEDENT, KEY, Error or EndOfFile kind.</summary>
         TToken Layout(YamlLayout layout, YamlSpan span);
 
-        /// <summary>Whether the grammar has KEY, so each key of a mapping has a KEY token before it.</summary>
-        bool MarksKeys { get; }
-
-        /// <summary>Whether the grammar quotes <paramref name="text"/>, so a key with that text is a keyword.</summary>
-        bool IsKeyword(string text);
-
-        /// <summary>A keyword token for a key: its text, and the key's span, inside its quotes. <see cref="Moved"/> then gives it the quotes as extent.</summary>
-        TToken Keyword(string text, YamlSpan span);
+        /// <summary>A Scalar token, a whole scalar: its value, the span of its text, and its extent, with its quotes or a block's <c>|</c> or <c>&gt;</c>.</summary>
+        TToken Scalar(string value, YamlSpan span, YamlSpan extent);
 
         /// <summary>
         /// The language's tokens of the part of <paramref name="text"/> from <paramref name="start"/>,

@@ -20,42 +20,25 @@ namespace MiniDsl.Yaml.Tests
             Assert.Equal(path, YamlPaths.At(Query, Query.IndexOf(at)));
         }
 
+        /// <summary>A value left empty at the end of the text is where the collections it is in end, too.</summary>
+        [Theory]
+        [InlineData("m:\n  a:", "m.a")]
+        [InlineData("m:\n  - a: 1\n    b:", "m[0].b")]
+        [InlineData("m:\n  -", "m[0]")]
+        [InlineData("a:", "a")]
+        [InlineData("m:\n  a: 1\nb: 2", "b", 11)]
+        [InlineData("m:\n  a:\nb: 2", "b", 8)]
+        public void Names_an_empty_value_at_the_end(string text, string path, int? at = null)
+        {
+            Assert.Equal(path, YamlPaths.At(text, at ?? text.Length));
+        }
+
         [Fact]
         public void Is_empty_at_the_documents_own_level()
         {
             Assert.Equal("", YamlPaths.At("# notes\nfrom: a\n", 0));
             Assert.Equal("[0]", YamlPaths.At("- a\n", 2));
             Assert.Equal("", YamlPaths.At("", 0));
-        }
-
-        [Theory]
-        [InlineData("from", "from")]
-        [InlineData("  total: count", "total")]
-        [InlineData("  - field", "field")]
-        [InlineData("    value", "value")]
-        [InlineData("a: 2", "a")]
-        public void Gives_the_key_that_starts_at_an_offset_after_spaces_and_a_dash(string at, string key)
-        {
-            Assert.Equal(key, YamlPaths.KeyAt(Query, Query.IndexOf(at)));
-        }
-
-        [Fact]
-        public void Gives_no_key_where_none_starts()
-        {
-            Assert.Null(YamlPaths.KeyAt(Query, Query.IndexOf("orders")));
-            Assert.Null(YamlPaths.KeyAt(Query, Query.IndexOf("x, y")));
-            Assert.Null(YamlPaths.KeyAt(Query, Query.Length));
-        }
-
-        [Fact]
-        public void Gives_the_keys_of_the_mapping_at_a_path_in_order()
-        {
-            Assert.Equal(new[] { "from", "fields", "where", "last" }, YamlPaths.Keys(Query, ""));
-            Assert.Equal(new[] { "total", "total" }, YamlPaths.Keys(Query, "fields"));
-            Assert.Equal(new[] { "field", "value" }, YamlPaths.Keys(Query, "where[0]"));
-            Assert.Equal(new[] { "a", "a" }, YamlPaths.Keys(Query, "where[0].value"));
-            Assert.Empty(YamlPaths.Keys(Query, "last"));
-            Assert.Empty(YamlPaths.Keys(Query, "nowhere"));
         }
 
         [Fact]

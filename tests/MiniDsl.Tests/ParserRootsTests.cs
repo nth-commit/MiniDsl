@@ -10,9 +10,9 @@ using Microsoft.CodeAnalysis.Text;
 namespace MiniDsl.Tests
 {
     /// <summary>
-    /// A parser with Starts: a whole input can be any of them, and a compile reads the start it's given.
+    /// A parser with Roots: a whole input can be any of them, and a compile reads the root it's given.
     /// </summary>
-    public class StartsTests
+    public class ParserRootsTests
     {
         /// <summary>A query is clauses; a report is lines, and a line can hold a query.</summary>
         private const string Grammar = """
@@ -23,7 +23,7 @@ namespace MiniDsl.Tests
             Name      ::= [a-z]+
             """;
 
-        /// <summary>A lexer, a parser with Starts, and a compiler, with Show, which gives the root's kind, each leaf and the problems.</summary>
+        /// <summary>A lexer, a parser with Roots, and a compiler, with Show, which gives the root's kind, each leaf and the problems.</summary>
         private const string Source = """
             using System.Collections.Generic;
             using System.Linq;
@@ -46,15 +46,15 @@ namespace MiniDsl.Tests
                 [GeneratedCompiler(typeof(DemoParser))]
                 public static partial class DemoCompiler
                 {
-                    public static string Show(string text, DemoParser.Start start)
+                    public static string Show(string text, DemoParser.Root root)
                     {
-                        var result = Compile(text, start);
-                        var root = result.Syntax.Node;
-                        var leaves = Leaves(root).Select(l => $"{l.Terminal} '{l.Token.Text}'");
-                        return string.Join(" | ", new[] { root.Kind.ToString() }.Concat(leaves).Concat(result.Problems.Select(p => $"{p.Span}: {p.Message}")));
+                        var result = Compile(text, root);
+                        var tree = result.Syntax.Node;
+                        var leaves = Leaves(tree).Select(l => $"{l.Terminal} '{l.Token.Text}'");
+                        return string.Join(" | ", new[] { tree.Kind.ToString() }.Concat(leaves).Concat(result.Problems.Select(p => $"{p.Span}: {p.Message}")));
                     }
 
-                    public static string Expected(string text, int offset, DemoParser.Start start) => string.Join(" ", DemoParser.ExpectedAt(text, offset, start));
+                    public static string Expected(string text, int offset, DemoParser.Root root) => string.Join(" ", DemoParser.ExpectedAt(text, offset, root));
 
                     private static IEnumerable<DemoParser.Leaf> Leaves(DemoParser.Element element) => element switch
                     {
@@ -66,10 +66,10 @@ namespace MiniDsl.Tests
             }
             """;
 
-        private const string Starts = ", Starts = new[] { \"QueryDoc\", \"ReportDoc\" }";
+        private const string Roots = ", Roots = new[] { \"QueryDoc\", \"ReportDoc\" }";
 
         [Fact]
-        public void Reads_a_text_as_the_start_its_given()
+        public void Reads_a_text_as_the_root_its_given()
         {
             Assert.Equal("QueryDoc | 'from' 'from' | Name 'orders' | ';' ';' | 'where' 'where' | Name 'open'", Show("from orders; where open", 0));
             Assert.Equal(
@@ -78,7 +78,7 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
-        public void Reports_what_the_start_doesnt_take()
+        public void Reports_what_the_root_doesnt_take()
         {
             Assert.Equal(
                 "QueryDoc | 'title' 'title' | Name 'sales' | [0..5): Expected 'from' or 'where', found 'title'",
@@ -86,7 +86,7 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
-        public void Completes_as_the_start()
+        public void Completes_as_the_root()
         {
             Assert.Equal("'from' 'where'", Expected("", 0, 0));
             Assert.Equal("'title' 'query'", Expected("", 0, 1));
@@ -99,35 +99,44 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
-        public void Needs_no_file_name_endings_for_more_than_one_start()
+        public void Needs_no_file_name_endings_for_more_than_one_root()
         {
-            var (compilation, diagnostics) = Generate(Starts, Grammar);
+            var (compilation, diagnostics) = Generate(Roots, Grammar);
             Assert.Empty(diagnostics);
             Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         }
 
         [Fact]
-        public void Reports_a_start_that_isnt_a_production()
+        public void Reports_a_root_that_isnt_a_production()
         {
             Assert.Equal(
-                new[] { "PG026: Starts names Report, which isn't a production of demo.ebnf", "PG026: Starts names Name, which isn't a production of demo.ebnf" },
-                Diagnostics(", Starts = new[] { \"QueryDoc\", \"Report\", \"Name\" }", Grammar));
+                new[] { "PG026: Roots names Report, which isn't a production of demo.ebnf", "PG026: Roots names Name, which isn't a production of demo.ebnf" },
+                Diagnostics(", Roots = new[] { \"QueryDoc\", \"Report\", \"Name\" }", Grammar));
         }
 
-        private static string Show(string text, int start) =>
-            (string)Run("Show", text, start);
+        [Fact]
+        public void Names_a_keyword_production_Root_beside_the_enum()
+        {
+            var (compilation, diagnostics) = Generate(Roots, Grammar.Replace("'title' Name", "Root Name") + "\nRoot ::= 'title' | 'heading'\n");
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+            Assert.NotNull(compilation.GetTypeByMetadataName("Demo.DemoParser+RootKeyword"));
+        }
 
-        private static string Expected(string text, int offset, int start) =>
-            (string)Run("Expected", text, offset, start);
+        private static string Show(string text, int root) =>
+            (string)Run("Show", text, root);
+
+        private static string Expected(string text, int offset, int root) =>
+            (string)Run("Expected", text, offset, root);
 
         private static object Run(string method, params object[] arguments)
         {
-            var (compilation, diagnostics) = Generate(Starts, Grammar);
+            var (compilation, diagnostics) = Generate(Roots, Grammar);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             using var stream = new MemoryStream();
             var emit = compilation.Emit(stream);
             Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
-            var context = new AssemblyLoadContext("starts", isCollectible: true);
+            var context = new AssemblyLoadContext("parser-roots", isCollectible: true);
             try
             {
                 stream.Position = 0;
@@ -153,13 +162,13 @@ namespace MiniDsl.Tests
             var source = Source.Replace("OPTIONS", options);
             if (options.Length == 0)
             {
-                // With one start there is no Start enum to compile against.
-                source = source.Replace("public static string Expected(string text, int offset, DemoParser.Start start) => string.Join(\" \", DemoParser.ExpectedAt(text, offset, start));", "")
-                    .Replace("Show(string text, DemoParser.Start start)", "Show(string text)").Replace("Compile(text, start)", "Compile(text)");
+                // With one root there is no Root enum to compile against.
+                source = source.Replace("public static string Expected(string text, int offset, DemoParser.Root root) => string.Join(\" \", DemoParser.ExpectedAt(text, offset, root));", "")
+                    .Replace("Show(string text, DemoParser.Root root)", "Show(string text)").Replace("Compile(text, root)", "Compile(text)");
             }
 
             Compilation compilation = CSharpCompilation.Create(
-                "Starts",
+                "Roots",
                 new[] { CSharpSyntaxTree.ParseText(source, parse) },
                 TestReferences.Platform,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));

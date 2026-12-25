@@ -18,6 +18,7 @@
     <Project Path="samples/Calc/Calc.csproj" />
     <Project Path="samples/Calc.LanguageServer/Calc.LanguageServer.csproj" />
     <Project Path="samples/Calc.Playground/Calc.Playground.csproj" />
+    <Project Path="samples/Playlist/Playlist.csproj" />
     <Project Path="samples/YamlCalc/YamlCalc.csproj" />
     <Project Path="samples/YamlCalc.LanguageServer/YamlCalc.LanguageServer.csproj" />
     <Project Path="samples/YamlCalc.Playground/YamlCalc.Playground.csproj" />

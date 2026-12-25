@@ -60,7 +60,7 @@ namespace MiniDsl
         /// <summary>The productions that stand on lines of their own in each production.</summary>
         private readonly IReadOnlyDictionary<string, LineTargets> _lines;
 
-        private Views(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines, IReadOnlyList<string> operators)
+        private Views(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines, IReadOnlyList<string> operators, IEnumerable<string> taken)
         {
             _file = file;
             _terminals = terminals;
@@ -86,12 +86,12 @@ namespace MiniDsl
                 }
             }
 
-            if (LevelOf(file.First!) is { } above)
+            if (file.First is { } root && LevelOf(root) is { } above)
             {
-                _problems.Add($"{file.First} is the start production, and a level under {above.Top}; put another production first");
+                _problems.Add($"{file.First} is the root, and a level under {above.Top}; put another production first");
             }
 
-            var reserved = new HashSet<string>(FixedTypes, StringComparer.Ordinal) { className };
+            var reserved = new HashSet<string>(FixedTypes.Concat(taken), StringComparer.Ordinal) { className };
             var shapes = ImmutableDictionary.CreateBuilder<string, Shape>(StringComparer.Ordinal);
             foreach (var production in productions)
             {
@@ -131,13 +131,17 @@ namespace MiniDsl
         /// <summary>Each production's shape.</summary>
         public ImmutableDictionary<string, Shape> Shapes { get; }
 
+        /// <summary>Every type the views add to the parser class.</summary>
+        public ImmutableArray<string> TypeNames { get; private set; }
+
         /// <summary>Names that more than one generated type would take; the generator writes nothing then.</summary>
         public ImmutableArray<string> Clashes { get; }
 
         /// <param name="lines">The productions that stand on lines of their own in each production, as the parser reads them.</param>
         /// <param name="operators">The productions Operators names.</param>
-        public static Views Build(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines, IReadOnlyList<string> operators) =>
-            new Views(file, productions, terminals, className, lines, operators);
+        /// <param name="taken">The names only some parser classes have, beside <see cref="FixedTypes"/>.</param>
+        public static Views Build(GrammarFile file, ImmutableArray<string> productions, ImmutableHashSet<string> terminals, string className, IReadOnlyDictionary<string, LineTargets> lines, IReadOnlyList<string> operators, IEnumerable<string> taken) =>
+            new Views(file, productions, terminals, className, lines, operators, taken);
 
         /// <summary>The class a terminal's tokens get: <c>Identifier</c> gives <c>IdentifierToken</c>.</summary>
         public static string TokenType(string terminal) => Emitter.KindName(terminal) + "Token";
@@ -741,6 +745,7 @@ namespace MiniDsl
                 }
             }
 
+            TypeNames = names.Concat(generated.Select(g => g.Type)).ToImmutableArray();
             return names
                 .GroupBy(n => n, StringComparer.Ordinal)
                 .Where(g => g.Count() > 1 || reserved.Contains(g.Key))

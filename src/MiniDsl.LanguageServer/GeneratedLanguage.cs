@@ -20,7 +20,7 @@ namespace MiniDsl.LanguageServer
         /// <summary>
         /// The language a <c>[GeneratedCompiler]</c> class compiles. <paramref name="compile"/> calls
         /// its <c>Compile&lt;T&gt;(text, …, sweep: true)</c>; the binding units and <c>ExpectedAt</c> come
-        /// from the class. A compiler whose parser has more than one start reads its first here.
+        /// from the class. A compiler whose parser has more than one root reads its first here.
         /// </summary>
         public static DslLanguage Create(Type compiler, string id, Func<string, object> compile) =>
             Base(compiler, id, compile);
@@ -106,7 +106,7 @@ namespace MiniDsl.LanguageServer
         private static object[] RootsOf(Type compiler) =>
             compiler.GetNestedType("Roots", BindingFlags.Public)?.GetFields(BindingFlags.Public | BindingFlags.Static).Select(f => f.GetValue(null)!).ToArray()
             ?? throw new ArgumentException(
-                $"{compiler.FullName} has no [GeneratedCompilerRoot]: give it one for each start, or give Create the compile to call.",
+                $"{compiler.FullName} has no [GeneratedCompilerRoot]: give it one for each of its parser's roots, or give Create the compile to call.",
                 nameof(compiler));
 
         /// <summary>A root as the compiler's AnyRoot, by the union's conversion from it.</summary>

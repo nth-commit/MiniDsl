@@ -7,31 +7,22 @@ using SharpYaml.Events;
 namespace MiniDsl.Yaml
 {
     /// <summary>
-    /// Reads YAML with SharpYaml and gives it as a MiniDsl language's tokens, so a grammar can
-    /// describe the YAML's shape and the expressions in its values. SharpYaml reads block
-    /// scalars, quoting, anchors and flow collections. The tokens are those of an indented
-    /// language:
+    /// Reads YAML with SharpYaml and gives it as a MiniDsl language's tokens, which a parser
+    /// generated from a JSON Schema reads. SharpYaml reads block scalars, quoting, anchors and flow
+    /// collections. The tokens are those of an indented language:
     /// <list type="bullet">
     /// <item>A mapping or a sequence inside another is a block, INDENT to DEDENT. The document's own is not.</item>
     /// <item>NEWLINE comes between two entries of a mapping, and between two items of a sequence.</item>
-    /// <item>A key whose text the grammar quotes is that keyword, quoted in the YAML or not.</item>
-    /// <item>With KEY among the grammar's terminals, each key of a mapping has a KEY before it, empty, at its start, so a grammar can tell a key from a value and a mapping from a sequence.</item>
-    /// <item>Any other scalar is what the language's LexRange reads in its value.</item>
-    /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". The second key and its value have no tokens, so the grammar and the binder see the first only.</item>
+    /// <item>Each key of a mapping has a KEY before it, empty, at its start, which tells a mapping from a sequence.</item>
+    /// <item>A scalar, a key included, is one Scalar token. What it holds depends on its place in the schema, so the parser reads that, with <see cref="LexScalar"/>.</item>
+    /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". The second key and its value have no tokens, so the parser and the binder see the first only.</item>
     /// <item>Each error's Detail is a <see cref="YamlError"/>: <see cref="YamlError.DuplicateKey"/>, <see cref="YamlError.Unreadable"/> or a case of it, by SharpYaml's reason, <see cref="YamlError.ManyDocuments"/> or <see cref="YamlError.Alias"/>. A problem LexRange reports keeps its own.</item>
     /// </list>
-    /// So the grammar lists NEWLINE, INDENT and DEDENT, and the generated parser recovers from a
-    /// broken entry as it does from a broken line.
     /// </summary>
     /// <remarks>
-    /// Every span is in the YAML text. A value whose text is in the YAML as it stands, such as a
-    /// plain scalar or a quoted one without escapes, is read in place. A value that isn't, such as
-    /// a folded block or a double-quoted one with escapes, is read on its own, and each token and
-    /// problem is moved to where its characters are in the YAML. In a quoted scalar, the first and
-    /// last tokens' extents take in the quotes, so a node covers the whole scalar while the
-    /// tokens' highlights leave the quotes out. An alias, a second document, and YAML SharpYaml
-    /// can't read are errors, each with an Error token. An anchor or a tag on a scalar is left
-    /// out of its tokens.
+    /// Every span is in the YAML text. A Scalar's extent takes in its quotes, or a block's <c>|</c> or
+    /// <c>&gt;</c>, and its span leaves them out. An alias, a second document, and YAML SharpYaml can't
+    /// read are errors, each with an Error token. An anchor or a tag on a scalar is left out of its token.
     /// </remarks>
     public static class YamlLexer
     {
@@ -101,12 +92,12 @@ namespace MiniDsl.Yaml
                             }
 
                             Node(open, tokens, language, span.Start);
-                            if (isKey && language.MarksKeys)
+                            if (isKey)
                             {
                                 tokens.Add(language.Layout(YamlLayout.Key, new YamlSpan(span.Start, 0)));
                             }
 
-                            Scalar(text, scalar, span, isKey, tokens, language);
+                            tokens.Add(Scalar(text, scalar, span, language));
                             break;
                         case AnchorAlias alias:
                             Node(open, tokens, language, span.Start);
@@ -194,29 +185,49 @@ namespace MiniDsl.Yaml
             return YamlSpan.FromBounds(at, System.Math.Max(at, node.End));
         }
 
-        /// <summary>A scalar's tokens: a keyword for a key the grammar quotes, and otherwise what LexRange reads in its value.</summary>
-        private static void Scalar<TToken>(string text, Scalar scalar, YamlSpan node, bool isKey, List<TToken> tokens, IYamlTokens<TToken> language)
+        /// <summary>A scalar's token, in <paramref name="node"/>, without its anchor and tag.</summary>
+        private static TToken Scalar<TToken>(string text, Scalar scalar, YamlSpan node, IYamlTokens<TToken> language)
         {
-            var value = scalar.Value;
             var whole = Content(text, node);
             var quoted = scalar.Style is ScalarStyle.SingleQuoted or ScalarStyle.DoubleQuoted;
-            var offset = quoted ? whole.Start + 1 : whole.Start;
-            if (isKey && language.IsKeyword(value))
-            {
-                var keyword = language.Keyword(value, quoted ? new YamlSpan(offset, System.Math.Max(0, whole.Length - 2)) : whole);
-                tokens.Add(language.Moved(keyword, language.SpanOf(keyword), whole));
-                return;
-            }
+            var span = InPlace(text, whole, scalar.Value, quoted)
+                ? new YamlSpan(quoted ? whole.Start + 1 : whole.Start, scalar.Value.Length)
+                : ScalarPositions.Move(new YamlSpan(0, scalar.Value.Length), ScalarPositions.Map(text, whole, scalar.Value, quoted && text[whole.Start] == '"'), whole.Start);
+            var extent = quoted ? whole
+                : scalar.Style is ScalarStyle.Literal or ScalarStyle.Folded ? YamlSpan.FromBounds(whole.Start, span.End)
+                : span;
+            return language.Scalar(scalar.Value, span, extent);
+        }
 
+        /// <summary>Whether a scalar's <paramref name="value"/> is in the YAML as it stands, after its quote.</summary>
+        private static bool InPlace(string text, YamlSpan whole, string value, bool quoted)
+        {
+            var offset = quoted ? whole.Start + 1 : whole.Start;
+            return offset + value.Length <= text.Length && string.CompareOrdinal(text, offset, value, 0, value.Length) == 0;
+        }
+
+        /// <summary>
+        /// The tokens LexRange reads in one scalar's <paramref name="value"/>, with spans in
+        /// <paramref name="text"/>, where the scalar is <paramref name="whole"/>, its quotes included.
+        /// Its problems go to the language. A value in the YAML as it stands, such as a plain scalar or
+        /// a quoted one without escapes, is read in place. Another, such as a folded block or a
+        /// double-quoted one with escapes, is read on its own, and each token and problem is moved to
+        /// where its characters are in the YAML. In a quoted scalar, the first and last tokens'
+        /// extents take in the quotes, so a node covers the whole scalar while the tokens'
+        /// highlights leave the quotes out.
+        /// </summary>
+        public static IReadOnlyList<TToken> LexScalar<TToken>(string text, YamlSpan whole, string value, bool quoted, IYamlTokens<TToken> language)
+        {
+            var offset = quoted ? whole.Start + 1 : whole.Start;
             var problems = new List<YamlProblem>();
             List<TToken> read;
-            if (offset + value.Length <= text.Length && string.CompareOrdinal(text, offset, value, 0, value.Length) == 0)
+            if (InPlace(text, whole, value, quoted))
             {
                 read = language.LexRange(text, offset, value.Length, problems).ToList();
             }
             else
             {
-                var map = ScalarPositions.Map(text, whole, value, scalar.Style == ScalarStyle.DoubleQuoted);
+                var map = ScalarPositions.Map(text, whole, value, quoted && text[whole.Start] == '"');
                 read = language.LexRange(value, 0, value.Length, problems)
                     .Select(t => language.Moved(t, ScalarPositions.Move(language.SpanOf(t), map, whole.Start), ScalarPositions.Move(language.ExtentOf(t), map, whole.Start)))
                     .ToList();
@@ -237,7 +248,7 @@ namespace MiniDsl.Yaml
                 read[read.Count - 1] = language.Moved(last, language.SpanOf(last), YamlSpan.FromBounds(language.ExtentOf(last).Start, whole.End));
             }
 
-            tokens.AddRange(read);
+            return read;
         }
     }
 

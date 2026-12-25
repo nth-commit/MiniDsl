@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using static YamlCalc.CalcParser;
 
 namespace YamlCalc
 {
@@ -8,14 +9,6 @@ namespace YamlCalc
     public enum ValueType
     {
         Number,
-        Text,
-    }
-
-    /// <summary>The type a param declares. An integer is a number with no fraction.</summary>
-    public enum ParamType
-    {
-        Number,
-        Integer,
         Text,
     }
 

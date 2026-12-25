@@ -49,22 +49,22 @@ namespace MiniDsl.Yaml
         public object? Detail { get; }
     }
 
-    /// <summary>The tokens YamlLexer makes for the YAML's structure, which a grammar names as terminals.</summary>
+    /// <summary>The tokens YamlLexer makes for the YAML's structure, beside its scalars'.</summary>
     public enum YamlLayout
     {
-        /// <summary>Between two entries of a mapping, or two items of a sequence: the grammar's NEWLINE.</summary>
+        /// <summary>Between two entries of a mapping, or two items of a sequence: NEWLINE.</summary>
         Newline,
 
-        /// <summary>A mapping or a sequence inside another starts: the grammar's INDENT.</summary>
+        /// <summary>A mapping or a sequence inside another starts: INDENT.</summary>
         Indent,
 
-        /// <summary>A mapping or a sequence inside another ends: the grammar's DEDENT.</summary>
+        /// <summary>A mapping or a sequence inside another ends: DEDENT.</summary>
         Dedent,
 
-        /// <summary>A mapping's key starts, keyword or not: the grammar's KEY, when it lists one.</summary>
+        /// <summary>A mapping's key starts: KEY.</summary>
         Key,
 
-        /// <summary>Something YamlLexer reported, which matches nothing in the grammar, so the parser reports nothing more for it.</summary>
+        /// <summary>Something YamlLexer reported, which matches nothing, so the parser reports nothing more for it.</summary>
         Error,
 
         /// <summary>The end of the YAML. The tokens end with one.</summary>

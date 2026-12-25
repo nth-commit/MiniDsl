@@ -13,20 +13,16 @@ namespace YamlCalc
     /// expression reads the params and lets it uses with <c>binding.Read</c>, so each binds once.
     /// A let can use any param, and the lets above it; a print can use any param or let.
     /// </summary>
-    [GeneratedCompiler(typeof(CalcParser), Binds = typeof(BoundNode), Context = typeof(Names), BindingUnits = new[] { "Calc", "Param", "Let" })]
+    [GeneratedCompiler(typeof(CalcParser), Binds = typeof(BoundNode), Context = typeof(Names), BindingUnits = new[] { "Calc", "ParamEntry", "LetEntry" })]
     public static partial class CalcCompiler
     {
-        private static readonly string[] SectionKeys = { "params", "let", "print" };
-        private static readonly string[] ParamKeys = { "type", "default" };
-        private static readonly string[] Types = { "number", "integer", "text" };
-
         private static partial Names Prepare(CalcSyntax root) => Names.Of(root);
 
         private static partial Bound<BoundNode> Process(BindingUnit unit, Binding binding) => unit switch
         {
             CalcSyntax calc => Calc(calc, binding).Select(bound => (BoundNode)bound),
-            ParamSyntax param => Param(param).Select(bound => (BoundNode)bound),
-            LetSyntax let => Let(let, binding).Select(bound => (BoundNode)bound),
+            ParamEntrySyntax param => Param(param).Select(bound => (BoundNode)bound),
+            LetEntrySyntax let => Let(let, binding).Select(bound => (BoundNode)bound),
         };
 
         private static Bound<BoundCalc> Calc(CalcSyntax calc, Binding binding)
@@ -35,90 +31,47 @@ namespace YamlCalc
             var parameters = Bound.All(names.Params, param => binding.Read<BoundParam>(param));
             var lets = Bound.All(names.Lets, let => binding.Read<BoundLet>(let));
             var prints = Bound.All(
-                calc.Sections.SelectMany(s => s.Choice is PrintsSectionSyntax p ? p.Prints : Enumerable.Empty<PrintSyntax>()),
-                print => Expression(print.Expression?.Choice, new Scope(names, int.MaxValue), binding)
+                calc.Print,
+                print => Expression(print.Choice, new Scope(names, int.MaxValue), binding)
                     .Select(value => new BoundPrint(print.Node.Span.Start, print.Node.Span.Length, value)));
-            var unknown = Unknowns(calc.Sections.Select(s => s.Choice is UnknownSyntax u ? u : null), "section", SectionKeys);
 
             // The parts are independent: Zip keeps the errors of each.
             return parameters
                 .Zip(lets, (p, l) => (Params: p, Lets: l))
-                .Zip(prints, (parts, p) => new BoundCalc(parts.Params.ToImmutableArray(), parts.Lets.ToImmutableArray(), p.ToImmutableArray()))
-                .Zip(unknown, (c, _) => c);
+                .Zip(prints, (parts, p) => new BoundCalc(parts.Params.ToImmutableArray(), parts.Lets.ToImmutableArray(), p.ToImmutableArray()));
         }
 
-        /// <summary>A param: its type, which it must have, and its default, which must be of that type.</summary>
-        private static Bound<BoundParam> Param(ParamSyntax param)
-        {
-            var keys = param.ParamKeys.Select(k => k.Choice).ToList();
-            var typeKey = keys.Select(k => k is TypeParamKeySyntax t ? t : null).FirstOrDefault(t => t != null);
-            var type = typeKey?.Name is { } typeName
-                ? typeName.Text switch
-                {
-                    "number" => Bound<ParamType>.Of(ParamType.Number),
-                    "integer" => Bound<ParamType>.Of(ParamType.Integer),
-                    "text" => Bound<ParamType>.Of(ParamType.Text),
-                    _ => Bound<ParamType>.Error(typeName.Span, $"Unknown type '{typeName.Text}'" + Suggest(typeName.Text, Types)),
-                }
-                : typeKey != null ? Bound<ParamType>.Failed
-                : Bound<ParamType>.Error(param.Name?.Span ?? param.Node.Span, $"'{param.Name?.Text}' needs a type: number, integer or text");
-            var unknown = Unknowns(keys.Select(k => k is UnknownSyntax u ? u : null), "key", ParamKeys);
-            var defaultKey = keys.Select(k => k is DefaultParamKeySyntax d ? d : null).FirstOrDefault(d => d != null);
-            return
-                from name in Bound.From(param.Name?.Text)
-                from t in type
-                from value in defaultKey is null ? Bound<Given>.Of(new Given(null)) : Default(defaultKey.Default, t).Select(v => new Given(v))
-                from _ in unknown
-                select new BoundParam(name, t, value.Value);
-        }
+        /// <summary>A param: its type, which the schema says it must have, and its default, which must be of that type.</summary>
+        private static Bound<BoundParam> Param(ParamEntrySyntax param) =>
+            from name in Bound.From(param.Name?.Text)
+            from type in Bound.From(param.Value?.Type?.Value)
+            from value in param.Value?.Default is { } given ? Default(given, type).Select(v => new Given(v)) : Bound<Given>.Of(new Given(null))
+            select new BoundParam(name, type, value.Value);
 
-        /// <summary>A default of the param's type: a number for a number, a whole number for an integer, and a name or text for text.</summary>
-        private static Bound<object> Default(DefaultSyntax? value, ParamType type)
+        /// <summary>
+        /// A default of the param's type: a number for a number, a whole number for an integer, and
+        /// anything for text. The schema can't check one key's value against another's.
+        /// </summary>
+        private static Bound<object> Default(ScalarToken value, ParamType type)
         {
-            if (value is null)
-            {
-                return Bound<object>.Failed;
-            }
-
-            var choice = value.Choice;
             if (type == ParamType.Text)
             {
-                return choice switch
-                {
-                    TextToken text => Bound<object>.Of(Unquote(text.Text)),
-                    NameToken name => Bound<object>.Of(name.Text),
-                    NumberToken number => Bound<object>.Error(value.Node.Span, $"'{number.Text}' isn't text; quote it, as '{number.Text}'"),
-                    _ => Bound<object>.Failed,
-                };
+                return Bound<object>.Of(value.Text);
             }
 
-            var article = type == ParamType.Integer ? "an integer" : "a number";
-            if (choice is NumberToken whole && (type == ParamType.Number || !whole.Text.Contains('.')))
-            {
-                return Bound<object>.Of(double.Parse(whole.Text, CultureInfo.InvariantCulture));
-            }
-
-            var shown = choice switch
-            {
-                NumberToken number => number.Text,
-                NameToken name => name.Text,
-                TextToken text => text.Text,
-                _ => null,
-            };
-            return shown is null ? Bound<object>.Failed : Bound<object>.Error(value.Node.Span, $"'{shown}' isn't {article}");
+            return double.TryParse(value.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                && double.IsFinite(number)
+                && (type == ParamType.Number || number == Math.Floor(number))
+                ? Bound<object>.Of(number)
+                : Bound<object>.Error(value.Span, $"'{value.Text}' isn't {(type == ParamType.Integer ? "an integer" : "a number")}");
         }
 
         // A let's own name isn't in its scope, so a let can't use itself. `let` is a keyword in a
         // query, so the parameter is `assignment`.
-        private static Bound<BoundLet> Let(LetSyntax assignment, Binding binding) =>
+        private static Bound<BoundLet> Let(LetEntrySyntax assignment, Binding binding) =>
             from name in Bound.From(assignment.Name?.Text)
-            from value in Expression(assignment.Expression?.Choice, new Scope(binding.Context, assignment.Node.Span.Start), binding)
+            from value in Expression(assignment.Value?.Choice, new Scope(binding.Context, assignment.Node.Span.Start), binding)
             select new BoundLet(name, value);
-
-        /// <summary>Each unknown key: an error with the key it is closest to.</summary>
-        private static Bound<bool> Unknowns(IEnumerable<UnknownSyntax?> keys, string what, string[] known) =>
-            Bound.All(keys.OfType<UnknownSyntax>().Where(k => k.Name != null), key => Bound<bool>.Error(key.Name!.Span, $"Unknown {what} '{key.Name.Text}'" + Suggest(key.Name.Text, known)))
-                .Select(_ => true);
 
         // An expression the parser stopped before is null: it fails, and the parser reported it.
         private static Bound<BoundExpression> Expression(ExpressionChoice? expression, Scope scope, Binding binding) => expression switch
@@ -242,7 +195,7 @@ namespace YamlCalc
         /// <summary>". Did you mean 'x'?", for the name <paramref name="text"/> is closest to, if one is a letter or two away; or nothing.</summary>
         private static string Suggest(string text, IEnumerable<string> names)
         {
-            var closest = names.Where(n => n != text).OrderBy(n => Distance(text, n)).FirstOrDefault();
+            var closest = names.Where(n => n != text).OrderBy(n => Distance(text, n)).ThenBy(n => n, StringComparer.Ordinal).FirstOrDefault();
             return closest != null && Distance(text, closest) <= 2 ? $". Did you mean '{closest}'?" : "";
         }
 
@@ -273,30 +226,28 @@ namespace YamlCalc
     /// <summary>The calculation's params and lets, found before anything binds.</summary>
     public sealed class Names
     {
-        private Names(ImmutableArray<ParamSyntax> parameters, ImmutableArray<LetSyntax> lets)
+        private Names(ImmutableArray<ParamEntrySyntax> parameters, ImmutableArray<LetEntrySyntax> lets)
         {
             Params = parameters;
             Lets = lets;
         }
 
         /// <summary>Every param, in the order of the text.</summary>
-        public ImmutableArray<ParamSyntax> Params { get; }
+        public ImmutableArray<ParamEntrySyntax> Params { get; }
 
         /// <summary>Every let, in the order of the text.</summary>
-        public ImmutableArray<LetSyntax> Lets { get; }
+        public ImmutableArray<LetEntrySyntax> Lets { get; }
 
-        public static Names Of(CalcSyntax calc) => new Names(
-            calc.Sections.SelectMany(s => s.Choice is ParamsSectionSyntax p ? p.Params : Enumerable.Empty<ParamSyntax>()).ToImmutableArray(),
-            calc.Sections.SelectMany(s => s.Choice is LetsSectionSyntax l ? l.Lets : Enumerable.Empty<LetSyntax>()).ToImmutableArray());
+        public static Names Of(CalcSyntax calc) => new Names(calc.Params.ToImmutableArray(), calc.Let.ToImmutableArray());
     }
 
     /// <summary>What an expression at <see cref="At"/> sees: every param, and the lets above it.</summary>
     public sealed record Scope(Names Names, int At)
     {
-        public ParamSyntax? Param(string name) => Names.Params.FirstOrDefault(p => p.Name?.Text == name);
+        public ParamEntrySyntax? Param(string name) => Names.Params.FirstOrDefault(p => p.Name?.Text == name);
 
         /// <summary>The last let named <paramref name="name"/> above <see cref="At"/>, if there is one.</summary>
-        public LetSyntax? Let(string name) => Names.Lets.LastOrDefault(l => l.Name?.Text == name && l.Node.Span.Start < At);
+        public LetEntrySyntax? Let(string name) => Names.Lets.LastOrDefault(l => l.Name?.Text == name && l.Node.Span.Start < At);
 
         public bool IsDefinedBelow(string name) => Names.Lets.Any(l => l.Name?.Text == name && l.Node.Span.Start >= At);
 

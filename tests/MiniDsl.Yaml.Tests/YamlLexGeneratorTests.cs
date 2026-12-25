@@ -15,16 +15,25 @@ namespace MiniDsl.Yaml.Tests
     /// </summary>
     public class YamlLexGeneratorTests
     {
+        private const string Schema = """
+            {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "items": { "type": "object", "additionalProperties": { "$ebnf": "Price" } }
+              },
+              "additionalProperties": false
+            }
+            """;
+
         private const string Grammar = """
-            Shop  ::= Entry ( NEWLINE Entry )*
-            Entry ::= 'name' Word | 'items' INDENT Item ( NEWLINE Item )* DEDENT
-            Item  ::= Word Number
+            Price  ::= Number Word?
 
             Word   ::= [a-z]+
             Number ::= [0-9]+
             """;
 
-        /// <summary>A lexer of the grammar, with Show, which gives the tokens Lex reads and the problems it reports.</summary>
+        /// <summary>A lexer of the schema, with Show, which gives the tokens Lex reads, the first number's LexScalar, and the problems.</summary>
         private const string Lexer = """
             using System.Linq;
             using MiniDsl;
@@ -38,7 +47,9 @@ namespace MiniDsl.Yaml.Tests
                     public static string Show(string text)
                     {
                         var problems = new Problems();
-                        var tokens = Lex(text, problems).Select(t => t.Extent == t.Span ? $"{t.Kind} '{t.Text.Replace("\n", "\\n")}' {t.Span.Start}" : $"{t.Kind} '{t.Text}' {t.Span.Start} in {t.Extent}");
+                        var lexed = Lex(text, problems);
+                        var read = lexed.Where(t => char.IsDigit(t.Text.FirstOrDefault())).Take(1).SelectMany(t => LexScalar(text, t, problems));
+                        var tokens = lexed.Concat(read).Select(t => t.Extent == t.Span ? $"{t.Kind} '{t.Text.Replace("\n", "\\n")}' {t.Span.Start}" : $"{t.Kind} '{t.Text}' {t.Span.Start} in {t.Extent}");
                         return string.Join(" | ", tokens.Concat(problems.Reported.Select(p => $"{p.Span.Start}: {p.Message}")));
                     }
 
@@ -61,8 +72,8 @@ namespace MiniDsl.Yaml.Tests
             var (compilation, diagnostics) = Generate();
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             Assert.Equal(
-                "Keyword 'name' 0 | Word 'shop' 7 in [6..12) | Newline '\\n' 13 | Keyword 'items' 13 | Indent '' 22 | Word 'apples' 22 | Number '3' 30 | Dedent '' 32 | EndOfFile '' 32",
-                Invoke(compilation, "name: 'shop'\nitems:\n  apples: 3\n"));
+                "KEY '' 0 | Scalar 'name' 0 | Scalar 'shop' 7 in [6..12) | Newline '\\n' 13 | KEY '' 13 | Scalar 'items' 13 | Indent '' 22 | KEY '' 22 | Scalar 'apples' 22 | Scalar '3 kg' 31 in [30..36) | Dedent '' 37 | EndOfFile '' 37 | Number '3' 31 in [30..32) | Word 'kg' 33 in [33..36)",
+                Invoke(compilation, "name: 'shop'\nitems:\n  apples: '3 kg'\n"));
         }
 
         [Fact]
@@ -70,18 +81,18 @@ namespace MiniDsl.Yaml.Tests
         {
             var (compilation, _) = Generate();
             Assert.Equal(
-                "Keyword 'name' 0 | Word 'shop' 6 | Newline '\\n' 11 | Keyword 'items' 11 | Indent '' 20 | Word 'ab' 20 | Number '3' 24 | Error '%' 25 | Dedent '' 27 | EndOfFile '' 27 | 25: Can't read '%'",
-                Invoke(compilation, "name: shop\nitems:\n  ab: 3%\n"));
+                "KEY '' 0 | Scalar 'items' 0 | Indent '' 9 | KEY '' 9 | Scalar 'ab' 9 | Scalar '3%' 13 | Dedent '' 16 | EndOfFile '' 16 | Number '3' 13 | Error '%' 14 | 14: Can't read '%'",
+                Invoke(compilation, "items:\n  ab: 3%\n"));
         }
 
         [Fact]
         public void Reads_extra_terminals_from_constants()
         {
             var (compilation, diagnostics) = Generate(
-                "[GeneratedYamlLexer(\"shop.ebnf\", ExtraTerminals = new[] { ShopLexer.Word, \"Number\" })]",
+                "[GeneratedYamlLexer(\"shop.schema.json\", Ebnf = \"shop.ebnf\", ExtraTerminals = new[] { ShopLexer.Word, \"Number\" })]",
                 "private const string Word = \"Word\";");
             Assert.Empty(diagnostics.Select(d => d.ToString()));
-            Assert.StartsWith("Keyword 'name' 0 | Word 'shop' 6", Invoke(compilation, "name: shop\n"));
+            Assert.StartsWith("KEY '' 0 | Scalar 'name' 0 | Scalar 'shop' 6", Invoke(compilation, "name: shop\n"));
         }
 
         [Fact]
@@ -112,9 +123,9 @@ namespace MiniDsl.Yaml.Tests
             }
         }
 
-        private const string Yaml = "[GeneratedYamlLexer(\"shop.ebnf\", ExtraTerminals = new[] { \"Word\", \"Number\" })]";
+        private const string Yaml = "[GeneratedYamlLexer(\"shop.schema.json\", Ebnf = \"shop.ebnf\", ExtraTerminals = new[] { \"Word\", \"Number\" })]";
 
-        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string attributes = Yaml, string lex = "", string grammar = Grammar)
+        private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string attributes = Yaml, string lex = "")
         {
             var parse = new CSharpParseOptions(LanguageVersion.Preview);
             Compilation compilation = CSharpCompilation.Create(
@@ -122,7 +133,7 @@ namespace MiniDsl.Yaml.Tests
                 new[] { CSharpSyntaxTree.ParseText(Lexer.Replace("ATTRIBUTES", attributes).Replace("LEX", lex), parse) },
                 References,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-            CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator(), new MiniDsl.Yaml.Generator.YamlLexGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.ebnf", grammar)), parse)
+            CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator(), new MiniDsl.Yaml.Generator.YamlLexGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.schema.json", Schema), new Text("/demo/shop.ebnf", Grammar)), parse)
                 .RunGeneratorsAndUpdateCompilation(compilation, out compilation, out var diagnostics);
             return (compilation, diagnostics);
         }

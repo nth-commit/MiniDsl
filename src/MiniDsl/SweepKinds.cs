@@ -18,12 +18,20 @@ namespace MiniDsl
             ImmutableHashSet<string> units,
             GrammarFile file,
             ImmutableArray<string> productions,
-            IReadOnlyDictionary<string, LineTargets> lines)
+            IReadOnlyDictionary<string, LineTargets> lines,
+            ImmutableDictionary<string, ImmutableHashSet<string>>? schema)
         {
             var references = productions.ToImmutableDictionary(
                 p => p,
                 p => Ebnf.References(file.Productions[p]).Intersect(productions),
                 StringComparer.Ordinal);
+            if (schema != null)
+            {
+                // The schema's nodes hold each other, and the productions of their scalars.
+                references = references.AddRange(schema);
+                productions = productions.AddRange(schema.Keys);
+            }
+
             var onLines = lines.Values.SelectMany(l => l.Targets).ToImmutableHashSet(StringComparer.Ordinal);
             var withLines = lines.Where(l => l.Value.Targets.Length > 0).Select(l => l.Key).ToImmutableHashSet(StringComparer.Ordinal);
 

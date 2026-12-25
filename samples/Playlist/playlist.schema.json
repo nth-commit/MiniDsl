@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Playlist",
+  "description": "A playlist: where its tracks come from, and what it shows of them.",
+  "type": "object",
+  "properties": {
+    "from": {
+      "title": "Origin",
+      "description": "A saved playlist's name, or a playlist written here in full. Without one, the whole library.",
+      "anyOf": [{ "type": "string" }, { "$ref": "#" }]
+    },
+    "added": { "$ref": "#/$defs/Period", "description": "When the tracks were added." },
+    "show": {
+      "type": "object",
+      "propertyNames": { "$ebnf": "Name" },
+      "additionalProperties": { "title": "Show", "$ref": "#/$defs/Shown" }
+    },
+    "sort": { "type": "array", "items": { "$ref": "#/$defs/Sort" } }
+  },
+  "required": ["show"],
+  "additionalProperties": false,
+  "$defs": {
+    "Shown": { "anyOf": [{ "type": ["string", "number"], "$ebnf": "Expression" }, { "$ref": "#/$defs/Bucket" }] },
+    "Bucket": {
+      "type": "object",
+      "properties": { "field": { "type": "string" }, "by": { "$ref": "#/$defs/Unit" } },
+      "required": ["field", "by"],
+      "additionalProperties": false
+    },
+    "Sort": { "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/SortKey" }] },
+    "SortKey": {
+      "type": "object",
+      "properties": { "field": { "type": "string" }, "direction": { "title": "Direction", "enum": ["asc", "desc"] } },
+      "required": ["field"],
+      "additionalProperties": false
+    },
+    "Period": { "anyOf": [{ "$ref": "#/$defs/DateRange" }, { "$ref": "#/$defs/FieldRange" }] },
+    "FieldRange": {
+      "type": "object",
+      "properties": { "field": { "type": "string" }, "within": { "$ref": "#/$defs/DateRange" } },
+      "required": ["field", "within"],
+      "additionalProperties": false
+    },
+    "DateRange": {
+      "anyOf": [
+        { "$ref": "#/$defs/CurrentUnit" },
+        { "$ref": "#/$defs/PastUnits" },
+        { "$ref": "#/$defs/ComingUnits" },
+        { "$ref": "#/$defs/Variable" },
+        { "$ref": "#/$defs/Dates" }
+      ]
+    },
+    "CurrentUnit": {
+      "type": "object",
+      "properties": { "current": { "$ref": "#/$defs/Unit" } },
+      "required": ["current"],
+      "additionalProperties": false
+    },
+    "PastUnits": {
+      "type": "object",
+      "properties": { "past": { "type": "integer", "minimum": 1 }, "unit": { "$ref": "#/$defs/Unit" } },
+      "required": ["past", "unit"],
+      "additionalProperties": false
+    },
+    "ComingUnits": {
+      "type": "object",
+      "properties": { "coming": { "type": "integer", "minimum": 1 }, "unit": { "$ref": "#/$defs/Unit" } },
+      "required": ["coming", "unit"],
+      "additionalProperties": false
+    },
+    "Dates": {
+      "type": "object",
+      "properties": { "start": { "type": "string" }, "end": { "type": "string" } },
+      "required": ["start", "end"],
+      "additionalProperties": false
+    },
+    "Unit": { "enum": ["day", "week", "month"] },
+    "Variable": { "description": "A range the listener sets.", "type": "string", "pattern": "^\\$[a-z]+$" }
+  }
+}

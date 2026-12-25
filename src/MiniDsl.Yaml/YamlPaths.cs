@@ -22,6 +22,9 @@ namespace MiniDsl.Yaml
         public static string At(string text, int offset)
         {
             var open = new List<Frame>();
+
+            // An empty value at the offset, with only the ends of its collections after it there, is the node.
+            string? empty = null;
             try
             {
                 var parser = Parser.CreateParser(new StringReader(text));
@@ -31,6 +34,11 @@ namespace MiniDsl.Yaml
                     if (current.Start.Index > offset)
                     {
                         break;
+                    }
+
+                    if (current is Scalar or MappingStart or SequenceStart or AnchorAlias)
+                    {
+                        empty = null;
                     }
 
                     switch (current)
@@ -48,6 +56,7 @@ namespace MiniDsl.Yaml
                             break;
                         case Scalar scalar:
                             Node(open, scalar.Value);
+                            empty = scalar.Value.Length == 0 && scalar.Start.Index == offset && scalar.End.Index == offset ? Path(open) : null;
                             break;
                         case AnchorAlias:
                             Node(open, "?");
@@ -59,6 +68,12 @@ namespace MiniDsl.Yaml
             {
             }
 
+            return empty ?? Path(open);
+        }
+
+        /// <summary>The path of the last node read, to the first of <paramref name="open"/> with none.</summary>
+        private static string Path(List<Frame> open)
+        {
             var path = new StringBuilder();
             foreach (var frame in open)
             {
@@ -79,45 +94,14 @@ namespace MiniDsl.Yaml
             return path.ToString();
         }
 
-        /// <summary>
-        /// The key of a mapping that starts at <paramref name="offset"/> in <paramref name="text"/>,
-        /// after any spaces and a sequence's <c>- </c>, as an error at a key gives its place. Null
-        /// when no key starts there.
-        /// </summary>
-        public static string? KeyAt(string text, int offset) => EntryAt(text, offset)?.Key.Name;
-
-        /// <summary>
-        /// The keys <paramref name="text"/> gives the mapping at <paramref name="mappingPath"/>, such
-        /// as <c>steps[1].join</c>, in order; empty when there is no mapping there.
-        /// </summary>
-        public static IReadOnlyList<string> Keys(string text, string mappingPath) =>
-            Mappings(text).FirstOrDefault(m => m.Path == mappingPath)?.Keys.Select(k => k.Name).ToList() ?? new List<string>();
-
-        /// <summary>The key that starts at <paramref name="offset"/>, after spaces and a sequence's <c>- </c>, with its mapping.</summary>
+        /// <summary>The key that starts at <paramref name="offset"/>, with its mapping; null when none does.</summary>
         internal static (YamlMapping Mapping, YamlKey Key)? EntryAt(string text, int offset)
         {
-            var at = Math.Max(0, Math.Min(offset, text.Length));
-            while (true)
-            {
-                while (at < text.Length && (text[at] == ' ' || text[at] == '\t'))
-                {
-                    at++;
-                }
-
-                if (at + 1 < text.Length && text[at] == '-' && (text[at + 1] == ' ' || text[at + 1] == '\t'))
-                {
-                    at++;
-                    continue;
-                }
-
-                break;
-            }
-
             foreach (var mapping in Mappings(text))
             {
                 foreach (var key in mapping.Keys)
                 {
-                    if (key.Span.Start == at)
+                    if (key.Span.Start == offset)
                     {
                         return (mapping, key);
                     }
@@ -131,7 +115,7 @@ namespace MiniDsl.Yaml
         /// Each mapping of <paramref name="text"/>, in order, with its path and its scalar keys. A
         /// text with an error in its YAML gives the mappings before the error.
         /// </summary>
-        internal static List<YamlMapping> Mappings(string text)
+        private static List<YamlMapping> Mappings(string text)
         {
             var mappings = new List<YamlMapping>();
             var open = new List<Frame>();
@@ -148,7 +132,7 @@ namespace MiniDsl.Yaml
                             var frame = new Frame(current is MappingStart);
                             if (frame.IsMapping)
                             {
-                                frame.Mapping = new YamlMapping(PathOf(open), current.Start.Index);
+                                frame.Mapping = new YamlMapping(PathOf(open));
                                 mappings.Add(frame.Mapping);
                             }
 
@@ -157,11 +141,6 @@ namespace MiniDsl.Yaml
                         case MappingEnd or SequenceEnd:
                             if (open.Count > 0)
                             {
-                                if (open[open.Count - 1].Mapping is { } ended)
-                                {
-                                    ended.End = current.End.Index;
-                                }
-
                                 open.RemoveAt(open.Count - 1);
                             }
 
@@ -237,21 +216,12 @@ namespace MiniDsl.Yaml
         }
     }
 
-    /// <summary>A mapping of a YAML text: its path, where it is, and its keys in order.</summary>
+    /// <summary>A mapping of a YAML text: its path, and its keys in order.</summary>
     internal sealed class YamlMapping
     {
-        public YamlMapping(string path, int start)
-        {
-            Path = path;
-            Start = start;
-            End = start;
-        }
+        public YamlMapping(string path) => Path = path;
 
         public string Path { get; }
-
-        public int Start { get; }
-
-        public int End { get; set; }
 
         public List<YamlKey> Keys { get; } = new List<YamlKey>();
     }

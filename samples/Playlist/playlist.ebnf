@@ -1,0 +1,13 @@
+/*
+ * What a computed field of a playlist holds: the scalar branch of an anyOf in playlist.schema.json.
+ * It is the same as YamlCalc's expression grammar.
+ */
+Expression ::= Product ( ( '+' | '-' ) Product )*
+Product    ::= Unary ( ( '*' | '/' ) Unary )*
+Unary      ::= '-' Unary | Atom
+Atom       ::= Number | Text | Name Call? | '(' Expression ')'          /*= Group */
+Call       ::= '(' ( Expression ( ',' Expression )* )? ')'
+
+Name       ::= [A-Za-z_] [A-Za-z_0-9]*
+Number     ::= [0-9]+ ( '.' [0-9]+ )?
+Text       ::= "'" [^']* "'"

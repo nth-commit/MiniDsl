@@ -144,7 +144,7 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// Keys as a YAML mapping reads them: a key the grammar knows, or any other word, which
+        /// Entries a line each: a key the grammar knows, or any other word, which
         /// Unknown reads so a binder can say so. A key's value is words, keywords too.
         /// </summary>
         private const string Mapping = """

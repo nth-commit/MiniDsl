@@ -50,7 +50,7 @@ namespace Demo
         }
 
         /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result.</summary>
-        public static Compilation<global::Demo.Calc.FileSyntax> Compile(string text) => Compile<global::Demo.Calc.FileSyntax>(text, (root, _) => root, (root, problems) => Check(text, root, problems));
+        public static Compilation<global::Demo.Calc.FileSyntax> Compile(string text) => Compile<global::Demo.Calc.FileSyntax>(text, (root, _) => root, (syntax, problems) => Check(text, syntax, problems));
 
         /// <summary>
         /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -61,7 +61,7 @@ namespace Demo
 
         /// <summary>
         /// Checks <paramref name="text"/> for what its grammar doesn't, after it parses and before
-        /// anything binds, such as MiniDsl.Yaml's keys. Its problems are at the semantic stage,
+        /// anything binds, such as the order of its lines. Its problems are at the semantic stage,
         /// unless it reports them at another, and it can replace a problem the lexer or the parser
         /// reported with one that says more. Implement it, as <c>static partial void Check</c>,
         /// to have it run.

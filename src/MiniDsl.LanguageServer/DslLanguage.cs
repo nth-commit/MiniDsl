@@ -26,11 +26,11 @@ namespace MiniDsl.LanguageServer
 
         /// <summary>
         /// Compiles a whole document as its file name says, for a language whose parser has more than
-        /// one start: the start is the one whose ending the name has. Null for a language with one.
+        /// one root: the root is the one whose ending the name has. Null for a language with one.
         /// </summary>
         public Func<string, string, DocumentAnalysis>? AnalyzeFile { get; init; }
 
-        /// <summary>The generated <c>ExpectedAt(text, offset, fileName)</c>, as <see cref="ExpectedAt"/>, for the start the file name says; null with one start.</summary>
+        /// <summary>The generated <c>ExpectedAt(text, offset, fileName)</c>, as <see cref="ExpectedAt"/>, for the root the file name says; null with one root.</summary>
         public Func<string, int, string, IReadOnlyList<string>>? ExpectedAtFile { get; init; }
 
         /// <summary>The productions whose nodes are document symbols: <c>[GeneratedCompiler]</c>'s <c>BindingUnits</c>.</summary>

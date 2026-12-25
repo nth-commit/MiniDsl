@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Playlist, a language written schema-first: playlist.schema.json gives the YAML's structure, with
+    anyOf where a value takes one of several forms, and playlist.ebnf its expressions. The generators
+    write the lexer, parser and compiler from the two.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Playlists</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <AdditionalFiles Include="playlist.schema.json" />
+    <AdditionalFiles Include="playlist.ebnf" />
+    <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
+    <ProjectReference Include="../../src/MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

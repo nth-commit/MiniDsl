@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    YAML for a MiniDsl language: SharpYaml reads the YAML, and YamlLexer gives its structure as
-    the tokens of an indented language, with each scalar read by the language's own LexRange.
+    YAML for a MiniDsl language: SharpYaml reads the YAML, and YamlLexer gives its structure and
+    its scalars as tokens, which a parser generated from a JSON Schema reads.
     For a lexer marked [GeneratedYamlLexer], the package's generator, MiniDsl.Yaml.Generator, writes Lex
-    over it, so the grammar describes the YAML's shape and the expressions in it.
+    over it. The schema describes the YAML's shape, and a grammar the expressions in it.
   -->
 
   <PropertyGroup>
@@ -17,7 +17,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>MiniDsl.Yaml</PackageId>
     <Authors>nth-commit</Authors>
-    <Description>YAML for a MiniDsl language. SharpYaml reads the YAML, and YamlLexer gives its mappings and sequences as indented blocks, its keys as the grammar's keywords, and its scalars as the tokens the language's LexRange reads, with positions in the YAML. A grammar then types the YAML's structure and the expressions its values hold.</Description>
+    <Description>YAML for a MiniDsl language. A JSON Schema types the YAML's structure, and a grammar the expressions its values hold. SharpYaml reads the YAML, and the generated parser gives one tree of both, with every error at its position in the YAML.</Description>
     <PackageTags>yaml;dsl;parser;lexer;minidsl</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

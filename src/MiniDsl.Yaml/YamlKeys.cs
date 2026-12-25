@@ -6,14 +6,13 @@ using System.Text.Json.Nodes;
 namespace MiniDsl.Yaml
 {
     /// <summary>
-    /// The keys a language's grammar allows at each mapping, from the generated
-    /// <c>Keys(start, hooks)</c> of a class marked [GeneratedYamlSchema]: what a key a mapping
-    /// doesn't have could have meant, and the mappings that break an [ExclusiveKeys] group.
-    /// Built for one kind of document; it holds no state but what its grammar gives.
+    /// The keys a language's schema allows at each mapping of one kind of document: what a key a
+    /// mapping doesn't have could have meant. The generated parser makes one, for the
+    /// <c>Facts</c> of its <c>UnknownKey</c>.
     /// </summary>
     public sealed class YamlKeys
     {
-        /// <summary>A recursive production is read this many times down one path.</summary>
+        /// <summary>A definition inside itself is read this many times down one path.</summary>
         private const int Recursion = 2;
 
         /// <summary>More places than this, all as close to a key, are too many to name.</summary>
@@ -30,84 +29,12 @@ namespace MiniDsl.Yaml
             _places = places;
         }
 
-        /// <summary>No grammar: a mapping's keys are only those a binder gives.</summary>
-        public static YamlKeys None { get; } = new YamlKeys(new YamlKeyPlace(), new Dictionary<string, IReadOnlyList<string>>());
-
         /// <summary>
-        /// The keys the grammar allows at the mapping at <paramref name="mappingPath"/>, such as
-        /// <c>steps[1].join</c>, or <c>""</c> for the top; null where the grammar has no mapping.
+        /// The key index of a schema of one document, as the generated parser writes it: <c>properties</c>,
+        /// <c>additionalProperties</c>, <c>items</c>, <c>anyOf</c>, the keys that go one at a time, and each
+        /// <c>$ref</c> to one of its <c>$defs</c>.
         /// </summary>
-        public IReadOnlyList<string>? Allowed(string mappingPath) => _root.Find(YamlKeyPath.Segments(mappingPath))?.Keys;
-
-        /// <summary>
-        /// The facts of a key its mapping doesn't have: the keys it has, the one it most likely
-        /// meant, and the other places the key is allowed.
-        /// </summary>
-        /// <param name="keyPath">The key's path, such as <c>steps[1].join.right.key</c>.</param>
-        /// <param name="present">The other keys the mapping's text has, which can rule out a place for the key.</param>
-        /// <param name="allowed">The mapping's keys, where the language knows them better than the grammar; null for <see cref="Allowed"/>.</param>
-        public UnknownName Unknown(string keyPath, IReadOnlyList<string> present, IReadOnlyList<string>? allowed = null)
-        {
-            var segments = YamlKeyPath.Segments(keyPath);
-            var name = segments.Count == 0 ? keyPath : segments[segments.Count - 1];
-            var mapping = segments.Take(segments.Count - 1).ToList();
-            return UnknownName.Of(name, allowed ?? _root.Find(mapping)?.Keys, Elsewhere(name, mapping, present));
-        }
-
-        /// <summary>
-        /// The key that starts at <paramref name="offset"/> in <paramref name="text"/>, after any
-        /// spaces and a sequence's <c>- </c>, as a syntax error at a key gives it, when its mapping
-        /// doesn't allow it: its path, the other keys its mapping has, and the facts
-        /// <see cref="Unknown"/> gives. Null when no key starts there, or the grammar allows it there.
-        /// </summary>
-        /// <param name="syntax">What the syntax error's reporter knows, such as the parser's <c>Diagnostic</c>, which the result keeps.</param>
-        public YamlError.UnknownKey? UnknownKeyAt(string text, int offset, object? syntax = null)
-        {
-            if (YamlPaths.EntryAt(text, offset) is not { } entry || Allowed(entry.Mapping.Path) is { } allowed && allowed.Contains(entry.Key.Name))
-            {
-                return null;
-            }
-
-            var present = entry.Mapping.Keys.Where(k => k.Span != entry.Key.Span).Select(k => k.Name).ToList();
-            var path = entry.Mapping.Path.Length == 0 ? entry.Key.Name : entry.Mapping.Path + "." + entry.Key.Name;
-            return new YamlError.UnknownKey(path, present, Unknown(path, present), syntax);
-        }
-
-        /// <summary>
-        /// The mappings of <paramref name="text"/> that break an exclusive group of their place: one
-        /// with two or more of the group's keys, and one with none of a required group's. In the
-        /// text's order. These are facts about a document whose YAML reads, whatever its syntax.
-        /// </summary>
-        public IReadOnlyList<YamlError.KeyGroup> Check(string text)
-        {
-            var problems = new List<YamlError.KeyGroup>();
-            foreach (var mapping in YamlPaths.Mappings(text))
-            {
-                if (_root.Find(YamlKeyPath.Segments(mapping.Path)) is not { Groups.Count: > 0 } place)
-                {
-                    continue;
-                }
-
-                foreach (var group in place.Groups)
-                {
-                    // A key the mapping repeats is the lexer's error, and counts once here.
-                    var present = mapping.Keys.Where(k => group.Keys.Contains(k.Name)).GroupBy(k => k.Name).Select(g => g.First()).ToList();
-                    if (present.Count > 1)
-                    {
-                        problems.Add(new YamlError.TooManyKeys(mapping.Path, group.Keys, present.Select(k => k.Name).ToList(), present[1].Span));
-                    }
-                    else if (present.Count == 0 && group.Required)
-                    {
-                        problems.Add(new YamlError.MissingKey(mapping.Path, group.Keys, YamlSpan.FromBounds(mapping.Start, Math.Max(mapping.Start, mapping.End))));
-                    }
-                }
-            }
-
-            return problems;
-        }
-
-        /// <summary>The key index of a schema the grammar's shape gives, as YamlSchemaWriter.Keys writes it.</summary>
-        internal static YamlKeys Of(JsonObject schema)
+        public static YamlKeys Of(JsonObject schema)
         {
             var root = new YamlKeyPlace();
             var places = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -116,8 +43,25 @@ namespace MiniDsl.Yaml
         }
 
         /// <summary>
+        /// The facts of <paramref name="name"/>, the key that starts at <paramref name="offset"/> in
+        /// <paramref name="text"/>, whose mapping can't have it: the keys the mapping can have,
+        /// <paramref name="allowed"/>, the one it most likely meant, and the other places it is allowed.
+        /// </summary>
+        public UnknownName UnknownAt(string text, int offset, string name, IReadOnlyList<string> allowed)
+        {
+            if (YamlPaths.EntryAt(text, offset) is not { } entry)
+            {
+                return UnknownName.Of(name, allowed);
+            }
+
+            // The mapping's other keys can rule out a place for this one.
+            var present = entry.Mapping.Keys.Where(k => k.Span != entry.Key.Span).Select(k => k.Name).ToList();
+            return UnknownName.Of(name, allowed, Elsewhere(name, YamlKeyPath.Segments(entry.Mapping.Path), present));
+        }
+
+        /// <summary>
         /// The places closest to <paramref name="mapping"/> where <paramref name="name"/> is a key,
-        /// by how much of its path they share. Null when the grammar allows it nowhere; empty when
+        /// by how much of its path they share. Null when the schema allows it nowhere; empty when
         /// there are too many to name, or the only place is the mapping itself.
         /// </summary>
         private IReadOnlyList<NamePlace>? Elsewhere(string name, IReadOnlyList<string> mapping, IReadOnlyList<string> present)
@@ -134,7 +78,7 @@ namespace MiniDsl.Yaml
                 .ToList();
             if (others.Count == 0)
             {
-                // Allowed only at this mapping, which the language has said it isn't: no place to name.
+                // Allowed only at this mapping, which the parser has said it isn't: no place to name.
                 return new NamePlace[0];
             }
 
@@ -186,7 +130,6 @@ namespace MiniDsl.Yaml
             {
                 foreach (var property in properties)
                 {
-                    place.Add(property.Key);
                     var at = YamlKeyPath.Join(path);
                     if (!places.TryGetValue(property.Key, out var known))
                     {
@@ -214,40 +157,30 @@ namespace MiniDsl.Yaml
 
             if (schema["oneOf"] is JsonArray branches && Group(branches) is { } group)
             {
-                place.Group(group.Keys, group.Required);
+                place.Group(group);
             }
 
-            foreach (var choice in new[] { "anyOf", "oneOf", "allOf" }.Select(k => schema[k]).OfType<JsonArray>().SelectMany(a => a))
+            foreach (var choice in new[] { "anyOf", "allOf" }.Select(k => schema[k]).OfType<JsonArray>().SelectMany(a => a))
             {
                 Walk(choice, place, path, defs, refs, places);
             }
         }
 
-        /// <summary>
-        /// The exclusive group a <c>oneOf</c> holds, as YamlSchemaWriter writes one: a branch that
-        /// requires each key, and for a group that needn't have one, a branch that has none of them.
-        /// </summary>
-        private static (IReadOnlyList<string> Keys, bool Required)? Group(JsonArray branches)
+        /// <summary>The keys that go one at a time: those a <c>oneOf</c> requires, one in each of its branches. Null for another <c>oneOf</c>.</summary>
+        private static IReadOnlyList<string>? Group(JsonArray branches)
         {
             var keys = new List<string>();
-            var required = true;
             foreach (var branch in branches)
             {
-                if (branch is JsonObject { Count: 1 } only && only["required"] is JsonArray { Count: 1 } one && one[0] is JsonValue key && key.TryGetValue<string>(out var text))
-                {
-                    keys.Add(text);
-                }
-                else if (branch is JsonObject { Count: 1 } none && none["not"] is JsonObject { Count: 1 } not && not["anyOf"] is JsonArray)
-                {
-                    required = false;
-                }
-                else
+                if (branch?["required"] is not JsonArray { Count: 1 } required || required[0] is not JsonValue key || !key.TryGetValue<string>(out var text))
                 {
                     return null;
                 }
+
+                keys.Add(text);
             }
 
-            return keys.Count == 0 ? null : (keys, required);
+            return keys.Count == 0 ? null : keys;
         }
     }
 }

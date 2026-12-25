@@ -13,6 +13,8 @@ Status: built. `GeneratedCompilerRootAttribute` in SharedTypes, `RootsHold` in P
   `RootFor` and every compile by a file name are gone. A language server host maps each `AnyRoot`
   to its ending, and `GeneratedLanguage.Create` picks the root by a document's name. The sections
   below that mention them describe the draft.
+- Later, the parser took the word too: its `Starts` is `Roots`, and its `Start` enum is `Root`. Its
+  list is `AllRoots`, because the compiler has `Roots`, and code can have a `using static` of both.
 
 ## Problem
 

@@ -11,7 +11,7 @@ MiniDsl is a C# source generator for small languages. From a W3C EBNF grammar it
 - 🩹 **Errors:** the parser recovers from syntax errors line by line, and a line with a syntax error gets no semantic errors that follow from it.
 - 💡 **Language server:** MiniDsl.LanguageServer serves any generated compiler over LSP: diagnostics, document symbols, semantic tokens, completion, go to definition and find references.
 - 🌐 **Playground:** MiniDsl.Playground builds a static site with an editor. The language server runs in the browser, in .NET on WebAssembly. Try [Calc's playground](https://nth-commit.github.io/MiniDsl/).
-- 📄 **YAML:** MiniDsl.Yaml reads YAML with SharpYaml and gives it to a language as tokens, so a grammar types the YAML's structure and the expressions in its values.
+- 📄 **YAML:** MiniDsl.Yaml makes a language of a YAML format. A JSON Schema types the YAML's structure, and a grammar the expressions in its values.
 
 ## Use
 
@@ -88,7 +88,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 ## Grammar
 
 - The grammar is W3C EBNF: `A ::= ...`, `|`, `?`, `*`, `+`, parentheses, quoted literals and `/* */` comments.
-- The first production is the start production, unless the parser names others with `Starts`. Productions no start reaches are ignored by the parser. The lexer doesn't know the starts, so it takes keywords from every production outside the terminals' own.
+- The first production is the root, unless the parser names others with `Roots`. Productions no root reaches are ignored by the parser. The lexer doesn't know the roots, so it takes keywords from every production outside the terminals' own.
 - A terminal's production and the productions it refers to are lexical. They can use character classes (`[a-z]`, `[^"#xA]`, `#x20`) and exceptions (`A - B`: what `A` matches, unless `B` matches the same text).
 - A literal has no escapes. `'\'` is one backslash.
 - `/*= Name */` after an option names the option in the typed tree.
@@ -98,7 +98,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 - Each terminal gets a `TokenKind` member. Quoted words are `Keyword` tokens, and other quoted text is `Punctuation`.
 - The generator writes `Lex` from the terminals' productions. If the class writes `Lex`, the generator uses that one. If the generator can't write it, it reports why (PG019).
-- A class that writes `Lex` gets `LexRange(text, start, length, problems)`. It reads a part of the text as a generated `Lex` would, with the terminals that have a production and the quoted text, and gives spans in the whole text. A `Lex` that reads another format, such as YAML, uses it for the expressions that format holds: [MiniDsl.Yaml](src/MiniDsl.Yaml) does this for YAML. A terminal only the class's `Lex` makes needs no production. A format package can mark a lexer with its own attribute, such as `[GeneratedYamlLexer]`: the attribute's class carries `[GeneratedLexerFormat(Layout = ...)]`, MiniDsl writes the tokens and `LexRange`, and the package's generator writes `Lex`.
+- A class that writes `Lex` gets `LexRange(text, start, length, problems)`. It reads a part of the text as a generated `Lex` would, with the terminals that have a production and the quoted text, and gives spans in the whole text. A `Lex` that reads another format, such as YAML, uses it for the expressions that format holds: [MiniDsl.Yaml](src/MiniDsl.Yaml) does this for YAML. A terminal only the class's `Lex` makes needs no production. A format package can mark a lexer with its own attribute, such as `[GeneratedYamlLexer]`: the attribute's class carries `[GeneratedLexerFormat(Layout = ...)]`, MiniDsl writes the tokens and `LexRange`, and the package's generator writes `Lex`. Such a lexer takes a JSON Schema of the format's text.
 - With `NEWLINE` among the terminals, `Lex` makes a NEWLINE between lines. With `INDENT`, `DEDENT` and `NEWLINE`, it makes blocks from indentation.
 - `Brackets = new[] { "()", "[]" }` makes line breaks inside brackets plain space.
 - `Lex` skips spaces, tabs and line breaks between tokens. With `SkipWhitespace = false` it skips nothing, for a language where whitespace is part of the text, such as a template. That doesn't work with `NEWLINE`, `INDENT`, `DEDENT` or `Brackets`.
@@ -108,6 +108,8 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 
 ## Parser
 
+A lexer of a format such as YAML takes a JSON Schema in place of a grammar, which names a grammar's productions for the expressions its values hold. See [MiniDsl.Yaml](src/MiniDsl.Yaml/README.md#use).
+
 - Each production `X` gets a view, `XSyntax`, with a property for each part it reads.
 - A choice of quoted literals becomes an enum: `Sign ::= '+' | '-'` gives `Plus` and `Minus`. Punctuation has the names C#'s `SyntaxKind` gives it, and `/*= Name */` after an option gives another.
 - A choice of named options becomes a union, in `Choice`.
@@ -116,8 +118,8 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
 - With layout tokens, the parser recovers from a syntax error line by line. A broken line becomes an `Error` node, and a line from elsewhere in the grammar becomes a `Misplaced` node.
 - `Lookahead` (default 4) is the most tokens a choice looks ahead. A choice that needs more fails the build (PG003).
 - `KeywordsAllowedAs = new[] { "Name" }` makes the grammar's keywords contextual. Where the grammar expects a `Name`, a keyword whose text `Name`'s production matches, such as `count`, is read as a `Name`, and the tree holds a `Name` token. Elsewhere it stays a keyword. A choice where a keyword and a `Name` can start alike is decided by lookahead as usual. Where lookahead can't decide it, an option that reads the keyword as itself takes it: in `Entry ::= 'field' Scalar | Unknown` with `Unknown ::= Name Scalar?`, `field` is the first option, and any other name, a keyword the choice has no option for too, is `Unknown`'s. That is how a catch-all beside keyed options reads a misplaced key, such as a key of another mapping. What is still undecided is reported (PG003). An entry can name a production instead, such as `KeywordsAllowedAs = new[] { "Scalar", "Label" }`: then keywords stand for the terminals that production reads itself, and only there.
-- `Starts = new[] { "QueryDoc", "ReportDoc", "WorkflowDoc" }` lets a whole input be any of several productions of one grammar, such as a report that embeds a query. The parser gets a `Start` enum, `Parse(text, problems, Start.ReportDoc)` and `ExpectedAt(text, offset, start)`; the overloads without a start read the first. The compiler gets `Compile(text, start)`, and with `Binds` `Compile<T>(text, start, …, sweep)`. A compile's root is a `BindingUnit`, and with `BindingUnits` each start must be one (PG016). MiniDsl knows nothing of file names: which start a file is, by its name, is up to the caller, such as a language server ([MiniDsl.LanguageServer](src/MiniDsl.LanguageServer)).
-- `[GeneratedCompilerRoot("QueryDoc", typeof(CompiledQuery))]` on a compiler with `Binds`, one per start, ties each start to the type it binds to. The compiler gets `Roots`, with a value for each, and `Compile(text, Roots.QueryDoc, …)` gives a `Compilation<CompiledQuery>`: `T` comes from the root, so a wrong pair doesn't build. `ExpectedAt(text, offset, Roots.QueryDoc)` completes as a root. The overloads that take a `Start` and a separate `T` become private.
+- `Roots = new[] { "QueryDoc", "ReportDoc", "WorkflowDoc" }` lets a whole input be any of several productions of one grammar, such as a report that embeds a query. The parser gets a `Root` enum, `AllRoots`, `Parse(text, problems, Root.ReportDoc)` and `ExpectedAt(text, offset, root)`; the overloads without a root read the first. The compiler gets `Compile(text, root)`, and with `Binds` `Compile<T>(text, root, …, sweep)`. A compile's syntax is a `BindingUnit`, and with `BindingUnits` each root must be one (PG016). MiniDsl knows nothing of file names: which root a file is, by its name, is up to the caller, such as a language server ([MiniDsl.LanguageServer](src/MiniDsl.LanguageServer)). With a schema, `Roots` names its documents: see [Several documents from one schema](src/MiniDsl.Yaml/README.md#several-documents-from-one-schema).
+- `[GeneratedCompilerRoot("QueryDoc", typeof(CompiledQuery))]` on a compiler with `Binds`, one per root, ties each root to the type it binds to. The compiler gets `Roots`, with a value for each, and `Compile(text, Roots.QueryDoc, …)` gives a `Compilation<CompiledQuery>`: `T` comes from the root, so a wrong pair doesn't build. `ExpectedAt(text, offset, Roots.QueryDoc)` completes as a root. The overloads that take the parser's `Root` and a separate `T` become private.
 
   ```csharp
   [GeneratedCompiler(typeof(AutomationParser), Binds = typeof(BoundNode), BindingUnits = ...)]
@@ -128,7 +130,7 @@ Each attribute is a stage. A stage can be used on its own: `CalcLexer.Lex(text, 
   var query = AutomationCompiler.Compile(yaml, AutomationCompiler.Roots.QueryDoc, input);
   ```
 
-  With more than one root, `AnyRoot` is a union of the roots, and `CompileAny(text, root, …, sweep)` gives a union of the results, here `AutomationResult(CompiledQuery, CompiledReport)`, which a switch covers. The build reports a root that isn't a start (PG027), a start with no root (PG028), roots without `Binds` (PG030), and a root named twice (PG032).
+  With more than one root, `AnyRoot` is a union of the roots, and `CompileAny(text, root, …, sweep)` gives a union of the results, here `AutomationResult(CompiledQuery, CompiledReport)`, which a switch covers. The build reports one that isn't in the parser's `Roots` (PG027), a root with none (PG028), any without `Binds` (PG030), and a root named twice (PG032).
 - `MaxDepth` (default 64) is how many levels deep a text can nest. A level is a production read inside itself, such as an expression in brackets in an expression. A text that nests deeper gets a syntax error with `TooDeep` set. Without a limit (0), deep enough text overflows the stack, which ends the process. In a production that ends with itself, such as `List ::= Item List?`, each item is a level, so write `Item+`.
 - `Operators` names the productions with levels of precedence under them. See [Operators](#operators).
 - `ExpectedAt(tokens, index)` gives the terminals the grammar allows at a token, for completion.
@@ -171,7 +173,7 @@ static string Show(ExpressionChoice? expression) => expression switch
 - `Compile` lexes, parses and binds. A line with a lexical error gets no syntax error, and a line with either gets no semantic error. A line without them gets every semantic error that binding finds in it.
 - With `sweep: true`, every unit binds. Otherwise, only what the root reads binds.
 - Each problem has a `Detail`: what its reporter knows, as the reporter's own type. A syntax error's is the parser's `Diagnostic`, and MiniDsl.Yaml's errors have a `YamlError`.
-- `Check`, if the class writes it as `static partial void Check(text, syntax, [input,] problems)`, runs after the parse and before binding. It checks what the grammar doesn't, such as MiniDsl.Yaml's keys. Its problems are semantic, and `problems.Replace` swaps a problem the parser reported for one that says more.
+- `Check`, if the class writes it as `static partial void Check(text, syntax, [input,] problems)`, runs after the parse and before binding. It checks what the grammar doesn't, such as the order of the lines. Its problems are semantic, and `problems.Replace` swaps a problem the parser reported for one that says more.
 - `Error` is the language's own type for what is wrong. With it, each problem also has a typed `Error`. The class writes `ErrorOf`, which maps a problem of the lexer, the parser or `Check` from its `Detail`, and `Bound<T>.Error` takes the error of a semantic one. A caller switches on `Error` and words each case.
 - `Bound<T>` holds a value or the problems that stopped it. `Bound.All`, `Select` and query syntax combine them.
 
@@ -179,7 +181,7 @@ static string Show(ExpressionChoice? expression) => expression switch
 
 - [MiniDsl.LanguageServer](src/MiniDsl.LanguageServer) serves any `[GeneratedCompiler]` class over LSP. It gives diagnostics, document symbols, semantic tokens, completion, go to definition and find references. `GeneratedLanguage.Create(typeof(CalcCompiler), ...)` makes the language. [samples/Calc.LanguageServer](samples/Calc.LanguageServer) runs it for Calc, and [samples/YamlCalc.LanguageServer](samples/YamlCalc.LanguageServer) for YamlCalc.
 - [MiniDsl.Playground](src/MiniDsl.Playground) builds a static site with an editor, where the language server runs in the browser. [samples/Calc.Playground](samples/Calc.Playground) is Calc's, published at https://nth-commit.github.io/MiniDsl/. [samples/YamlCalc.Playground](samples/YamlCalc.Playground) is YamlCalc's.
-- [MiniDsl.Yaml](src/MiniDsl.Yaml) reads YAML with SharpYaml for a lexer marked `[GeneratedYamlLexer]`. Its generator writes the lexer's `Lex` over it. Mappings and sequences become indented blocks, keys the grammar quotes become keywords, and scalars are read with `LexRange`, with positions in the YAML. [samples/YamlCalc](samples/YamlCalc) is a calculation format in YAML built on it, with a language server and a playground.
+- [MiniDsl.Yaml](src/MiniDsl.Yaml) reads YAML with SharpYaml for a lexer marked `[GeneratedYamlLexer]`. A JSON Schema gives the YAML's structure, and names a grammar's productions for the expressions in its values. The parser checks everything the schema says, with positions in the YAML. [samples/YamlCalc](samples/YamlCalc) is a calculation format in YAML built on it, with a language server and a playground, and [samples/Playlist](samples/Playlist) is a playlist format.
 
 Both are on NuGet.
 
@@ -202,7 +204,7 @@ Both are on NuGet.
 | PG013 | The type a stage takes isn't the stage before. |
 | PG014 | The stage before is less accessible. |
 | PG015 | The lexer comes from another version of MiniDsl. |
-| PG016 | `BindingUnits` leaves out a start production. |
+| PG016 | `BindingUnits` leaves out a root. |
 | PG017 | A bracket pair is invalid, or isn't punctuation in the grammar. |
 | PG018 | Warning: `Brackets` or `SkipWhitespace` has no effect, because the class writes `Lex`. |
 | PG019 | The class doesn't write `Lex`, and the generator can't. |
@@ -212,7 +214,12 @@ Both are on NuGet.
 | PG023 | Two options of a choice have the same name. |
 | PG024 | A format's attribute, such as `[GeneratedYamlLexer]`, marks the lexer, but the class writes `Lex` too, or MiniDsl can't write `LexRange`. |
 | PG025 | A `KeywordsAllowedAs` entry isn't a terminal with a lexical production, or a production that reads one. |
-| PG026 | A `Starts` entry isn't a production of the grammar. |
+| PG026 | A `Roots` entry isn't a production of the grammar. |
+| PG033 | The lexer's JSON Schema is wrong, isn't a `.schema.json` file, uses a keyword MiniDsl doesn't support, or names a production the grammar doesn't have. It is reported in the schema's file. |
+| PG034 | Two types generated from the schema would have the same name, or one would have the name of a member every parser has. Give one a `title`. |
+| PG035 | A lexer has `Ebnf`, but nothing in its schema has an `$ebnf`. |
+| PG036 | A `Roots` entry isn't in the schema's `$defs`. |
+| PG037 | A schema has only `$defs`, and its parser has no `Roots`. |
 
 ## Building
 

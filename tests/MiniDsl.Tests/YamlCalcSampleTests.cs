@@ -1,13 +1,14 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Nodes;
 using YamlCalc;
 
 namespace MiniDsl.Tests
 {
     /// <summary>
-    /// The YAML calculation in samples/YamlCalc: SharpYaml reads the YAML, a written Lex turns its
-    /// events into tokens, and LexRange reads the expressions in the scalars. A let can use the
-    /// params and the lets above it, and positions are the YAML's own.
+    /// The YAML calculation in samples/YamlCalc, written schema-first: calc.schema.json gives the
+    /// YAML's structure, and calc.ebnf the expressions in its scalars. A let can use the params and
+    /// the lets above it, and positions are the YAML's own.
     /// </summary>
     public class YamlCalcSampleTests
     {
@@ -63,9 +64,9 @@ namespace MiniDsl.Tests
                 Program.Run("params:\n  years:\n    type: integer\n    default: 1\n  tax:\n    type: number\nprint:\n  - years + tax\n", new Dictionary<string, string> { ["years"] = "2.5" }));
         }
 
-        /// <summary>A param, a let or a name in an expression can be named after a keyword: KeywordsAllowedAs reads it as a Name there.</summary>
+        /// <summary>The schema's keys are only keys where it has them, so a param, a let or a name in an expression can be named after one.</summary>
         [Fact]
-        public void Reads_a_keyword_as_a_name_in_a_param_a_let_and_an_expression()
+        public void Reads_a_key_of_the_schema_as_a_name_in_a_param_a_let_and_an_expression()
         {
             Assert.Equal(
                 "type * 2: 6\nprint + 1: 7",
@@ -124,8 +125,7 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// The lexer gives nested mappings as blocks, with NEWLINE between entries, so the parser
-        /// goes on after an entry it can't read, and the entries after it are checked.
+        /// The parser goes on after an entry it can't read, and the entries after it are checked.
         /// </summary>
         [Fact]
         public void Checks_the_entries_after_one_it_cant_read()
@@ -178,7 +178,7 @@ namespace MiniDsl.Tests
         {
             var text = "let:\n  esc: \"abs(\\u0031) ?\"\n";
             var result = CalcCompiler.Compile<BoundCalc>(text, sweep: true);
-            var let = Nodes(result.Syntax.Node).Single(n => n.Kind == CalcParser.Kind.Let);
+            var let = Nodes(result.Syntax.Node).Single(n => n.Kind == CalcParser.Kind.LetEntry);
             Assert.Equal(text.LastIndexOf('"') + 1, let.Span.End);
             Assert.Equal(text.IndexOf('?'), Assert.Single(result.Problems).Span.Start);
         }
@@ -207,41 +207,59 @@ namespace MiniDsl.Tests
                 + "23:33 Semantic: 'fees' is defined below; define it before using it\n"
                 + "25:15 Semantic: 'round' takes 2 arguments, but has 1\n"
                 + "26:22 Semantic: Only numbers divide, but this is text\n"
-                + "27:16 Syntax: Expected '-', Number, Text, Name or '(', found the end of the mapping\n"
+                + "27:16 Syntax: Expected '-', Number, Text, Name or '(', found the end of the value\n"
                 + "31:5 Semantic: There is no param or value 'intrest'. Did you mean 'interest'?",
                 Run(System.IO.File.ReadAllText(System.IO.Path.Combine(Root(), "samples/YamlCalc/examples/broken.yaml"))));
         }
 
         [Fact]
-        public void Reports_a_section_the_grammar_has_no_place_for()
+        public void Reports_a_section_the_schema_has_no_place_for()
         {
             Assert.Equal("1:1 Semantic: Unknown section 'lets'. Did you mean 'let'?", Run("lets:\n  a: 1\n"));
         }
 
-        /// <summary>CalcSchema, which MiniDsl.Yaml writes from calc.ebnf: params and let are mappings of any names, print a sequence, and no other key.</summary>
-        [Fact]
-        public void Gives_the_JSON_Schema_of_a_calculation()
+        /// <summary>A default is checked against the type beside it, which the schema can't do. A text default is any scalar.</summary>
+        [Theory]
+        [InlineData("number", "-1.5", "a: -1.5")]
+        [InlineData("integer", "2.5", "4:14 Semantic: '2.5' isn't an integer")]
+        [InlineData("number", ".nan", "4:14 Semantic: '.nan' isn't a number")]
+        [InlineData("text", "New Zealand", "a: New Zealand")]
+        [InlineData("text", "5", "a: 5")]
+        [InlineData("number", "[1]", "4:15 Semantic: Expected a value, found a sequence")]
+        public void Checks_a_default_against_its_type(string type, string value, string expected)
         {
-            const string s = """{"type":["string","number","boolean"]}""";
-            var schema = CalcSchema.Of();
-            Assert.Equal("""["params","let","print"]""", new System.Text.Json.Nodes.JsonArray(schema["properties"]!.AsObject().Select(p => (System.Text.Json.Nodes.JsonNode?)p.Key).ToArray()).ToJsonString());
-            Assert.Equal("false", schema["additionalProperties"]!.ToJsonString());
-            Assert.Equal($$$"""{"type":"object","properties":{"type":{{{s}}},"default":{{{s}}}},"additionalProperties":false}""", schema["properties"]!["params"]!["additionalProperties"]!.ToJsonString());
-            Assert.Equal($$$"""{"type":"object","additionalProperties":{{{s}}}}""", schema["properties"]!["let"]!.ToJsonString());
-            Assert.Equal($$$"""{"type":"array","items":{{{s}}}}""", schema["properties"]!["print"]!.ToJsonString());
+            Assert.Equal(expected, Run($"params:\n  a:\n    type: {type}\n    default: {value}\nprint:\n  - a\n"));
         }
 
-        /// <summary>CalcSchemaHooks: descriptions, the types a param can have, a param's required type, and the calculation's own names.</summary>
         [Fact]
-        public void Adds_descriptions_types_and_the_calculation_s_names_to_the_schema()
+        public void Reports_a_param_with_no_type()
         {
-            var schema = CalcSchema.For(Loan);
-            var param = schema["properties"]!["params"]!["additionalProperties"]!;
-            Assert.Equal("""["number","integer","text"]""", param["properties"]!["type"]!["enum"]!.ToJsonString());
-            Assert.Equal("""["type"]""", param["required"]!.ToJsonString());
+            Assert.Equal("2:3 Semantic: 'a' needs a type: number, integer or text", Run("params:\n  a:\n    default: 3\nprint:\n  - a\n"));
+        }
+
+        [Fact]
+        public void Reports_a_section_of_the_wrong_shape()
+        {
+            Assert.Equal(
+                "1:9 Semantic: Expected a mapping, found '3'\n3:3 Semantic: Expected a sequence, found a mapping",
+                Run("params: 3\nprint:\n  a: 1\n"));
+        }
+
+        /// <summary>For(calculation) adds the calculation's own names to the authored schema.</summary>
+        [Fact]
+        public void Adds_the_calculation_s_names_to_the_schema()
+        {
             Assert.Equal(
                 """["principal","rate","years","currency","monthly_rate","months","payment","total","interest"]""",
-                schema["properties"]!["print"]!["items"]!["examples"]!.ToJsonString());
+                CalcSchema.For(Loan)["$defs"]!["Expression"]!["examples"]!.ToJsonString());
+        }
+
+        /// <summary>Without a calculation it is calc.schema.json as written.</summary>
+        [Fact]
+        public void Gives_the_authored_schema()
+        {
+            var authored = JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(Root(), "samples/YamlCalc/calc.schema.json")));
+            Assert.True(JsonNode.DeepEquals(authored, CalcSchema.For()));
         }
 
         private static string Run(string text) => Program.Run(text);

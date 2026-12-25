@@ -1,29 +1,7 @@
 /*
- * A calculation in YAML: params, the values each let computes from them, and what to print.
- * CalcLexer reads the YAML: a nested mapping or sequence is a block, INDENT to DEDENT, with NEWLINE
- * between its entries, and each mapping key has a KEY before it. A key the grammar quotes is a
- * keyword. Each other scalar is an expression, read with the terminals below.
- *
- * Unknown reads any other key, so the compiler can say which key was meant. A param, a let or a
- * name in an expression can still be named after a keyword: CalcParser's KeywordsAllowedAs reads a
- * keyword as a Name inside Param, Let, Default and Atom, and only there.
+ * A calculation's expressions, and the names of its params and lets. calc.schema.json has the
+ * YAML's structure, and names Expression and Name where a scalar holds one.
  */
-Calc       ::= Section ( NEWLINE Section )*
-Section    ::= KEY 'params' INDENT Param ( NEWLINE Param )* DEDENT     /*= Params */
-             | KEY 'let' INDENT Let ( NEWLINE Let )* DEDENT            /*= Lets */
-             | KEY 'print' INDENT Print ( NEWLINE Print )* DEDENT      /*= Prints */
-             | Unknown
-Param      ::= KEY Name INDENT ParamKey ( NEWLINE ParamKey )* DEDENT
-ParamKey   ::= KEY 'type' Name                                         /*= Type */
-             | KEY 'default' Default                                   /*= Default */
-             | Unknown
-Default    ::= Number | Text | Name
-Let        ::= KEY Name Expression
-Print      ::= Expression
-Unknown    ::= KEY Name Any?
-Any        ::= Expression | INDENT Item ( NEWLINE Item )* DEDENT
-Item       ::= Any | KEY Name Any?
-
 Expression ::= Product ( ( '+' | '-' ) Product )*
 Product    ::= Unary ( ( '*' | '/' ) Unary )*
 Unary      ::= '-' Unary | Atom

@@ -2,8 +2,8 @@
 
   <!--
     YamlCalc, a calculation in YAML: params with types and defaults, lets that compute values from
-    them, and what to print. MiniDsl.Yaml reads the YAML and gives its structure as tokens, and
-    LexRange reads the expressions inside scalars. Give it a file, then a name and a value for each param to set.
+    them, and what to print. calc.schema.json gives the YAML's structure, and calc.ebnf the
+    expressions inside scalars. Give it a file, then a name and a value for each param to set.
   -->
 
   <PropertyGroup>
@@ -17,6 +17,7 @@
     <ProjectReference Include="../../src/MiniDsl/MiniDsl.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />
+    <AdditionalFiles Include="calc.schema.json" />
     <AdditionalFiles Include="calc.ebnf" />
     <ProjectReference Include="../../src/MiniDsl.Yaml/MiniDsl.Yaml.csproj" />
     <ProjectReference Include="../../src/MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj"

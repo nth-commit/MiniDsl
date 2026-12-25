@@ -9,20 +9,16 @@ namespace MiniDsl.Yaml.Tests
     public sealed record WordToken(string Kind, string Text, YamlSpan Span, YamlSpan Extent)
     {
         public override string ToString() =>
-            (Kind is "Word" or "Keyword" ? $"{Kind} '{Text}'" : Kind) + $" {Span}" + (Extent != Span ? $" in {Extent}" : "");
+            (Kind is "Word" or "Scalar" ? $"{Kind} '{Text}'" : Kind) + $" {Span}" + (Extent != Span ? $" in {Extent}" : "");
     }
 
     /// <summary>
     /// A language of words, for testing YamlLexer on its own: its LexRange reads each run of
     /// characters that aren't spaces as a Word, and reports a run with a '?' in it, which it
-    /// gives as an Error token. Its keywords are given.
+    /// gives as an Error token.
     /// </summary>
     public sealed class Words : IYamlTokens<WordToken>
     {
-        private readonly HashSet<string> _keywords;
-
-        public Words(params string[] keywords) => _keywords = new HashSet<string>(keywords);
-
         public List<string> Problems { get; } = new List<string>();
 
         /// <summary>The Detail of each problem, in the order of <see cref="Problems"/>.</summary>
@@ -30,12 +26,7 @@ namespace MiniDsl.Yaml.Tests
 
         public WordToken Layout(YamlLayout layout, YamlSpan span) => new WordToken(layout.ToString(), "", span, span);
 
-        /// <summary>Whether the language has KEY, as a grammar with KEY among its terminals does.</summary>
-        public bool MarksKeys { get; init; }
-
-        public bool IsKeyword(string text) => _keywords.Contains(text);
-
-        public WordToken Keyword(string text, YamlSpan span) => new WordToken("Keyword", text, span, span);
+        public WordToken Scalar(string value, YamlSpan span, YamlSpan extent) => new WordToken("Scalar", value, span, extent);
 
         public IReadOnlyList<WordToken> LexRange(string text, int start, int length, IList<YamlProblem> problems)
         {
@@ -70,11 +61,19 @@ namespace MiniDsl.Yaml.Tests
         }
 
         /// <summary>The tokens of <paramref name="text"/>, then its problems, a line each.</summary>
-        public static string Show(string text, params string[] keywords) => Show(new Words(keywords), text);
-
-        public static string Show(Words words, string text)
+        public static string Tokens(string text)
         {
-            var tokens = YamlLexer.Lex(text, words);
+            var words = new Words();
+            return string.Join("\n", YamlLexer.Lex(text, words).Select(t => t.ToString()).Concat(words.Problems));
+        }
+
+        /// <summary>What <see cref="Tokens"/> gives, with each scalar read by LexScalar, as a parser reads one.</summary>
+        public static string Show(string text)
+        {
+            var words = new Words();
+            var tokens = YamlLexer.Lex(text, words).SelectMany(t => t.Kind == "Scalar"
+                ? YamlLexer.LexScalar(text, t.Extent, t.Text, t.Extent.Length > 0 && text[t.Extent.Start] is '"' or '\'', words)
+                : new[] { t }).ToList();
             return string.Join("\n", tokens.Select(t => t.ToString()).Concat(words.Problems));
         }
     }

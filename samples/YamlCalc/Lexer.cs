@@ -4,10 +4,10 @@ namespace YamlCalc
 {
     /// <summary>
     /// Reads a calculation's YAML: MiniDsl.Yaml's generator writes Lex over YamlLexer, and MiniDsl
-    /// writes LexRange, which reads each scalar's expression with calc.ebnf's terminals. KEY marks
-    /// each key of a mapping, so the grammar tells a let from a print.
+    /// writes LexRange, which reads an expression with calc.ebnf's terminals. calc.schema.json says
+    /// which scalars hold one.
     /// </summary>
-    [GeneratedYamlLexer("calc.ebnf", ExtraTerminals = new[] { "KEY", "Name", "Number", "Text" })]
+    [GeneratedYamlLexer("calc.schema.json", Ebnf = "calc.ebnf", ExtraTerminals = new[] { "Name", "Number", "Text" })]
     public static partial class CalcLexer
     {
     }

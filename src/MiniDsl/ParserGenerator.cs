@@ -76,11 +76,11 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor LevelAsBindingUnit = new DiagnosticDescriptor(
             "PG012", "BindingUnits names a level of operators", "BindingUnits names '{0}', a level under {1}, which a text has no node of unless it uses its operators; name {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-        private static readonly DiagnosticDescriptor RootNotAStart = new DiagnosticDescriptor(
-            "PG027", "Root isn't a start", "[GeneratedCompilerRoot] names {0}, which isn't one of the parser's Starts", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        private static readonly DiagnosticDescriptor NotARoot = new DiagnosticDescriptor(
+            "PG027", "Not one of the parser's roots", "[GeneratedCompilerRoot] names {0}, which isn't one of the parser's Roots", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-        private static readonly DiagnosticDescriptor StartWithoutRoot = new DiagnosticDescriptor(
-            "PG028", "Start without a root", "The parser's start {0} has no [GeneratedCompilerRoot]; give each start one, or none", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        private static readonly DiagnosticDescriptor RootWithoutResult = new DiagnosticDescriptor(
+            "PG028", "Root without a result", "The parser's root {0} has no [GeneratedCompilerRoot]; give each root one, or none", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor RootWithoutBinds = new DiagnosticDescriptor(
             "PG030", "Root needs Binds", "[GeneratedCompilerRoot] needs Binds on [GeneratedCompiler]; a root names what its production binds to", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -115,8 +115,8 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor GrammarError = new DiagnosticDescriptor(
             "PG002", "Grammar error", "{0}: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-        private static readonly DiagnosticDescriptor UnknownStart = new DiagnosticDescriptor(
-            "PG026", "Start isn't a production", "Starts names {0}, which isn't a production of {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        private static readonly DiagnosticDescriptor UnknownRoot = new DiagnosticDescriptor(
+            "PG026", "Root isn't a production", "Roots names {0}, which isn't a production of {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
         private static readonly DiagnosticDescriptor LookaheadConflict = new DiagnosticDescriptor(
             "PG003", "Lookahead doesn't decide a choice", "{0}, looking {1} tokens ahead: {2}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -154,6 +154,21 @@ namespace MiniDsl
         private static readonly DiagnosticDescriptor TypeClash = new DiagnosticDescriptor(
             "PG006", "Generated types clash", "{0}: more than one generated type would be named {1}; rename a production, or name an option with /*= Name */", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor SchemaError = new DiagnosticDescriptor(
+            "PG033", "Schema error", "{0}: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor SchemaClash = new DiagnosticDescriptor(
+            "PG034", "Schema's types clash", "{0}: more than one generated type, or a member every parser has, would be named {1}; give one a \"title\"", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor UnusedEbnf = new DiagnosticDescriptor(
+            "PG035", "Ebnf has no use", "The lexer's Ebnf, {0}, has no use: {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor UnknownDocument = new DiagnosticDescriptor(
+            "PG036", "Root isn't in the schema", "Roots names {0}, not in the $defs of {1}", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor NoRoots = new DiagnosticDescriptor(
+            "PG037", "Schema with no document", "{0} has only $defs, so {1} needs to know which are documents: name them in Roots", "ParserGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             // The attributes are internal to each compilation, and embedded, so two assemblies that
@@ -187,7 +202,7 @@ namespace MiniDsl
             var allLexers = lexers.Collect().Combine(formatLexers.Collect()).Select((pair, _) => pair.Left.AddRange(pair.Right));
 
             var grammars = context.AdditionalTextsProvider
-                .Where(t => t.Path.EndsWith(".ebnf", StringComparison.OrdinalIgnoreCase))
+                .Where(t => t.Path.EndsWith(".ebnf", StringComparison.OrdinalIgnoreCase) || t.Path.EndsWith(SchemaFile.Extension, StringComparison.OrdinalIgnoreCase))
                 .Select((t, ct) => new GrammarText(t.Path, t.GetText(ct)?.ToString() ?? ""))
                 .Collect();
 
@@ -328,12 +343,107 @@ namespace MiniDsl
             failed |= errors.Count > 0;
 
             // A lexer in another assembly keeps its grammar's text; one in this assembly names a file.
-            var name = target.Grammar.Replace('\\', '/');
-            var grammar = target.GrammarText is { } kept ? new GrammarText(target.Grammar, kept) : grammars.FirstOrDefault(g =>
+            GrammarText? FileNamed(string given)
             {
-                var path = g.Path.Replace('\\', '/');
-                return path == name || path.EndsWith("/" + name, StringComparison.Ordinal);
-            });
+                var name = given.Replace('\\', '/');
+                return grammars.FirstOrDefault(g =>
+                {
+                    var path = g.Path.Replace('\\', '/');
+                    return path == name || path.EndsWith("/" + name, StringComparison.Ordinal);
+                });
+            }
+
+            // With a schema, the grammar is the one Ebnf names, if any, and the productions the schema names are what its scalars are read as.
+            SchemaFile? schema = null;
+            GrammarText? schemaText = null;
+            var pointless = false;
+            if (lexes && !target.HasSchema && target.Format != null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(SchemaError, location, target.Grammar, $"[{target.Format}] takes a JSON Schema, a file whose name ends with {SchemaFile.Extension}; the grammar of the values goes in Ebnf"));
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                return;
+            }
+
+            if (target.HasSchema)
+            {
+                schemaText = target.SchemaText is { } keptSchema ? new GrammarText(target.Grammar, keptSchema) : FileNamed(target.Grammar);
+                target = target with { SchemaName = target.Grammar, SchemaText = schemaText?.Text };
+                if (schemaText is null || (lexes && target.Format is null))
+                {
+                    if (lexes)
+                    {
+                        context.ReportDiagnostic(schemaText is null
+                            ? Diagnostic.Create(GrammarNotFound, location, target.SchemaName)
+                            : Diagnostic.Create(SchemaError, location, target.SchemaName, "a schema is of a format's text, such as YAML, so its lexer needs the format's attribute, such as [GeneratedYamlLexer]"));
+                    }
+
+                    Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                    return;
+                }
+
+                // The lexer reports what is wrong without knowing the documents, and the parser what is
+                // wrong with those its Roots names.
+                (SchemaFile? Schema, Diagnostic? Wrong) Load(ImmutableArray<string> roots)
+                {
+                    try
+                    {
+                        var read = SchemaFile.Read(schemaText.Text, target.SchemaName.Replace('\\', '/'), kinds.Keys.ToImmutableHashSet(StringComparer.Ordinal), roots);
+                        return (read, null);
+                    }
+                    catch (SchemaException e)
+                    {
+                        return (null, Diagnostic.Create(SchemaError, SchemaLocation(schemaText, e.Start, e.End, target) ?? location, target.SchemaName, e.Message));
+                    }
+                }
+
+                Diagnostic? wrong;
+                (schema, wrong) = Load(ImmutableArray<string>.Empty);
+                if (wrong is null)
+                {
+                    pointless = schema!.AllPointers.Length == 0;
+                    if (pointless != target.Ebnf is null)
+                    {
+                        wrong = pointless
+                            ? Diagnostic.Create(UnusedEbnf, location, target.Ebnf, $"nothing in {target.SchemaName} has an \"$ebnf\" that names one of its productions")
+                            : Diagnostic.Create(SchemaError, SchemaLocation(schemaText, schema.AllPointers[0].At.Start, schema.AllPointers[0].At.End, target) ?? location, target.SchemaName, "\"$ebnf\" names a production, but the lexer names no grammar: add Ebnf = \"name.ebnf\" to its attribute");
+                    }
+                }
+
+                var reports = lexes;
+                if (wrong is null && !lexes)
+                {
+                    reports = parses;
+                    if (target.RootsList.Length > 0)
+                    {
+                        (schema, wrong) = Load(target.RootsList);
+                        if (wrong is null && schema!.UnknownRoots.Length > 0)
+                        {
+                            wrong = Diagnostic.Create(UnknownDocument, location, string.Join(" and ", schema.UnknownRoots), target.SchemaName);
+                        }
+                    }
+                    else if (!schema!.IsDocument)
+                    {
+                        wrong = Diagnostic.Create(NoRoots, location, target.SchemaName, target.ClassName);
+                    }
+                }
+
+                if (wrong is not null)
+                {
+                    if (reports)
+                    {
+                        context.ReportDiagnostic(wrong);
+                    }
+
+                    Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                    return;
+                }
+
+                target = target with { ScalarRoots = string.Join("\n", schema!.Productions), Grammar = target.Ebnf ?? target.Grammar };
+            }
+
+            var grammar = target.GrammarText is { } kept ? new GrammarText(target.Grammar, kept)
+                : pointless ? new GrammarText(target.Grammar, "")
+                : FileNamed(target.Grammar);
             if (grammar is null)
             {
                 if (lexes)
@@ -341,7 +451,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarNotFound, location, target.Grammar));
                 }
 
-                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds, schema);
                 return;
             }
 
@@ -349,27 +459,40 @@ namespace MiniDsl
             GrammarAnalysis analysis;
             ImmutableArray<string> syntactic;
             var terminals = kinds.Keys.ToImmutableHashSet();
-            ImmutableArray<string> starts;
+            ImmutableArray<string> roots;
             try
             {
-                file = Ebnf.ReadFile(grammar.Text);
-                // A whole input is the production the grammar defines first, or one Starts names.
-                _ = file.First ?? throw new GrammarException("it defines no productions");
-                starts = target.StartsOf(file);
-                // A lexer doesn't know which productions its parser starts from, so it takes the
+                file = pointless ? NoGrammar : Ebnf.ReadFile(grammar.Text);
+                // A whole input is the production the grammar defines first, or one Roots names.
+                _ = file.First ?? (pointless ? null : throw new GrammarException("it defines no productions"));
+                if (schema != null && BadPointer(schema, file, target.Grammar) is var (at, wrong))
+                {
+                    if (lexes)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(SchemaError, SchemaLocation(schemaText!, at.Start, at.End, target) ?? location, target.SchemaName, wrong));
+                    }
+
+                    Failed(context, target, file, ImmutableArray<string>.Empty, kinds, schema);
+                    return;
+                }
+
+                roots = target.RootsOf(file);
+                // Which production a grammar puts first says nothing when a schema points to its own.
+                file = schema != null ? file with { First = null } : file;
+                // A lexer doesn't know its parser's roots, so it takes the
                 // keywords of every production outside the terminals' own.
                 var lexical = terminals.Where(file.Productions.ContainsKey)
                     .SelectMany(t => Ebnf.Reachable(file.Productions, t, ImmutableHashSet<string>.Empty))
                     .ToImmutableHashSet(StringComparer.Ordinal);
-                var from = target.Stage == 0 ? starts.AddRange(file.Productions.Keys.Where(p => !lexical.Contains(p) && !starts.Contains(p))) : starts;
-                var missing = starts.Where(s => !file.Productions.ContainsKey(s) || terminals.Contains(s)).ToList();
+                var from = target.Stage == 0 ? roots.AddRange(file.Productions.Keys.Where(p => !lexical.Contains(p) && !roots.Contains(p))) : roots;
+                var missing = roots.Where(s => !file.Productions.ContainsKey(s) || terminals.Contains(s)).ToList();
                 if (missing.Count > 0)
                 {
                     if (parses)
                     {
                         foreach (var unknown in missing)
                         {
-                            context.ReportDiagnostic(Diagnostic.Create(UnknownStart, location, unknown, target.Grammar));
+                            context.ReportDiagnostic(Diagnostic.Create(UnknownRoot, location, unknown, target.Grammar));
                         }
                     }
 
@@ -394,20 +517,20 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
-                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds);
+                Failed(context, target, NoGrammar, ImmutableArray<string>.Empty, kinds, schema);
                 return;
             }
 
             if (failed)
             {
-                Failed(context, target, file, syntactic, kinds);
+                Failed(context, target, file, syntactic, kinds, schema);
                 return;
             }
 
-            if (target.Stage == 2 && target.Roots.Length > 0 && !RootsHold(context, target, location, starts))
+            if (target.Stage == 2 && target.CompilerRoots.Length > 0 && !RootsHold(context, target, location, schema != null ? schema.Roots.Select(r => r.Name).ToImmutableArray() : roots))
             {
                 // The compiler is then written as without roots, so its own methods still build.
-                target = target with { Roots = "" };
+                target = target with { CompilerRoots = "" };
             }
 
             if (lexes)
@@ -431,7 +554,7 @@ namespace MiniDsl
                 if (bad.Count > 0)
                 {
                     // The parser doesn't read the brackets, so it needs the lexer's types.
-                    Failed(context, target, file, syntactic, kinds);
+                    Failed(context, target, file, syntactic, kinds, schema);
                     return;
                 }
 
@@ -476,7 +599,7 @@ namespace MiniDsl
 
             try
             {
-                analysis = GrammarAnalysis.Analyze(file.Productions, starts, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead, allowed);
+                analysis = GrammarAnalysis.Analyze(file.Productions, roots, syntactic, terminals.ToDictionary(t => t, t => t), target.Lookahead, allowed);
             }
             catch (GrammarException e)
             {
@@ -485,7 +608,7 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(GrammarError, location, target.Grammar, e.Message));
                 }
 
-                Failed(context, target, file, syntactic, kinds);
+                Failed(context, target, file, syntactic, kinds, schema);
                 return;
             }
 
@@ -497,13 +620,15 @@ namespace MiniDsl
 
             if (conflicts.Length > 0)
             {
-                Failed(context, target, file, syntactic, kinds);
+                Failed(context, target, file, syntactic, kinds, schema);
                 return;
             }
 
-            var lines = new Emitter(target, file, syntactic, kinds, analysis, null, allowed: allowed).Lines();
+            var lines = new Emitter(target, file, syntactic, kinds, analysis, null, allowed: allowed, schema: schema).Lines();
             // The views are the parser's, so they reserve its name.
-            var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines, target.Operators.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList());
+            // The names the parser has with more than one root, which a keyword production could be too.
+            var taken = roots.Length > 1 || schema != null ? new[] { "Root", "AllRoots", "ScalarRoot" } : Array.Empty<string>();
+            var views = Views.Build(file, syntactic, terminals, parses ? target.ClassName : target.PreviousName, lines, target.Operators.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList(), taken);
             foreach (var shared in views.SharedNames.Where(_ => parses))
             {
                 context.ReportDiagnostic(Diagnostic.Create(SharedOptionName, location, target.Grammar, shared));
@@ -512,7 +637,7 @@ namespace MiniDsl
             // Without its enum, a choice of operators makes no level, and what that reports isn't the mistake.
             if (views.SharedNames.Length > 0)
             {
-                Failed(context, target, file, syntactic, kinds);
+                Failed(context, target, file, syntactic, kinds, schema);
                 return;
             }
 
@@ -523,7 +648,7 @@ namespace MiniDsl
 
             if (views.Problems.Length > 0)
             {
-                Failed(context, target, file, syntactic, kinds);
+                Failed(context, target, file, syntactic, kinds, schema);
                 return;
             }
 
@@ -534,18 +659,42 @@ namespace MiniDsl
                     context.ReportDiagnostic(Diagnostic.Create(TypeClash, location, target.Grammar, string.Join(", ", views.Clashes)));
                 }
 
-                Failed(context, target, file, syntactic, kinds);
+                Failed(context, target, file, syntactic, kinds, schema);
                 return;
             }
 
+            if (schema != null)
+            {
+                // A level makes no node of its own unless it uses its operators, so a scalar can't be one.
+                var levels = schema.Pointers.Where(p => views.LevelOf(p.Name) != null).ToList();
+                foreach (var (level, at) in levels.Where(_ => parses))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(SchemaError, SchemaLocation(schemaText!, at.Start, at.End, target) ?? location, target.SchemaName, $"{level} is a level of operators under {views.LevelOf(level)!.Top}; point to {views.LevelOf(level)!.Top}"));
+                }
+
+                var clashes = schema.Clashes(views.TypeNames, syntactic).ToList();
+                foreach (var (clash, at) in clashes.Where(_ => parses))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(SchemaClash, SchemaLocation(schemaText!, at.Start, at.End, target) ?? location, target.SchemaName, clash));
+                }
+
+                if (levels.Count > 0 || clashes.Count > 0)
+                {
+                    Failed(context, target, file, syntactic, kinds, schema);
+                    return;
+                }
+            }
+
+            // What a compile starts from.
+            var documents = schema != null ? schema.Roots.Select(r => r.Name).ToImmutableArray() : roots;
             SweepKinds? sweep = null;
             if (target.BindingUnits != null)
             {
                 var units = target.BindingUnits.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToImmutableHashSet(StringComparer.Ordinal);
-                var unknown = units.Where(s => !syntactic.Contains(s)).OrderBy(s => s, StringComparer.Ordinal).ToImmutableArray();
+                var unknown = units.Where(s => !syntactic.Contains(s) && schema?.HasView(s) != true).OrderBy(s => s, StringComparer.Ordinal).ToImmutableArray();
                 foreach (var unit in unknown)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(UnknownBindingUnit, location, unit, target.Grammar));
+                    context.ReportDiagnostic(Diagnostic.Create(UnknownBindingUnit, location, unit, target.HasSchema ? target.SchemaName : target.Grammar));
                 }
 
                 // A level isn't always in the tree, so it can't bind on its own.
@@ -556,25 +705,30 @@ namespace MiniDsl
                 }
 
                 var wrong = unknown.Length > 0 || levels.Length > 0;
-                foreach (var start in starts.Where(s => !units.Contains(s)))
+                foreach (var root in documents.Where(s => !units.Contains(s)))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(RootNotAUnit, location, start));
+                    context.ReportDiagnostic(Diagnostic.Create(RootNotAUnit, location, root));
                     wrong = true;
                 }
 
                 // With wrong units, every node is one, as without BindingUnits: the class's own
                 // methods then have the types they name, and C# reports nothing about them.
-                sweep = wrong ? null : SweepKinds.Of(units, file, syntactic, lines);
+                sweep = wrong ? null : SweepKinds.Of(units, file, syntactic, lines, schema?.References());
             }
 
-            var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep, allowed: allowed).Emit();
+            var source = new Emitter(target, file, syntactic, kinds, analysis, views, sweep, allowed: allowed, schema: schema).Emit();
             context.AddSource($"{target.ClassName}.{(parses ? "Parser" : "Compiler")}.g.cs", SourceText.From(source, Encoding.UTF8));
+            if (parses && schema != null)
+            {
+                var structure = new Emitter(target, file, syntactic, kinds, analysis, views, allowed: allowed, schema: schema).EmitSchema();
+                context.AddSource($"{target.ClassName}.Schema.g.cs", SourceText.From(structure, Encoding.UTF8));
+            }
         }
 
-        /// <summary>Whether a compiler's [GeneratedCompilerRoot]s are right for its parser's <paramref name="starts"/>, reporting what isn't.</summary>
-        private static bool RootsHold(SourceProductionContext context, Target target, Location location, ImmutableArray<string> starts)
+        /// <summary>Whether a compiler's [GeneratedCompilerRoot]s are right for its parser's roots, <paramref name="given"/>, reporting what isn't.</summary>
+        private static bool RootsHold(SourceProductionContext context, Target target, Location location, ImmutableArray<string> given)
         {
-            var roots = target.RootsList;
+            var roots = target.CompilerRootsList;
             var holds = true;
             void Report(DiagnosticDescriptor descriptor, params object[] arguments)
             {
@@ -593,14 +747,14 @@ namespace MiniDsl
                 Report(RootTwice, twice.Key);
             }
 
-            foreach (var root in roots.Where(r => !starts.Contains(r.Production)))
+            foreach (var root in roots.Where(r => !given.Contains(r.Production)))
             {
-                Report(RootNotAStart, root.Production);
+                Report(NotARoot, root.Production);
             }
 
-            foreach (var start in starts.Where(s => roots.All(r => r.Production != s)))
+            foreach (var missing in given.Where(g => roots.All(r => r.Production != g)))
             {
-                Report(StartWithoutRoot, start);
+                Report(RootWithoutResult, missing);
             }
 
             return holds;
@@ -614,18 +768,46 @@ namespace MiniDsl
         /// the parser's own methods name too, and a parser what its class's methods need. A
         /// compiler gets nothing: its methods name the views, which the parser doesn't have.
         /// </summary>
-        private static void Failed(SourceProductionContext context, Target target, GrammarFile file, ImmutableArray<string> productions, ImmutableDictionary<string, string> kinds)
+        private static void Failed(SourceProductionContext context, Target target, GrammarFile file, ImmutableArray<string> productions, ImmutableDictionary<string, string> kinds, SchemaFile? schema = null)
         {
             if (target.Stage > 1)
             {
                 return;
             }
 
-            var emitter = new Emitter(target, file, productions, kinds, null, null, lex: target.WritesLex ? LexPlan.WrittenAlone : LexPlan.Failed);
+            var emitter = new Emitter(target, file, productions, kinds, null, null, lex: target.WritesLex || target.HasSchema ? LexPlan.WrittenAlone : LexPlan.Failed, schema: schema);
             var lexes = target.Stage == 0;
             context.AddSource(
                 $"{target.ClassName}.{(lexes ? "Tokens" : "Parser")}.g.cs",
                 SourceText.From(lexes ? emitter.Emit() : emitter.EmitFailed(), Encoding.UTF8));
+        }
+
+        /// <summary>Where the schema points to something the grammar doesn't have, and what is wrong with it; null when nothing is.</summary>
+        private static (JsonNode At, string Message)? BadPointer(SchemaFile schema, GrammarFile file, string grammar)
+        {
+            foreach (var (name, at) in schema.AllPointers)
+            {
+                if (!file.Productions.ContainsKey(name))
+                {
+                    return (at, $"{grammar} has no production {name}");
+                }
+            }
+
+            return SchemaFile.Terminals.FirstOrDefault(file.Productions.ContainsKey) is { } taken
+                ? (schema.AllPointers[0].At, $"{grammar} has a production {taken}, which is what a schema's lexer calls {(taken == "KEY" ? "the start of a key" : "a whole scalar")}; name it something else")
+                : null;
+        }
+
+        /// <summary>A place in the schema's file; null when the schema is another assembly's.</summary>
+        private static Location? SchemaLocation(GrammarText schema, int start, int end, Target target)
+        {
+            if (target.Foreign)
+            {
+                return null;
+            }
+
+            var span = TextSpan.FromBounds(start, Math.Max(start, end));
+            return Location.Create(schema.Path, span, SourceText.From(schema.Text).Lines.GetLinePositionSpan(span));
         }
 
         /// <summary>
@@ -839,23 +1021,34 @@ namespace MiniDsl
             string? Error = null,
             string? Format = null,
             string KeywordsAllowedAs = "",
-            string Starts = "",
+            string Roots = "",
             int MaxDepth = 0,
             string Operators = "",
-            string Roots = "")
+            string CompilerRoots = "",
+            string SchemaName = "",
+            string? SchemaText = null,
+            string? Ebnf = null,
+            string ScalarRoots = "")
         {
+            /// <summary>Whether the lexer names a schema, whose grammar is <see cref="Ebnf"/>. Its name is <see cref="Grammar"/> until the schema is read.</summary>
+            public bool HasSchema => SchemaName.Length > 0 || Grammar.EndsWith(SchemaFile.Extension, StringComparison.OrdinalIgnoreCase);
+
             /// <summary>The [GeneratedCompilerRoot]s of a compiler: production and result type.</summary>
-            public ImmutableArray<(string Production, string Result)> RootsList =>
-                Roots.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            public ImmutableArray<(string Production, string Result)> CompilerRootsList =>
+                CompilerRoots.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
                     .Select(line => line.Split('\t'))
                     .Select(parts => (parts[0], parts[1]))
                     .ToImmutableArray();
 
-            /// <summary>The productions a whole input can be, from the parser's Starts: the first production without it.</summary>
-            public ImmutableArray<string> StartsOf(GrammarFile file) =>
-                Starts.Length == 0
-                    ? ImmutableArray.Create(file.First!)
-                    : Starts.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Distinct(StringComparer.Ordinal).ToImmutableArray();
+            /// <summary>The parser's Roots: productions, or with a schema its documents.</summary>
+            public ImmutableArray<string> RootsList => Lines(Roots);
+
+            /// <summary>The productions the parser reads tokens as: its Roots, or the first production without them; with a schema, what its scalars are.</summary>
+            public ImmutableArray<string> RootsOf(GrammarFile file) =>
+                HasSchema ? Lines(ScalarRoots) : RootsList is { Length: > 0 } roots ? roots : ImmutableArray.Create(file.First!);
+
+            private static ImmutableArray<string> Lines(string text) =>
+                text.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(r => r.Trim()).Distinct(StringComparer.Ordinal).ToImmutableArray();
 
             /// <summary>
             /// Whether the class generates nothing for a reason it can tell without the grammar: then
@@ -865,6 +1058,7 @@ namespace MiniDsl
             private bool Stops =>
                 Other != null
                 || IsNested
+                || (Stage == 0 && HasSchema != (Format != null))
                 || (Stage > 0 && (PreviousState != LinkState.Found || (Accessibility == "public" && PreviousAccessibility != "public")))
                 || (Stage == 1 && (Lookahead < 1 || MaxDepth < 0 || (Foreign && ForeignVersion != Version)));
 
@@ -895,11 +1089,13 @@ namespace MiniDsl
                     TokenType = previous.Stage == 0 ? previous.FullName + ".Token" : previous.TokenType,
                     Lookahead = previous.Stage == 1 ? previous.Lookahead : Lookahead,
                     KeywordsAllowedAs = previous.Stage == 1 ? previous.KeywordsAllowedAs : KeywordsAllowedAs,
-                    Starts = previous.Stage == 1 ? previous.Starts : Starts,
+                    Roots = previous.Stage == 1 ? previous.Roots : Roots,
                     Operators = previous.Stage == 1 ? previous.Operators : Operators,
                     PreviousAccessibility = previous.Accessibility,
                     PreviousName = previous.ClassName,
                     GrammarText = previous.GrammarText,
+                    SchemaText = previous.SchemaText,
+                    Ebnf = previous.Ebnf,
                 };
             }
 
@@ -928,6 +1124,8 @@ namespace MiniDsl
                     PreviousState = LinkState.Found,
                     Grammar = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "",
                     GrammarText = Const("Grammar") ?? "",
+                    SchemaText = Const("Schema"),
+                    Ebnf = EbnfOf(attribute),
                     Terminals = terminals,
                     TokenType = Previous + ".Token",
                     PreviousAccessibility = lexer.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
@@ -960,12 +1158,16 @@ namespace MiniDsl
 
             /// <summary>
             /// The terminals of a format's attribute, whose class carries [GeneratedLexerFormat]: the
-            /// marker's layout terminals, then the attribute's extra ones. Null for another attribute.
+            /// marker's layout terminals, then those a schema's parser reads, then the attribute's extra ones.
+            /// Null for another attribute.
             /// </summary>
             private static string? FormatTerminals(AttributeData attribute) =>
                 attribute.AttributeClass?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == FormatMarkerName) is { } marker
-                    ? string.Join("\n", Strings(marker, "Layout").Concat(Strings(attribute, "ExtraTerminals")))
+                    ? string.Join("\n", Strings(marker, "Layout").Concat(SchemaFile.Terminals).Concat(Strings(attribute, "ExtraTerminals").Where(t => !SchemaFile.Terminals.Contains(t))))
                     : null;
+
+            /// <summary>The grammar a format's attribute names beside a schema; null for none.</summary>
+            private static string? EbnfOf(AttributeData attribute) => attribute.NamedArguments.FirstOrDefault(n => n.Key == "Ebnf").Value.Value as string;
 
             /// <summary>How generated code names a type the attribute gives: in full, with its nullability, such as <c>Func&lt;string, string?&gt;</c>.</summary>
             private static readonly SymbolDisplayFormat GivenType =
@@ -985,7 +1187,7 @@ namespace MiniDsl
                 var brackets = "";
                 var skipWhitespace = true;
                 var keywordsAllowedAs = "";
-                var starts = "";
+                var roots = "";
                 var lookahead = 4;
                 var maxDepth = 64;
                 var operators = "";
@@ -1042,9 +1244,9 @@ namespace MiniDsl
                     {
                         keywordsAllowedAs = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
-                    else if (argument.Key == "Starts" && !argument.Value.IsNull)
+                    else if (argument.Key == "Roots" && !argument.Value.IsNull)
                     {
-                        starts = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
+                        roots = string.Join("\n", argument.Value.Values.Select(v => v.Value as string ?? ""));
                     }
                     else if (argument.Key == "BindingUnits" && !argument.Value.IsNull)
                     {
@@ -1052,7 +1254,7 @@ namespace MiniDsl
                     }
                 }
 
-                var roots = stage != 2 ? "" : string.Join("\n", symbol.GetAttributes()
+                var compilerRoots = stage != 2 ? "" : string.Join("\n", symbol.GetAttributes()
                     .Where(a => a.AttributeClass?.ToDisplayString() == RootAttributeName && a.ConstructorArguments.Length == 2)
                     .Select(a => string.Join("\t",
                         a.ConstructorArguments[0].Value as string ?? "",
@@ -1090,10 +1292,10 @@ namespace MiniDsl
                     SkipWhitespace: skipWhitespace,
                     Error: error,
                     KeywordsAllowedAs: stage == 1 ? keywordsAllowedAs : "",
-                    Starts: stage == 1 ? starts : "",
+                    Roots: stage == 1 ? roots : "",
                     MaxDepth: maxDepth,
                     Operators: operators,
-                    Roots: roots);
+                    CompilerRoots: compilerRoots);
             }
 
             /// <summary>The <see cref="Other"/> of a MiniDsl target whose class has a format's attribute too, which reports it.</summary>
@@ -1103,9 +1305,9 @@ namespace MiniDsl
             private const string FormatMarkerName = "MiniDsl.GeneratedLexerFormatAttribute";
 
             /// <summary>
-            /// The lexer a format's attribute marks, such as [GeneratedYamlLexer("x.ebnf", ExtraTerminals = ...)],
+            /// The lexer a format's attribute marks, such as [GeneratedYamlLexer("x.schema.json", ExtraTerminals = ...)],
             /// or null when <paramref name="symbol"/> has none. The attribute's class carries
-            /// [GeneratedLexerFormat(Layout = ...)], whose layout terminals come before the extra ones.
+            /// [GeneratedLexerFormat(Layout = ...)], whose layout terminals come first, then KEY and Scalar, then the extra ones.
             /// </summary>
             public static Target? FromFormat(INamedTypeSymbol symbol, ClassDeclarationSyntax syntax)
             {
@@ -1142,7 +1344,8 @@ namespace MiniDsl
                         symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
                         null,
                         WritesLex: symbol.GetMembers("Lex").Any(),
-                        Format: name.EndsWith("Attribute", StringComparison.Ordinal) ? name.Substring(0, name.Length - "Attribute".Length) : name);
+                        Format: name.EndsWith("Attribute", StringComparison.Ordinal) ? name.Substring(0, name.Length - "Attribute".Length) : name,
+                        Ebnf: EbnfOf(attribute));
                 }
 
                 return null;

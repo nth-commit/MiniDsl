@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace MiniDsl.Tests
 {
     /// <summary>
-    /// A compiler with [GeneratedCompilerRoot]s: Roots holds a value for each start, a compile of a
+    /// A compiler with [GeneratedCompilerRoot]s: Roots holds a value for each of the parser's roots, a compile of a
     /// root gives its result type, and CompileAny takes any root.
     /// </summary>
     public class RootsTests
@@ -41,7 +41,7 @@ namespace MiniDsl.Tests
                 {
                 }
 
-                [GeneratedParser(typeof(DemoLexer), Starts = new[] { "QueryDoc", "ReportDoc" })]
+                [GeneratedParser(typeof(DemoLexer), Roots = new[] { "QueryDoc", "ReportDoc" })]
                 public static partial class DemoParser
                 {
                     private static partial string? ExpectedLabel(Expectation at) => null;
@@ -110,17 +110,37 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
-        public void Hides_the_compiles_where_the_start_and_type_are_apart()
+        public void Hides_the_compiles_where_the_root_and_type_are_apart()
         {
-            var (compilation, _) = Generate(Roots, "", "namespace Demo { public static class Caller { public static object Old(string text) => DemoCompiler.Compile<BoundQuery>(text, DemoParser.Start.QueryDoc, false); } }");
+            var (compilation, _) = Generate(Roots, "", "namespace Demo { public static class Caller { public static object Old(string text) => DemoCompiler.Compile<BoundQuery>(text, DemoParser.Root.QueryDoc, false); } }");
             Assert.Contains(compilation.GetDiagnostics(), d => d.Id is "CS0122" or "CS1503");
         }
 
+        [Fact]
+        public void Names_the_roots_of_the_parser_and_compiler_beside_a_using_static_of_both()
+        {
+            var (compilation, diagnostics) = Generate(Roots, "", """
+                using static Demo.DemoParser;
+                using static Demo.DemoCompiler;
+                namespace Demo
+                {
+                    public static class Caller
+                    {
+                        public static BoundQuery? Compiled(string text) => DemoCompiler.Compile(text, Roots.QueryDoc).Value;
+                        public static Result Parsed(string text) => DemoParser.Parse(text, new DemoLexer.Problems(), Root.QueryDoc);
+                        public static int Count => AllRoots.Count;
+                    }
+                }
+                """);
+            Assert.Empty(diagnostics);
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        }
+
         [Theory]
-        [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))]", "PG028: The parser's start ReportDoc has no [GeneratedCompilerRoot]; give each start one, or none")]
-        [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport))] [GeneratedCompilerRoot(\"Clause\", typeof(BoundQuery))]", "PG027: [GeneratedCompilerRoot] names Clause, which isn't one of the parser's Starts")]
+        [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))]", "PG028: The parser's root ReportDoc has no [GeneratedCompilerRoot]; give each root one, or none")]
+        [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport))] [GeneratedCompilerRoot(\"Clause\", typeof(BoundQuery))]", "PG027: [GeneratedCompilerRoot] names Clause, which isn't one of the parser's Roots")]
         [InlineData("[GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"QueryDoc\", typeof(BoundQuery))] [GeneratedCompilerRoot(\"ReportDoc\", typeof(BoundReport))]", "PG032: [GeneratedCompilerRoot] names QueryDoc twice")]
-        public void Reports_roots_that_dont_fit_the_starts(string roots, string expected)
+        public void Reports_roots_that_dont_fit_the_parsers(string roots, string expected)
         {
             Assert.Contains(expected, Generate(roots, "").Diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}"));
         }

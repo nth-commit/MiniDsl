@@ -80,7 +80,7 @@ namespace MiniDsl.LanguageServer.Tests
         }
     }
 
-    [GeneratedParser(typeof(ReportsLexer), Starts = new[] { "QueryDoc", "ReportDoc" })]
+    [GeneratedParser(typeof(ReportsLexer), Roots = new[] { "QueryDoc", "ReportDoc" })]
     public static partial class RootedReportsParser
     {
         private static partial string? ExpectedLabel(Expectation at) => null;
@@ -104,7 +104,7 @@ namespace MiniDsl.LanguageServer.Tests
         };
     }
 
-    [GeneratedParser(typeof(ReportsLexer), Starts = new[] { "QueryDoc" })]
+    [GeneratedParser(typeof(ReportsLexer), Roots = new[] { "QueryDoc" })]
     public static partial class QueryOnlyParser
     {
         private static partial string? ExpectedLabel(Expectation at) => null;
@@ -132,7 +132,7 @@ namespace MiniDsl.LanguageServer.Tests
     {
     }
 
-    [GeneratedParser(typeof(ReportsLexer), Starts = new[] { "QueryDoc", "ReportDoc" })]
+    [GeneratedParser(typeof(ReportsLexer), Roots = new[] { "QueryDoc", "ReportDoc" })]
     public static partial class ReportsParser
     {
         private static partial string? ExpectedLabel(Expectation at) => null;

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Calc",
+  "description": "A calculation: params, the values computed from them, and what to print.",
+  "type": "object",
+  "properties": {
+    "params": {
+      "description": "The calculation's inputs, by name. A run can set each one.",
+      "type": "object",
+      "propertyNames": { "$ebnf": "Name" },
+      "additionalProperties": { "$ref": "#/$defs/Param" }
+    },
+    "let": {
+      "description": "Values computed from the params, by name, in order. Each can use the params and the values above it.",
+      "type": "object",
+      "propertyNames": { "$ebnf": "Name" },
+      "additionalProperties": { "title": "Let", "$ref": "#/$defs/Expression" }
+    },
+    "print": {
+      "description": "What a run prints: an expression each, which can use any param or value.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/Expression" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Param": {
+      "description": "A param: its type, and its default.",
+      "type": "object",
+      "properties": {
+        "type": { "title": "ParamType", "description": "The param's type.", "enum": ["number", "integer", "text"] },
+        "default": {
+          "description": "The param's value when a run doesn't set it. Without one, a run must set it.",
+          "type": ["number", "string"]
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "Expression": {
+      "description": "An expression: numbers, 'text', names, + - * / and brackets, and the functions abs, max, min, pow and round.",
+      "type": ["string", "number"],
+      "$ebnf": "Expression"
+    }
+  }
+}

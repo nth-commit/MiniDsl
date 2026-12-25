@@ -11,8 +11,8 @@ namespace MiniDsl.LanguageServer
         /// <summary>
         /// Compiles <paramref name="text"/>. A compile that throws gives an empty tree and one
         /// error at the start of the text, with the exception's message, so the editor shows it.
-        /// With <paramref name="fileName"/>, a language with more than one start compiles the text
-        /// as the start the name says.
+        /// With <paramref name="fileName"/>, a language with more than one root compiles the text
+        /// as the root the name says.
         /// </summary>
         public static Document Compile(DslLanguage language, string text, string? fileName = null)
         {

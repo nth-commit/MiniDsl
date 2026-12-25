@@ -2,8 +2,8 @@
 
   <!--
     The generator in the MiniDsl.Yaml package. For a lexer marked
-    [GeneratedYamlLexer("x.ebnf", ExtraTerminals = ...)], it writes Lex over YamlLexer, with an adapter
-    from YamlLexer to the lexer's own tokens, keywords, LexRange and problems. MiniDsl writes the
+    [GeneratedYamlLexer("x.schema.json", Ebnf = "x.ebnf")], it writes Lex over YamlLexer, with an adapter
+    from YamlLexer to the lexer's own tokens, LexRange and problems. MiniDsl writes the
     rest of the lexer. The package carries this assembly as an analyzer, so the project isn't packed.
   -->
 
@@ -15,11 +15,6 @@
     <IsPackable>false</IsPackable>
     <NoWarn>$(NoWarn);RS2008</NoWarn>
   </PropertyGroup>
-
-  <ItemGroup>
-    <!-- YamlSchemaGenerator reads the grammar with MiniDsl's own reader. -->
-    <Compile Include="../MiniDsl/Ebnf.cs" Link="Ebnf.cs" />
-  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />

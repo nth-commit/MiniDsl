@@ -14,10 +14,10 @@ namespace MiniDsl.Tests
     /// </summary>
     public class LexFormatTests
     {
+        private const string Schema = """{ "type": "object", "properties": { "price": { "$ebnf": "Price" } }, "additionalProperties": false }""";
+
         private const string Grammar = """
-            Shop  ::= Entry ( NEWLINE Entry )*
-            Entry ::= 'name' Word | 'items' INDENT Item ( NEWLINE Item )* DEDENT
-            Item  ::= Word Number
+            Price  ::= Number Word?
 
             Word   ::= [a-z]+
             Number ::= [0-9]+
@@ -42,7 +42,9 @@ namespace MiniDsl.Tests
                 [GeneratedLexerFormat(Layout = new[] { "NEWLINE", "INDENT", "DEDENT" })]
                 public sealed class GeneratedOutlineLexerAttribute : Attribute
                 {
-                    public GeneratedOutlineLexerAttribute(string grammar) { }
+                    public GeneratedOutlineLexerAttribute(string schema) { }
+
+                    public string? Ebnf { get; set; }
 
                     public string[] ExtraTerminals { get; set; } = new string[0];
                 }
@@ -93,6 +95,15 @@ namespace MiniDsl.Tests
         }
 
         [Fact]
+        public void Reports_a_grammar_in_place_of_the_schema()
+        {
+            var (_, diagnostics) = Generate("[GeneratedOutlineLexer(\"shop.ebnf\")]", parser: "[GeneratedParser(typeof(ShopLexer))] public static partial class ShopParser { }");
+            Assert.Equal(
+                "PG033: shop.ebnf: [GeneratedOutlineLexer] takes a JSON Schema, a file whose name ends with .schema.json; the grammar of the values goes in Ebnf",
+                string.Join("\n", diagnostics.Select(d => $"{d.Id}: {d.GetMessage()}")));
+        }
+
+        [Fact]
         public void Gives_a_parser_the_tokens_of_a_format_lexer()
         {
             var (compilation, diagnostics) = Generate(parser: "[GeneratedParser(typeof(ShopLexer))] public static partial class ShopParser { }");
@@ -100,7 +111,7 @@ namespace MiniDsl.Tests
             Assert.Contains(compilation.SyntaxTrees, t => t.FilePath.EndsWith("ShopParser.Parser.g.cs"));
         }
 
-        private const string Outline = "[GeneratedOutlineLexer(\"shop.ebnf\", ExtraTerminals = new[] { \"Word\", \"Number\" })]";
+        private const string Outline = "[GeneratedOutlineLexer(\"shop.schema.json\", Ebnf = \"shop.ebnf\", ExtraTerminals = new[] { \"Word\", \"Number\" })]";
 
         private static (Compilation Compilation, ImmutableArray<Diagnostic> Diagnostics) Generate(string attributes = Outline, string lex = "", string grammar = Grammar, string parser = "")
         {
@@ -110,7 +121,7 @@ namespace MiniDsl.Tests
                 new[] { CSharpSyntaxTree.ParseText((Lexer + "\nnamespace Demo { " + parser + " }").Replace("ATTRIBUTES", attributes).Replace("LEX", lex), parse) },
                 TestReferences.Platform,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-            CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.ebnf", grammar)), parse)
+            CSharpGeneratorDriver.Create(new[] { new ParserGenerator().AsSourceGenerator() }, ImmutableArray.Create<AdditionalText>(new Text("/demo/shop.schema.json", Schema), new Text("/demo/shop.ebnf", grammar)), parse)
                 .RunGeneratorsAndUpdateCompilation(compilation, out compilation, out var diagnostics);
             return (compilation, diagnostics);
         }

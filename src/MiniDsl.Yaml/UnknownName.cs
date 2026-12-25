@@ -77,7 +77,7 @@ namespace MiniDsl.Yaml
 
     /// <summary>
     /// Another place a name is defined. For a key, <see cref="Place"/> is the path of its mapping in
-    /// the grammar, such as <c>steps[*].source</c>, with <c>[*]</c> for any item and <c>*</c> for any
+    /// the schema, such as <c>steps[*].source</c>, with <c>[*]</c> for any item and <c>*</c> for any
     /// entry of a mapping of names, and empty at the top level.
     /// </summary>
     public sealed class NamePlace : IEquatable<NamePlace>
@@ -91,7 +91,7 @@ namespace MiniDsl.Yaml
         public string Place { get; }
 
         /// <summary>
-        /// A key the mapping has that rules this place out, being in its exclusive group with the
+        /// A key the mapping has that rules this place out, as the mapping can have one of it and the
         /// key the place is under, such as <c>join</c> for <c>steps[*].source</c>. Null when nothing does.
         /// </summary>
         public string? ExcludedBy { get; }
