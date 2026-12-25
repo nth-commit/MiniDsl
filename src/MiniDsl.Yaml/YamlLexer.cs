@@ -18,7 +18,7 @@ namespace MiniDsl.Yaml
     /// <item>With KEY among the grammar's terminals, each key of a mapping has a KEY before it, empty, at its start, so a grammar can tell a key from a value and a mapping from a sequence.</item>
     /// <item>Any other scalar is what the language's LexRange reads in its value.</item>
     /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". The second key and its value have no tokens, so the grammar and the binder see the first only.</item>
-    /// <item>Each error's Detail is a <see cref="YamlError"/>: <see cref="YamlError.DuplicateKey"/>, <see cref="YamlError.Unreadable"/>, <see cref="YamlError.ManyDocuments"/> or <see cref="YamlError.Alias"/>. A problem LexRange reports keeps its own.</item>
+    /// <item>Each error's Detail is a <see cref="YamlError"/>: <see cref="YamlError.DuplicateKey"/>, <see cref="YamlError.Unreadable"/> or a case of it, by SharpYaml's reason, <see cref="YamlError.ManyDocuments"/> or <see cref="YamlError.Alias"/>. A problem LexRange reports keeps its own.</item>
     /// </list>
     /// So the grammar lists NEWLINE, INDENT and DEDENT, and the generated parser recovers from a
     /// broken entry as it does from a broken line.
@@ -120,7 +120,8 @@ namespace MiniDsl.Yaml
             {
                 var start = System.Math.Min(e.Start.Index, text.Length);
                 var end = System.Math.Max(start, System.Math.Min(e.End.Index, text.Length));
-                Report(language, YamlSpan.FromBounds(start, end), new YamlError.Unreadable(e.Reason ?? e.Message));
+                var reported = YamlSpan.FromBounds(start, end);
+                Report(language, reported, YamlReasons.Of(e.Reason ?? e.Message, text, reported));
                 tokens.Add(language.Layout(YamlLayout.Error, new YamlSpan(start, 0)));
             }
 

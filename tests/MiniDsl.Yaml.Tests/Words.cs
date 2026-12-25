@@ -25,6 +25,9 @@ namespace MiniDsl.Yaml.Tests
 
         public List<string> Problems { get; } = new List<string>();
 
+        /// <summary>The Detail of each problem, in the order of <see cref="Problems"/>.</summary>
+        public List<object?> Details { get; } = new List<object?>();
+
         public WordToken Layout(YamlLayout layout, YamlSpan span) => new WordToken(layout.ToString(), "", span, span);
 
         /// <summary>Whether the language has KEY, as a grammar with KEY among its terminals does.</summary>
@@ -60,7 +63,11 @@ namespace MiniDsl.Yaml.Tests
 
         public WordToken Moved(WordToken token, YamlSpan span, YamlSpan extent) => token with { Span = span, Extent = extent };
 
-        public void Error(YamlSpan span, string message, object? detail) => Problems.Add($"{span}: {message}");
+        public void Error(YamlSpan span, string message, object? detail)
+        {
+            Problems.Add($"{span}: {message}");
+            Details.Add(detail);
+        }
 
         /// <summary>The tokens of <paramref name="text"/>, then its problems, a line each.</summary>
         public static string Show(string text, params string[] keywords) => Show(new Words(keywords), text);

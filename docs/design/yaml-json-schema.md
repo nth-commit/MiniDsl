@@ -184,7 +184,18 @@ mistake, so a language can word each its own way. MiniDsl's [GeneratedCompiler] 
 problem into the language's own error in `ErrorOf`, from its `Detail`.
 
 - **The lexer**: `Unreadable` (YAML the reader stops at, with its reason), `ManyDocuments`,
-  `DuplicateKey` and `Alias`. A problem the language's `LexRange` reports keeps its own `Detail`.
+  `DuplicateKey` and `Alias`.
+- **What SharpYaml can't read**: SharpYaml's scanner and parser say what stopped them only in a fixed
+  set of messages, with a position and no code. `YamlReasons` maps each message, word for word, to a
+  case that derives from `Unreadable`, so an arm for `Unreadable` still matches them all:
+  `TabIndentation`, `UnclosedFlow` (`Kind`, and `Open`, the bracket, found by reading the text up to
+  where SharpYaml gave up, since it reports the end), `UnclosedQuote` (`Quote`, `Open`), `BadEscape`,
+  `MisplacedIndicator` (`:`, `-` or `?`), `ExpectedItem`, `ExpectedKey`, `MissingColon`,
+  `InvalidCharacter`, `CommentWithoutSpace` and `NotIndented`. The messages about YAML a language
+  rarely uses (directives, tags, anchors, block scalar headers, document markers, an empty node in a
+  flow) have no case: they, and any message it doesn't know, are a plain `Unreadable`. A case is what SharpYaml found, which isn't always the mistake: a key indented deeper
+  than its siblings is a misplaced `:`, and one indented less in a sequence's item is an
+  `ExpectedItem`. `YamlReasonsTests` fails when SharpYaml no longer has a mapped message. A problem the language's `LexRange` reports keeps its own `Detail`.
 - **`CheckKeys(text, keys, problems)`**, written on the lexer, for the compiler's `Check`, which runs
   after the parse and before binding:
   - a syntax error at a key its mapping doesn't allow is replaced, in place, by the same error with a
