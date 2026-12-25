@@ -79,7 +79,7 @@ print:
 5:6 Lexical: While parsing a flow sequence, did not find expected ',' or ']'.
 ```
 
-So is a key a mapping already has, at any depth, at the repeat: `3:1 Lexical: The key 'let' appears more than once here`. The repeat and its value have no tokens, so the grammar and the binder see the first key only.
+So is a key a mapping already has, at any depth, at the repeat: `3:1 Lexical: The key 'let' appears more than once here`. The repeat and its value have no tokens, so the grammar and the binder see the first key only. `YamlPaths.At(text, offset)` names a place by its path in the YAML, such as `fields.total`, from the text, so it names the repeat too.
 
 ## Architecture
 
