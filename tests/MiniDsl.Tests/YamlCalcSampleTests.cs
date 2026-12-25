@@ -89,6 +89,22 @@ namespace MiniDsl.Tests
                     """));
         }
 
+        /// <summary>A repeated key is one problem, and the first key's value is the one that counts.</summary>
+        [Fact]
+        public void Keeps_the_first_of_a_repeated_key()
+        {
+            Assert.Equal(
+                "3:3 Lexical: The key 'b' appears more than once here",
+                Run("""
+                    let:
+                      b: 2
+                      b:
+                        - 1
+                        - { c: 3 }
+                    print: [ b ]
+                    """));
+        }
+
         /// <summary>Each line gets one problem, at the place in the YAML where it is.</summary>
         [Fact]
         public void Reports_a_problem_a_line_at_its_place()

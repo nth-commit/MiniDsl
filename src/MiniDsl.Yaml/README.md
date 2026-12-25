@@ -79,7 +79,7 @@ print:
 5:6 Lexical: While parsing a flow sequence, did not find expected ',' or ']'.
 ```
 
-So is a key a mapping already has, at any depth, at the repeat: `3:1 Lexical: The key 'let' appears more than once here`. Its tokens are as any key's, so the binder still reads both; one that builds a dictionary of keys should keep the first.
+So is a key a mapping already has, at any depth, at the repeat: `3:1 Lexical: The key 'let' appears more than once here`. The repeat and its value have no tokens, so the grammar and the binder see the first key only.
 
 ## Architecture
 

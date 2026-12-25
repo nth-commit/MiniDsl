@@ -17,7 +17,7 @@ namespace MiniDsl.Yaml
     /// <item>A key whose text the grammar quotes is that keyword, quoted in the YAML or not.</item>
     /// <item>With KEY among the grammar's terminals, each key of a mapping has a KEY before it, empty, at its start, so a grammar can tell a key from a value and a mapping from a sequence.</item>
     /// <item>Any other scalar is what the language's LexRange reads in its value.</item>
-    /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". Its tokens are as any key's.</item>
+    /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". The second key and its value have no tokens, so the grammar and the binder see the first only.</item>
     /// </list>
     /// So the grammar lists NEWLINE, INDENT and DEDENT, and the generated parser recovers from a
     /// broken entry as it does from a broken line.
@@ -41,12 +41,31 @@ namespace MiniDsl.Yaml
             var parser = Parser.CreateParser(new StringReader(text));
             var open = new Stack<Collection>();
             var documents = 0;
+            // While a repeated key's value is left out: -1 for none, 0 before its value starts,
+            // and otherwise how deep in its collections the events are.
+            var skipping = -1;
             try
             {
                 while (parser.MoveNext())
                 {
                     var current = parser.Current!;
                     var span = YamlSpan.FromBounds(current.Start.Index, current.End.Index);
+                    if (skipping >= 0 && current is MappingStart or SequenceStart or MappingEnd or SequenceEnd or SharpYaml.Events.Scalar or AnchorAlias)
+                    {
+                        if (skipping == 0)
+                        {
+                            open.Peek().Nodes++;
+                        }
+
+                        skipping += current is MappingStart or SequenceStart ? 1 : current is MappingEnd or SequenceEnd ? -1 : 0;
+                        if (skipping == 0)
+                        {
+                            skipping = -1;
+                        }
+
+                        continue;
+                    }
+
                     switch (current)
                     {
                         case DocumentStart when ++documents > 1:
@@ -75,6 +94,9 @@ namespace MiniDsl.Yaml
                             if (isKey && !open.Peek().Keys.Add(scalar.Value))
                             {
                                 language.Error(Content(text, span), $"The key '{scalar.Value}' appears more than once here");
+                                open.Peek().Nodes++;
+                                skipping = 0;
+                                break;
                             }
 
                             Node(open, tokens, language, span.Start);

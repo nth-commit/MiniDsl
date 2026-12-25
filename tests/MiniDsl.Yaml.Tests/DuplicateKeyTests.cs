@@ -34,6 +34,14 @@ namespace MiniDsl.Yaml.Tests
         }
 
         [Fact]
+        public void Leaves_out_the_repeated_key_and_its_value()
+        {
+            var once = TaskLexer.Lex("name: a\nnote: b\n", new TaskLexer.Problems());
+            var twice = TaskLexer.Lex("name: a\nnote: b\nname:\n  - from: c\n  - d\n", new TaskLexer.Problems());
+            Assert.Equal(once.Select(t => t.Kind).Take(once.Count - 1), twice.Select(t => t.Kind).Take(twice.Count - 1));
+        }
+
+        [Fact]
         public void Allows_one_key_in_two_mappings()
         {
             Assert.Empty(Problems("range:\n  - from: a\n  - from: b\nnote:\n  from: c\n"));
