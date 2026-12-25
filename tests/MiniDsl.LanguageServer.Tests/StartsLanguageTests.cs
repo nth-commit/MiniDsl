@@ -95,9 +95,7 @@ namespace MiniDsl.LanguageServer.Tests
     {
         private static partial string Prepare(BindingUnit root, string input) => input;
 
-        private static partial ReportsError LexicalError(ReportsLexer.Problem problem) => ReportsError.Input;
-
-        private static partial ReportsError SyntaxError(RootedReportsParser.Diagnostic error) => ReportsError.Syntax;
+        private static partial ReportsError ErrorOf(ReportsLexer.Problem problem) => problem.Stage == ReportsLexer.Stage.Syntax ? ReportsError.Syntax : ReportsError.Input;
 
         private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
         {
@@ -118,9 +116,7 @@ namespace MiniDsl.LanguageServer.Tests
     [GeneratedCompilerRoot("QueryDoc", typeof(string))]
     public static partial class QueryOnlyCompiler
     {
-        private static partial ReportsError LexicalError(ReportsLexer.Problem problem) => ReportsError.Input;
-
-        private static partial ReportsError SyntaxError(QueryOnlyParser.Diagnostic error) => ReportsError.Syntax;
+        private static partial ReportsError ErrorOf(ReportsLexer.Problem problem) => problem.Stage == ReportsLexer.Stage.Syntax ? ReportsError.Syntax : ReportsError.Input;
 
         private static partial Bound<string> Process(BindingUnit unit, Binding binding) => Bound<string>.Of("query");
     }
@@ -148,9 +144,7 @@ namespace MiniDsl.LanguageServer.Tests
     [GeneratedCompiler(typeof(ReportsParser), Binds = typeof(string), BindingUnits = new[] { "QueryDoc", "ReportDoc" }, Error = typeof(ReportsError))]
     public static partial class ReportsCompiler
     {
-        private static partial ReportsError LexicalError(ReportsLexer.Problem problem) => ReportsError.Input;
-
-        private static partial ReportsError SyntaxError(ReportsParser.Diagnostic error) => ReportsError.Syntax;
+        private static partial ReportsError ErrorOf(ReportsLexer.Problem problem) => problem.Stage == ReportsLexer.Stage.Syntax ? ReportsError.Syntax : ReportsError.Input;
 
         private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
         {

@@ -178,8 +178,9 @@ namespace MiniDsl
                     /// The language's own type for what is wrong, usually a union or a record with a case
                     /// for each mistake. With it, the class has a <c>Problem</c> of its own, whose
                     /// <c>Error</c> is one of these, beside its span and message. The class implements
-                    /// <c>LexicalError</c> and <c>SyntaxError</c>, which give the one for a problem of the
-                    /// lexer or the parser, and <c>Bound&lt;T&gt;.Error</c> takes the one for a semantic error.
+                    /// <c>ErrorOf</c>, which gives the one for a problem the lexer, the parser or
+                    /// <c>Check</c> reported from its <c>Detail</c>, and <c>Bound&lt;T&gt;.Error</c> takes
+                    /// the one for a semantic error.
                     /// </summary>
                     public global::System.Type? Error { get; set; }
                 }
@@ -279,13 +280,14 @@ namespace MiniDsl
             /// <summary>An error or warning in the text, from one stage of a compile.</summary>
             public sealed class Problem
             {
-                public Problem(Stage stage, Span span, string message, bool isError = true, string? code = null)
+                public Problem(Stage stage, Span span, string message, bool isError = true, string? code = null, object? detail = null)
                 {
                     Stage = stage;
                     Span = span;
                     Message = message;
                     IsError = isError;
                     Code = code;
+                    Detail = detail;
                 }
 
                 public Stage Stage { get; }
@@ -300,6 +302,13 @@ namespace MiniDsl
 
                 /// <summary>The reporter's own code for the problem, for a tool that sorts problems by kind; null for none.</summary>
                 public string? Code { get; }
+
+                /// <summary>
+                /// What the reporter knows about the problem, as its own type: the parser's
+                /// <c>Diagnostic</c> for a syntax error, or what a lexer or a check gives, such as
+                /// MiniDsl.Yaml's <c>YamlError</c>. Null for none.
+                /// </summary>
+                public object? Detail { get; }
 
                 public override string ToString() => $"{Span}: {Message}";
             }
@@ -318,17 +327,32 @@ namespace MiniDsl
                 /// <summary>The problems reported so far, in the order they were reported.</summary>
                 public global::System.Collections.Generic.IReadOnlyList<Problem> Reported => _reported;
 
-                public void Error(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, true, code));
+                public void Error(Span span, string message, string? code = null, object? detail = null) => Report(new Problem(Stage, span, message, true, code, detail));
 
-                public void Warning(Span span, string message, string? code = null) => Report(new Problem(Stage, span, message, false, code));
+                public void Warning(Span span, string message, string? code = null, object? detail = null) => Report(new Problem(Stage, span, message, false, code, detail));
 
                 /// <summary>
                 /// An error in the form of the text that the grammar doesn't catch, such as a line out
                 /// of order. It is a syntax error, so the line gets no semantic errors.
                 /// </summary>
-                public void SyntaxError(Span span, string message, string? code = null) => Report(new Problem(Stage.Syntax, span, message, true, code));
+                public void SyntaxError(Span span, string message, string? code = null, object? detail = null) => Report(new Problem(Stage.Syntax, span, message, true, code, detail));
 
                 public void Report(Problem problem) => _reported.Add(problem);
+
+                /// <summary>
+                /// Puts <paramref name="replacement"/> where <paramref name="reported"/> is, such as a
+                /// check that knows more about a syntax error than the parser does.
+                /// </summary>
+                public void Replace(Problem reported, Problem replacement)
+                {
+                    var index = _reported.IndexOf(reported);
+                    if (index < 0)
+                    {
+                        throw new global::System.ArgumentException("The problem wasn't reported here", nameof(reported));
+                    }
+
+                    _reported[index] = replacement;
+                }
             }
             """;
 

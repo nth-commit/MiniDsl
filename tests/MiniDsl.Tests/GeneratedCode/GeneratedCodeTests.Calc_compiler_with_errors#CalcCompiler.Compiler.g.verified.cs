@@ -37,14 +37,13 @@ namespace Demo
             public override string ToString() => $"{Span}: {Message}";
         }
 
-        /// <summary>The <see cref="Problem.Error"/> of <paramref name="problem"/>, which the lexer reported.</summary>
-        private static partial global::Demo.CalcError LexicalError(global::Demo.CalcLexer.Problem problem);
-
         /// <summary>
-        /// The <see cref="Problem.Error"/> of <paramref name="error"/>, which the parser reported:
-        /// its At is the place in the grammar where the parse failed.
+        /// The <see cref="Problem.Error"/> of <paramref name="problem"/>, which the lexer, the
+        /// parser or <see cref="Check"/> reported. Its Detail is what the reporter knows: for a
+        /// syntax error from the parser, its <see cref="global::Demo.Calc.Diagnostic"/>, whose At is the
+        /// place in the grammar where the parse failed.
         /// </summary>
-        private static partial global::Demo.CalcError SyntaxError(global::Demo.Calc.Diagnostic error);
+        private static partial global::Demo.CalcError ErrorOf(global::Demo.CalcLexer.Problem problem);
 
         /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
         public sealed class Reference
@@ -91,7 +90,7 @@ namespace Demo
         }
 
         /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result.</summary>
-        public static Compilation<global::Demo.Calc.FileSyntax> Compile(string text) => Compile<global::Demo.Calc.FileSyntax>(text, (root, _) => root);
+        public static Compilation<global::Demo.Calc.FileSyntax> Compile(string text) => Compile<global::Demo.Calc.FileSyntax>(text, (root, _) => root, (root, problems) => Check(text, root, problems));
 
         /// <summary>
         /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -100,22 +99,32 @@ namespace Demo
         /// </summary>
         public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => global::Demo.Calc.ExpectedAt(text, offset);
 
-        private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<global::Demo.Calc.FileSyntax, global::System.Collections.Generic.List<global::Demo.CalcCompiler.Problem>, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
-        {
-            var lexical = new global::Demo.CalcLexer.Problems { Stage = global::Demo.CalcLexer.Stage.Lexical };
-            var parse = global::Demo.Calc.Parse(text, lexical);
-            var problems = new global::System.Collections.Generic.List<global::Demo.CalcCompiler.Problem>();
-            foreach (var problem in lexical.Reported)
-            {
-                problems.Add(new global::Demo.CalcCompiler.Problem(problem.Stage, problem.Span, problem.Message, LexicalError(problem), problem.IsError, problem.Code));
-            }
+        /// <summary>
+        /// Checks <paramref name="text"/> for what its grammar doesn't, after it parses and before
+        /// anything binds, such as MiniDsl.Yaml's keys. Its problems are at the semantic stage,
+        /// unless it reports them at another, and it can replace a problem the lexer or the parser
+        /// reported with one that says more. Implement it, as <c>static partial void Check</c>,
+        /// to have it run.
+        /// </summary>
+        static partial void Check(string text, global::Demo.Calc.FileSyntax syntax, global::Demo.CalcLexer.Problems problems);
 
+        private static Compilation<TResult> Compile<TResult>(string text, global::System.Func<global::Demo.Calc.FileSyntax, global::System.Collections.Generic.List<global::Demo.CalcCompiler.Problem>, TResult?> bind, global::System.Action<global::Demo.Calc.FileSyntax, global::Demo.CalcLexer.Problems>? check, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+        {
+            var reported = new global::Demo.CalcLexer.Problems { Stage = global::Demo.CalcLexer.Stage.Lexical };
+            var parse = global::Demo.Calc.Parse(text, reported);
             foreach (var error in parse.Diagnostics)
             {
-                problems.Add(new global::Demo.CalcCompiler.Problem(global::Demo.CalcLexer.Stage.Syntax, error.Span, error.Message, SyntaxError(error)));
+                reported.Report(new global::Demo.CalcLexer.Problem(global::Demo.CalcLexer.Stage.Syntax, error.Span, error.Message, true, null, error));
             }
 
             var syntax = new global::Demo.Calc.FileSyntax(parse.Root);
+            reported.Stage = global::Demo.CalcLexer.Stage.Semantic;
+            check?.Invoke(syntax, reported);
+            var problems = new global::System.Collections.Generic.List<global::Demo.CalcCompiler.Problem>();
+            foreach (var problem in reported.Reported)
+            {
+                problems.Add(new global::Demo.CalcCompiler.Problem(problem.Stage, problem.Span, problem.Message, ErrorOf(problem), problem.IsError, problem.Code));
+            }
             var value = bind(syntax, problems);
             var kept = FirstStageOfEachLine(text, problems);
             return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
@@ -341,7 +350,7 @@ namespace Demo
             where T : notnull
         {
             var references = new global::System.Collections.Generic.List<Reference>();
-            return Compile<T>(text, (root, problems) => Binding.Run<T>(root, sweep, problems, references).TryGet(out var value) ? value : default, references);
+            return Compile<T>(text, (root, problems) => Binding.Run<T>(root, sweep, problems, references).TryGet(out var value) ? value : default, (root, problems) => Check(text, root, problems), references);
         }
 
 

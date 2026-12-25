@@ -641,8 +641,8 @@ namespace MiniDsl.Tests
         }
 
         /// <summary>
-        /// With Error, each problem holds the language's own error: LexicalError gives it for a
-        /// problem of the lexer, SyntaxError for one of the parser, and Bound.Error takes it. A
+        /// With Error, each problem holds the language's own error: ErrorOf gives it for a problem
+        /// of the lexer or the parser from its Detail, and Bound.Error takes it. A
         /// compile keeps the same problems as without it, with their spans and messages.
         /// </summary>
         [Fact]
@@ -677,8 +677,7 @@ namespace MiniDsl.Tests
 
         /// <summary>A class that leaves out a hook, or an error's type, doesn't compile, so no problem goes without one.</summary>
         [Theory]
-        [InlineData("private static partial CalcError LexicalError(CalcLexer.Problem problem) => new CalcError.Unreadable(problem.Span.Length);", "", "CS8795")]
-        [InlineData("private static partial CalcError SyntaxError(Diagnostic error) => new CalcError.Incomplete(error.At);", "", "CS8795")]
+        [InlineData("private static partial CalcError ErrorOf(CalcLexer.Problem problem) => problem.Detail is Diagnostic error ? new CalcError.Incomplete(error.At) : new CalcError.Unreadable(problem.Span.Length);", "", "CS8795")]
         [InlineData(", new CalcError.Undefined(name.Text))", ")", "CS7036")]
         public void Needs_an_error_for_each_problem(string part, string replacement, string expected)
         {
@@ -701,13 +700,72 @@ namespace MiniDsl.Tests
                     public static partial class CalcCompiler
                     {
                         public static string Run(string text) => string.Join(", ", Compile(text).Problems.Select(p => p.Error));
-                        private static partial string LexicalError(CalcLexer.Problem problem) => "lexical";
-                        private static partial string SyntaxError(Calc.Diagnostic error) => "syntax";
+                        private static partial string ErrorOf(CalcLexer.Problem problem) => problem.Detail is Calc.Diagnostic ? "syntax" : "lexical";
                     }
                 }
                 """).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
 
             Assert.Equal("syntax, lexical", run.Invoke(null, new object[] { "print\nprint ?" }));
+        }
+
+        /// <summary>
+        /// Check runs after the parse and before binding. A problem it reports is at the semantic
+        /// stage, and it can replace a syntax error, whose Detail is the parser's Diagnostic, with
+        /// one that says more.
+        /// </summary>
+        [Fact]
+        public void Checks_the_text_between_parse_and_bind()
+        {
+            var run = Build(
+                Compiler,
+                """
+                using System.Linq;
+
+                namespace Demo
+                {
+                    public static partial class CalcCompiler
+                    {
+                        public static string Run(string text) => string.Join("\n", Compile(text).Problems.Select(p => $"{p.Stage} {p.Span.Start}: {p.Message}, {p.Detail?.GetType().Name}"));
+
+                        static partial void Check(string text, Calc.ProgramSyntax syntax, CalcLexer.Problems problems)
+                        {
+                            foreach (var problem in problems.Reported.ToList())
+                            {
+                                if (problem.Detail is Calc.Diagnostic)
+                                {
+                                    problems.Replace(problem, new CalcLexer.Problem(problem.Stage, problem.Span, "Checked: " + problem.Message, true, null, "more"));
+                                }
+                            }
+
+                            if (syntax.Statements.Count > 1)
+                            {
+                                problems.Error(new CalcLexer.Span(0, 0), "One statement is enough");
+                            }
+                        }
+                    }
+                }
+                """).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
+
+            Assert.Equal(
+                "Semantic 0: One statement is enough, \nSyntax 17: Checked: Expected Number or Name, found the end of the input, String",
+                run.Invoke(null, new object[] { "print 1\nprint 1 +" }));
+        }
+
+        /// <summary>With Error, ErrorOf gives the error of a problem Check reports, from its Detail.</summary>
+        [Fact]
+        public void Gives_a_checks_problem_the_languages_own_error()
+        {
+            var checks = TypedEvaluator.Replace(
+                "private static partial CalcError ErrorOf(CalcLexer.Problem problem) => problem.Detail is Diagnostic error",
+                """
+                static partial void Check(string text, ProgramSyntax syntax, CalcLexer.Problems problems) =>
+                        problems.Error(new CalcLexer.Span(0, 5), "Print is old", null, new CalcError.Undefined("print"));
+
+                    private static partial CalcError ErrorOf(CalcLexer.Problem problem) => problem.Detail is CalcError own ? own : problem.Detail is Diagnostic error
+                """);
+            var run = Build(TypedCompiler, checks).GetType("Demo.CalcCompiler")!.GetMethod("Run")!;
+
+            Assert.Equal("Semantic 0: Print is old, Undefined { Name = print }", run.Invoke(null, new object[] { "print 1" }));
         }
 
         /// <summary>
@@ -731,8 +789,7 @@ namespace MiniDsl.Tests
                     {
                         private static partial Func<string, string?> Prepare(Calc.ProgramSyntax root, Dictionary<string, string?> input) => name => input.TryGetValue(name, out var value) ? value : null;
                         private static partial Bound<List<string?>> Process(BindingUnit unit, Binding binding) => Bound<List<string?>>.Of(new List<string?> { binding.Context("x") });
-                        private static partial KeyValuePair<string, string?> LexicalError(CalcLexer.Problem problem) => new KeyValuePair<string, string?>("lexical", null);
-                        private static partial KeyValuePair<string, string?> SyntaxError(Calc.Diagnostic error) => new KeyValuePair<string, string?>("syntax", null);
+                        private static partial KeyValuePair<string, string?> ErrorOf(CalcLexer.Problem problem) => new KeyValuePair<string, string?>(problem.Stage.ToString(), null);
                     }
                 }
                 """);
@@ -757,8 +814,7 @@ namespace MiniDsl.Tests
 
                 public static partial class CalcCompiler
                 {
-                    private static partial CalcError LexicalError(CalcLexer.Problem problem) => new CalcError.Unreadable(problem.Span.Length);
-                    private static partial CalcError SyntaxError(Diagnostic error) => new CalcError.Incomplete(error.At);
+                    private static partial CalcError ErrorOf(CalcLexer.Problem problem) => problem.Detail is Diagnostic error ? new CalcError.Incomplete(error.At) : new CalcError.Unreadable(problem.Span.Length);
 
                 """);
 

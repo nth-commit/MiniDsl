@@ -85,7 +85,7 @@ namespace MiniDsl.Tests
 
         /// <summary>
         /// A compiler with an error type of its own, the union CalcError: each stage's problems get one of its
-        /// cases, from LexicalError, SyntaxError, and the Bound.Error of Process.
+        /// cases, from ErrorOf, which reads a problem's Detail, and the Bound.Error of Process.
         /// </summary>
         private const string CalcErrorsCompilerClass = """
             #nullable enable
@@ -108,12 +108,11 @@ namespace MiniDsl.Tests
                 [GeneratedCompiler(typeof(Calc), Binds = typeof(string), BindingUnits = new[] { "File", "Line" }, Error = typeof(CalcError))]
                 internal static partial class CalcCompiler
                 {
-                    private static partial CalcError LexicalError(CalcLexer.Problem problem) => new UnreadableText(problem.Span.Length);
-
-                    private static partial CalcError SyntaxError(Diagnostic error) => error.At switch
+                    private static partial CalcError ErrorOf(CalcLexer.Problem problem) => problem.Detail switch
                     {
-                        Position.Let_Equals => new MissingValue(),
-                        _ => new InvalidSyntax(error.Expected, error.Found),
+                        Diagnostic { At: Position.Let_Equals } => new MissingValue(),
+                        Diagnostic error => new InvalidSyntax(error.Expected, error.Found),
+                        _ => new UnreadableText(problem.Span.Length),
                     };
 
                     private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch

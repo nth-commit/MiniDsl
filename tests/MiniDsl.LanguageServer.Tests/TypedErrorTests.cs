@@ -47,9 +47,7 @@ namespace MiniDsl.LanguageServer.Tests
     [GeneratedCompiler(typeof(NamesParser), Binds = typeof(string), BindingUnits = new[] { "Names" }, Error = typeof(NamesError))]
     public static partial class NamesCompiler
     {
-        private static partial NamesError LexicalError(NamesLexer.Problem problem) => NamesError.Unreadable;
-
-        private static partial NamesError SyntaxError(NamesParser.Diagnostic error) => NamesError.Malformed;
+        private static partial NamesError ErrorOf(NamesLexer.Problem problem) => problem.Stage == NamesLexer.Stage.Syntax ? NamesError.Malformed : NamesError.Unreadable;
 
         private static partial Bound<string> Process(BindingUnit unit, Binding binding) => unit switch
         {

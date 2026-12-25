@@ -1943,7 +1943,7 @@ namespace MiniDsl
                     where T : notnull
                 {
                     var references = new global::System.Collections.Generic.List<Reference>();
-                    return Compile<T>(text, start, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
+                    return Compile<T>(text, start, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, (root, problems) => Check(text, root{{inputArgument}}, problems), references);
                 }
                 """;
             var rootMembers = hasRoots ? RootMembers(inputParameter, inputArgument) : "";
@@ -2123,7 +2123,7 @@ namespace MiniDsl
                     where T : notnull
                 {
                     var references = new global::System.Collections.Generic.List<Reference>();
-                    return Compile<T>(text{{firstArgument}}, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, references);
+                    return Compile<T>(text{{firstArgument}}, (root, problems) => Binding.Run<T>(root{{inputArgument}}, sweep, problems, references).TryGet(out var value) ? value : default, (root, problems) => Check(text, root{{inputArgument}}, problems), references);
                 }{{boundStarts}}{{rootMembers}}
 
                 """);
@@ -2237,6 +2237,9 @@ namespace MiniDsl
 
         // ------------------------------------------------------------ compiler
 
+        /// <summary>What a compile that only parses passes as its check: Check, or with Input none, since Check takes one.</summary>
+        private string TreeCheck => _target.Input == null ? "(root, problems) => Check(text, root, problems)" : "null";
+
         /// <summary>The type of a compile's problems: the lexer's, or with Error the compiler's own.</summary>
         private string CompilerProblem => _target.Error == null ? Shared + ".Problem" : _target.FullName + ".Problem";
 
@@ -2285,14 +2288,13 @@ namespace MiniDsl
                     public override string ToString() => $"{Span}: {Message}";
                 }
 
-                /// <summary>The <see cref="Problem.Error"/> of <paramref name="problem"/>, which the lexer reported.</summary>
-                private static partial {{error}} LexicalError({{Shared}}.Problem problem);
-
                 /// <summary>
-                /// The <see cref="Problem.Error"/> of <paramref name="error"/>, which the parser reported:
-                /// its At is the place in the grammar where the parse failed.
+                /// The <see cref="Problem.Error"/> of <paramref name="problem"/>, which the lexer, the
+                /// parser or <see cref="Check"/> reported. Its Detail is what the reporter knows: for a
+                /// syntax error from the parser, its <see cref="{{Parser}}.Diagnostic"/>, whose At is the
+                /// place in the grammar where the parse failed.
                 /// </summary>
-                private static partial {{error}} SyntaxError({{Parser}}.Diagnostic error);
+                private static partial {{error}} ErrorOf({{Shared}}.Problem problem);
 
                 """);
         }
@@ -2310,15 +2312,12 @@ namespace MiniDsl
                 return "";
             }
 
-            var problem = _target.Error == null
-                ? "problem"
-                : $"new {CompilerProblem}(problem.Stage, problem.Span, problem.Message, LexicalError(problem), problem.IsError, problem.Code)";
             var cases = string.Join("\n", _starts.Select(s => $"        case {Parser}.Kind.{Id(s)}: return new BindingUnit(new {Parser}.{s}Syntax(node));"));
             return $$"""
 
 
                 /// <summary>Lexes and parses <paramref name="text"/> as <paramref name="start"/>, with the tree as the result.</summary>
-                public static Compilation<{{root}}> Compile(string text, {{Parser}}.Start start) => Compile<{{root}}>(text, start, (root, _) => root);
+                public static Compilation<{{root}}> Compile(string text, {{Parser}}.Start start) => Compile<{{root}}>(text, start, (root, _) => root, {{TreeCheck}});
 
                 /// <summary>The view of <paramref name="node"/>, the root of a whole input, as a BindingUnit.</summary>
                 private static BindingUnit RootOf({{Parser}}.Node node)
@@ -2348,35 +2347,29 @@ namespace MiniDsl
                 TypedProblem(wrong);
             }
 
-            var parse = _target.Error == null
-                ? $$"""
-                    var problems = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
-                    var parse = {{Parser}}.Parse(text, problems{{startArgument}});
-                    foreach (var error in parse.Diagnostics)
-                    {
-                        problems.Report(new {{Shared}}.Problem({{Shared}}.Stage.Syntax, error.Span, error.Message));
-                    }
+            var reported = _target.Error == null ? "problems" : "reported";
+            var typed = _target.Error == null ? "" : $$"""
 
-                    var syntax = {{rootOf}};
-                    problems.Stage = {{Shared}}.Stage.Semantic;
-                """
-                : $$"""
-                    var lexical = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
-                    var parse = {{Parser}}.Parse(text, lexical{{startArgument}});
                     var problems = new {{ProblemSink}}();
-                    foreach (var problem in lexical.Reported)
+                    foreach (var problem in reported.Reported)
                     {
-                        problems.Add(new {{CompilerProblem}}(problem.Stage, problem.Span, problem.Message, LexicalError(problem), problem.IsError, problem.Code));
+                        problems.Add(new {{CompilerProblem}}(problem.Stage, problem.Span, problem.Message, ErrorOf(problem), problem.IsError, problem.Code));
                     }
-
+                """;
+            var parse = $$"""
+                    var {{reported}} = new {{Shared}}.Problems { Stage = {{Shared}}.Stage.Lexical };
+                    var parse = {{Parser}}.Parse(text, {{reported}}{{startArgument}});
                     foreach (var error in parse.Diagnostics)
                     {
-                        problems.Add(new {{CompilerProblem}}({{Shared}}.Stage.Syntax, error.Span, error.Message, SyntaxError(error)));
+                        {{reported}}.Report(new {{Shared}}.Problem({{Shared}}.Stage.Syntax, error.Span, error.Message, true, null, error));
                     }
 
                     var syntax = {{rootOf}};
+                    {{reported}}.Stage = {{Shared}}.Stage.Semantic;
+                    check?.Invoke(syntax, {{reported}});{{typed}}
                 """;
-            var reported = _target.Error == null ? "problems.Reported" : "problems";
+            var kept = _target.Error == null ? "problems.Reported" : "problems";
+            var inputParameter = _target.Input == null ? "" : $", {_target.Input} input";
             Lines($$"""
                 /// <summary>A place in the text that names a unit: a name, and the unit that declares it.</summary>
                 public sealed class Reference
@@ -2423,7 +2416,7 @@ namespace MiniDsl
                 }
 
                 /// <summary>Lexes and parses <paramref name="text"/>, with the tree as the result.</summary>
-                public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text{{firstArgument}}, (root, _) => root);{{CompilerStartMembers(root)}}
+                public static Compilation<{{root}}> Compile(string text) => Compile<{{root}}>(text{{firstArgument}}, (root, _) => root, {{TreeCheck}});{{CompilerStartMembers(root)}}
 
                 /// <summary>
                 /// The terminals the grammar lets stand at the first token of <paramref name="text"/>
@@ -2432,11 +2425,20 @@ namespace MiniDsl
                 /// </summary>
                 public static global::System.Collections.Generic.IReadOnlyList<string> ExpectedAt(string text, int offset) => {{Parser}}.ExpectedAt(text, offset);
 
-                private static Compilation<TResult> Compile<TResult>(string text{{startParameter}}, global::System.Func<{{root}}, {{ProblemSink}}, TResult?> bind, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
+                /// <summary>
+                /// Checks <paramref name="text"/> for what its grammar doesn't, after it parses and before
+                /// anything binds, such as MiniDsl.Yaml's keys. Its problems are at the semantic stage,
+                /// unless it reports them at another, and it can replace a problem the lexer or the parser
+                /// reported with one that says more. Implement it, as <c>static partial void Check</c>,
+                /// to have it run{{(_target.Input == null ? "" : " in each compile given an input")}}.
+                /// </summary>
+                static partial void Check(string text, {{root}} syntax{{inputParameter}}, {{Shared}}.Problems problems);
+
+                private static Compilation<TResult> Compile<TResult>(string text{{startParameter}}, global::System.Func<{{root}}, {{ProblemSink}}, TResult?> bind, global::System.Action<{{root}}, {{Shared}}.Problems>? check, global::System.Collections.Generic.IReadOnlyList<Reference>? references = null)
                 {
                 {{parse}}
                     var value = bind(syntax, problems);
-                    var kept = FirstStageOfEachLine(text, {{reported}});
+                    var kept = FirstStageOfEachLine(text, {{kept}});
                     return new Compilation<TResult>(syntax, global::System.Linq.Enumerable.Any(kept, p => p.IsError) ? default : value, kept, references);
                 }
 

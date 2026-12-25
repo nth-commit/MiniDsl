@@ -170,7 +170,9 @@ static string Show(ExpressionChoice? expression) => expression switch
 - `Context` is built once by `Prepare`, before anything binds. `Input` is what the caller passes to `Compile` for `Prepare`.
 - `Compile` lexes, parses and binds. A line with a lexical error gets no syntax error, and a line with either gets no semantic error. A line without them gets every semantic error that binding finds in it.
 - With `sweep: true`, every unit binds. Otherwise, only what the root reads binds.
-- `Error` is the language's own type for what is wrong. With it, each problem also has a typed `Error`. The class writes `LexicalError` and `SyntaxError`, which map the lexer's and the parser's problems, and `Bound<T>.Error` takes the error of a semantic one.
+- Each problem has a `Detail`: what its reporter knows, as the reporter's own type. A syntax error's is the parser's `Diagnostic`, and MiniDsl.Yaml's errors have a `YamlError`.
+- `Check`, if the class writes it as `static partial void Check(text, syntax, [input,] problems)`, runs after the parse and before binding. It checks what the grammar doesn't, such as MiniDsl.Yaml's keys. Its problems are semantic, and `problems.Replace` swaps a problem the parser reported for one that says more.
+- `Error` is the language's own type for what is wrong. With it, each problem also has a typed `Error`. The class writes `ErrorOf`, which maps a problem of the lexer, the parser or `Check` from its `Detail`, and `Bound<T>.Error` takes the error of a semantic one. A caller switches on `Error` and words each case.
 - `Bound<T>` holds a value or the problems that stopped it. `Bound.All`, `Select` and query syntax combine them.
 
 ## Language server and playground

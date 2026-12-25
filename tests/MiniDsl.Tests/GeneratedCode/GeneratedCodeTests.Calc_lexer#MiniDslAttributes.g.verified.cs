@@ -166,8 +166,9 @@ namespace MiniDsl
         /// The language's own type for what is wrong, usually a union or a record with a case
         /// for each mistake. With it, the class has a <c>Problem</c> of its own, whose
         /// <c>Error</c> is one of these, beside its span and message. The class implements
-        /// <c>LexicalError</c> and <c>SyntaxError</c>, which give the one for a problem of the
-        /// lexer or the parser, and <c>Bound&lt;T&gt;.Error</c> takes the one for a semantic error.
+        /// <c>ErrorOf</c>, which gives the one for a problem the lexer, the parser or
+        /// <c>Check</c> reported from its <c>Detail</c>, and <c>Bound&lt;T&gt;.Error</c> takes
+        /// the one for a semantic error.
         /// </summary>
         public global::System.Type? Error { get; set; }
     }
