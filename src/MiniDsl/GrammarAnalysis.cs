@@ -478,9 +478,10 @@ namespace MiniDsl
         /// <summary>
         /// The tokens reading can read next from <paramref name="reach"/>, in order, each with the
         /// frames after it. With <paramref name="keywords"/>, a terminal a keyword stands for reads
-        /// that keyword too, as a choice must tell it from the keyword's own place.
+        /// that keyword too, as a choice must tell it from the keyword's own place. The tokens a
+        /// frame reads as themselves, not as a terminal they stand for, go in <paramref name="direct"/>.
         /// </summary>
-        private SortedDictionary<string, List<Frame>> Step(Reach reach, bool keywords = false)
+        private SortedDictionary<string, List<Frame>> Step(Reach reach, bool keywords = false, HashSet<string>? direct = null)
         {
             var next = new SortedDictionary<string, List<Frame>>(StringComparer.Ordinal);
             void Add(string token, Frame after)
@@ -500,6 +501,7 @@ namespace MiniDsl
             {
                 var after = frame.Advance();
                 Add(frame.Next, after);
+                direct?.Add(frame.Next);
                 // A KeywordsAllowedAs terminal everywhere, or inside the production the frame reads.
                 if (keywords
                     && (_allowed.TryGetValue(frame.Next, out var stands)
@@ -571,7 +573,17 @@ namespace MiniDsl
 
             var shared = new Dictionary<(int, int), HashSet<string>>();
             var budget = Budget;
-            var tests = Explore(reaches, members, 0, "", shared, ref budget);
+            var tests = Explore(reaches, members, 0, "", shared, ref budget, prefer: false);
+            if (shared.Count > 0 && _allowed.Count > 0)
+            {
+                // Undecided: where a keyword stands for a terminal too, the options that read it
+                // as itself take it, which decides a catch-all beside keyed options. A choice that
+                // is decided without it is left as it is, and what this leaves undecided is reported.
+                shared = new Dictionary<(int, int), HashSet<string>>();
+                budget = Budget;
+                tests = Explore(reaches, members, 0, "", shared, ref budget, prefer: true);
+            }
+
             var conflicts = shared
                 .OrderBy(p => p.Key.Item1)
                 .ThenBy(p => p.Key.Item2)
@@ -599,10 +611,12 @@ namespace MiniDsl
             int depth,
             string prefix,
             Dictionary<(int, int), HashSet<string>> shared,
-            ref int budget)
+            ref int budget,
+            bool prefer)
         {
             budget--;
-            var steps = reaches.ToDictionary(p => p.Key, p => Step(p.Value, keywords: true));
+            var direct = new Dictionary<int, HashSet<string>>();
+            var steps = reaches.ToDictionary(p => p.Key, p => Step(p.Value, keywords: true, direct: direct[p.Key] = new HashSet<string>(StringComparer.Ordinal)));
             var tokens = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var pair in reaches)
             {
@@ -621,6 +635,12 @@ namespace MiniDsl
                     .Where(i => token == EndOfFile ? reaches[i].EndOfFile : steps[i].ContainsKey(token))
                     .OrderBy(i => i)
                     .ToList();
+                if (prefer && alive.Any(i => direct[i].Contains(token)))
+                {
+                    // An option that reads the keyword as itself takes it from those that read it only as a terminal.
+                    alive = alive.Where(i => direct[i].Contains(token)).ToList();
+                }
+
                 if (alive.Count > 1 && token != EndOfFile && depth + 1 < K && budget > 0)
                 {
                     // Options that read the same after this token can't be told apart however
@@ -648,7 +668,7 @@ namespace MiniDsl
 
                     if (after.Count > 1)
                     {
-                        var deeper = Explore(after, stands, depth + 1, sequence, shared, ref budget);
+                        var deeper = Explore(after, stands, depth + 1, sequence, shared, ref budget, prefer);
                         foreach (var i in alive)
                         {
                             tests[i].Add(new Test(token, deeper[standsFor[i]]));

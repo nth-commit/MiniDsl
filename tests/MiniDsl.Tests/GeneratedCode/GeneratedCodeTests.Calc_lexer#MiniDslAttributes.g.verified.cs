@@ -76,8 +76,10 @@ namespace MiniDsl
         /// text the terminal's production matches, such as <c>count</c>, is read as it where
         /// the grammar expects it, and the tree holds a token of the terminal's kind. A
         /// terminal allows it everywhere; a production, such as <c>"Scalar"</c>, only for
-        /// the terminals it reads itself. Elsewhere the keyword is a keyword. A choice the
-        /// keyword then leaves undecided is reported.
+        /// the terminals it reads itself. Elsewhere the keyword is a keyword. Where lookahead
+        /// can't tell a keyword's own option from the terminal's, the keyword is read as
+        /// itself, so a catch-all such as <c>Unknown ::= Name Value?</c> beside quoted keys
+        /// reads every other name. A choice still undecided is reported.
         /// </summary>
         public string[] KeywordsAllowedAs { get; set; } = new string[0];
 

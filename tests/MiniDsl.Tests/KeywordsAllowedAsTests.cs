@@ -92,12 +92,34 @@ namespace MiniDsl.Tests
                 Show(Allowed, "n = =\ncount = count\n= x"));
         }
 
+        /// <summary>
+        /// Where lookahead can't tell a keyword's own option from a terminal it stands for, the
+        /// keyword is read as itself; any other name still goes to the terminal's option.
+        /// </summary>
         [Fact]
-        public void Reports_a_choice_that_lookahead_cant_decide_once_keywords_are_names()
+        public void Reads_a_keyword_as_its_own_option_where_lookahead_cant_decide()
         {
-            var diagnostics = Diagnostics(Allowed, "Shop ::= 'count' | Name\nName ::= [a-z]+\n");
+            const string grammar = "Shop ::= Entry ( NEWLINE Entry )*\nEntry ::= 'count' | Name\nName ::= [a-z]+\n";
+            Assert.Empty(Diagnostics(Allowed, grammar));
+            Assert.Equal("'count' Keyword 'count' | Name Name 'n'", Show(Allowed, "count\nn", grammar));
+        }
+
+        /// <summary>A choice lookahead decides is read as it was: the keyword's place is the one the tokens after it fit.</summary>
+        [Fact]
+        public void Leaves_a_choice_lookahead_decides_as_it_was()
+        {
+            // Entry ::= 'count' Name | Name '=' Value: 'count' followed by '=' is the name of an assignment.
             Assert.Equal(
-                new[] { "PG003: demo.ebnf, looking 4 tokens ahead: Shop: 'count' | Name: both start 'count'" },
+                "Name Name 'count' | '=' Punctuation '=' | Name Name 'x' | 'count' Keyword 'count' | Name Name 'n'",
+                Show(Allowed, "count = x\ncount n"));
+        }
+
+        [Fact]
+        public void Reports_a_choice_the_keywords_own_option_leaves_undecided()
+        {
+            var diagnostics = Diagnostics(Allowed, "Shop ::= 'count' | Name | Label\nLabel ::= Name\nName ::= [a-z]+\n");
+            Assert.Equal(
+                new[] { "PG003: demo.ebnf, looking 4 tokens ahead: Shop: Name | Label: both start Name" },
                 diagnostics);
         }
 
@@ -155,11 +177,34 @@ namespace MiniDsl.Tests
                 Show(InValues, "field", Mapping));
         }
 
+        /// <summary>
+        /// Keys of two mappings, each with a catch-all that reads any key as a name: a key of the
+        /// mapping is its option, and any other key, a keyword of the other mapping too, is Unknown's.
+        /// </summary>
+        private const string Mappings = """
+            Doc      ::= Entry ( NEWLINE Entry )*
+            Entry    ::= 'field' Name | 'sort' Order | Unknown
+            Order    ::= 'asc' | 'desc' | Unknown
+            Unknown  ::= Name Name?
+            Name     ::= [a-z]+
+            """;
+
         [Fact]
-        public void Reports_the_catch_all_a_terminal_everywhere_leaves_undecided()
+        public void Reads_a_catch_all_beside_keyed_options()
         {
-            Assert.Contains(Diagnostics(Allowed, Mapping), d => d.StartsWith("PG003: demo.ebnf, looking 4 tokens ahead: Entry"));
+            Assert.Empty(Diagnostics(", KeywordsAllowedAs = new[] { \"Unknown\" }", Mappings));
+            Assert.Empty(Diagnostics(Allowed, Mapping));
             Assert.Empty(Diagnostics(InValues, Mapping));
+        }
+
+        [Fact]
+        public void Gives_a_keyword_its_own_option_and_the_catch_all_every_other_name()
+        {
+            // 'field' and 'sort' are Entry's options; 'asc' is a keyword Entry has no option for, and limt is no keyword.
+            Assert.Equal(
+                "'field' Keyword 'field' | Name Name 'x' | 'sort' Keyword 'sort' | 'asc' Keyword 'asc' | " +
+                "Name Name 'asc' | Name Name 'x' | Name Name 'limt' | 'sort' Keyword 'sort' | Name Name 'field' | Name Name 'x'",
+                Show(", KeywordsAllowedAs = new[] { \"Unknown\" }", "field x\nsort asc\nasc x\nlimt\nsort field x", Mappings));
         }
 
         [Fact]
