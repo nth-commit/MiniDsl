@@ -165,14 +165,31 @@ A parser with `Starts` gives `Of(start, hooks)` and `Keys(start, hooks)`. A plac
 
 ## Unknown keys
 
-`Keys(hooks)`, generated beside `Of`, gives a `YamlKeys`: the keys the grammar allows at each mapping, by the same walk, with the hooks' `Includes` and `IsCatchAll` and without their values. It gives facts, and the language words its errors from them:
+`Keys(hooks)`, generated beside `Of`, gives a `YamlKeys`: the keys the grammar allows at each mapping, by the same walk, with the hooks' `Includes` and `IsCatchAll` and without their values. It gives facts, and the language words its errors from them.
+
+Every error MiniDsl.Yaml reports has a `YamlError` as its problem's `Detail`, one case for each mistake. The lexer gives `Unreadable`, `ManyDocuments`, `DuplicateKey` and `Alias`. The lexer's generated `CheckKeys(text, keys, problems)`, called from the compiler's `Check`, gives the key errors: a syntax error at a key its mapping doesn't allow becomes an `UnknownKey`, and a mapping that breaks an [ExclusiveKeys] group is a semantic error with a `TooManyKeys` or a `MissingKey`. With `Error` on [GeneratedCompiler], `ErrorOf` turns each into the language's own error, and the caller words it:
 
 ```csharp
-YamlKeys keys = QuerySchema.Keys(QueryParser.Start.Query, hooks);
-UnknownName? unknown = keys.UnknownAt(yaml, problem.Span.Start);   // the key a syntax error is at
-// unknown.Visible: the mapping's keys; unknown.Closest: "source" for "soruce";
-// unknown.Elsewhere: e.g. steps[*].source, ExcludedBy "join" when the step has a join.
-IReadOnlyList<YamlKeyGroupProblem> problems = keys.Check(yaml);  // TooManyKeys, MissingKey
+[GeneratedCompiler(typeof(QueryParser), ..., Input = typeof(QueryInput), Error = typeof(QueryError))]
+public static partial class QueryLanguage
+{
+    static partial void Check(string text, BindingUnit syntax, QueryInput input, QueryLexer.Problems problems) =>
+        QueryLexer.CheckKeys(text, input.Keys, problems);   // input.Keys: QuerySchema.Keys(QueryParser.Start.Query, hooks)
+
+    private static partial QueryError ErrorOf(QueryLexer.Problem problem) => problem.Detail switch
+    {
+        YamlError.UnknownKey unknown => new QueryError.UnknownKey(unknown.KeyPath, unknown.Facts),
+        // unknown.Facts.Visible: the mapping's keys; Closest: "source" for "soruce";
+        // Elsewhere: e.g. steps[*].source, ExcludedBy "join" when the step has a join.
+        YamlError.TooManyKeys many => new QueryError.OneInput(many.MappingPath, many.Present),
+        YamlError.MissingKey missing => new QueryError.NoInput(missing.MappingPath),
+        YamlError yaml => new QueryError.Yaml(yaml),
+        QueryParser.Diagnostic syntax => new QueryError.Syntax(syntax),
+        _ => new QueryError.Text(problem.Message),
+    };
+}
 ```
+
+`keys.UnknownKeyAt(text, offset)` and `keys.Check(text)` give the same facts outside a compile.
 
 A catch-all such as `Unknown ::= KEY Name Node?`, with `KeywordsAllowedAs = new[] { "Unknown" }`, reads a key of another mapping as well, keywords included, so a misplaced key is the binder's to report. `UnknownName.Of(name, visible, elsewhere)` gives the same facts for any other kind of name. `YamlPaths.KeyAt(text, offset)` and `YamlPaths.Keys(text, mappingPath)` read a key and a mapping's keys from the text.

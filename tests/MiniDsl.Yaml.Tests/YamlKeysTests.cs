@@ -133,26 +133,30 @@ namespace MiniDsl.Yaml.Tests
         public void Reads_the_key_at_an_offset_and_the_others_its_mapping_has()
         {
             var text = "steps:\n  - join:\n      left: { step: a }\n    period: x\n";
-            var unknown = Query.UnknownAt(text, text.IndexOf("    period"))!;
+            var unknown = Query.UnknownKeyAt(text, text.IndexOf("    period"), "the parser's")!;
             Assert.Equal("period", unknown.Name);
-            Assert.Equal(StepKeys, unknown.Visible);
-            Assert.Equal(new[] { new NamePlace("steps[*].source", "join") }, Places(unknown));
-            Assert.Equal("join", Query.UnknownAt(text, text.IndexOf("  - join"))!.Name);
-            Assert.Null(Query.UnknownAt(text, text.IndexOf("a }")));
+            Assert.Equal("steps[0].period", unknown.KeyPath);
+            Assert.Equal(new[] { "join" }, unknown.Present);
+            Assert.Equal("the parser's", unknown.Syntax);
+            Assert.Equal(StepKeys, unknown.Facts.Visible);
+            Assert.Equal(new[] { new NamePlace("steps[*].source", "join") }, Places(unknown.Facts));
+            Assert.Null(Query.UnknownKeyAt(text, text.IndexOf("  - join")));
+            Assert.Null(Query.UnknownKeyAt(text, text.IndexOf("a }")));
         }
 
         [Fact]
-        public void Takes_the_keys_a_language_gives_at_an_offset()
+        public void Gives_any_key_as_unknown_without_a_grammar()
         {
-            var text = "name: a\nsteps: []\n";
-            Assert.Equal(new[] { "name" }, Query.UnknownAt(text, text.IndexOf("steps"), new[] { "name" })!.Visible);
+            var unknown = YamlKeys.None.UnknownKeyAt("name: a\nsteps: []\n", "name: a\n".Length)!;
+            Assert.Equal("steps", unknown.KeyPath);
+            Assert.Equal(new[] { "name" }, unknown.Present);
         }
 
         [Fact]
         public void Reports_a_mapping_with_more_than_one_key_of_a_group()
         {
             var text = "steps:\n  - source: { id: a }\n    join: { left: { step: a } }\n    step: b\n";
-            var problem = Assert.IsType<TooManyKeys>(Assert.Single(Query.Check(text)));
+            var problem = Assert.IsType<YamlError.TooManyKeys>(Assert.Single(Query.Check(text)));
             Assert.Equal("steps[0]", problem.MappingPath);
             Assert.Equal(new[] { "source", "step", "join" }, problem.Group);
             Assert.Equal(new[] { "source", "join", "step" }, problem.Present);
@@ -164,7 +168,7 @@ namespace MiniDsl.Yaml.Tests
         public void Reports_a_mapping_with_no_key_of_a_required_group()
         {
             var text = "steps:\n  - source: { id: a }\n  - fields: {}\n    key: k\n";
-            var problem = Assert.IsType<MissingKey>(Assert.Single(Query.Check(text)));
+            var problem = Assert.IsType<YamlError.MissingKey>(Assert.Single(Query.Check(text)));
             Assert.Equal("steps[1]", problem.MappingPath);
             Assert.Equal(new[] { "source", "step", "join" }, problem.Group);
             Assert.Equal(text.IndexOf("fields"), problem.Span.Start);
@@ -174,7 +178,7 @@ namespace MiniDsl.Yaml.Tests
         public void Allows_a_mapping_none_of_a_group_it_neednt_have()
         {
             var text = "params:\n  properties:\n    a:\n      type: number\n    b:\n      default: 1\n      value: 2\n";
-            var problem = Assert.IsType<TooManyKeys>(Assert.Single(Query.Check(text)));
+            var problem = Assert.IsType<YamlError.TooManyKeys>(Assert.Single(Query.Check(text)));
             Assert.Equal("params.properties.b", problem.MappingPath);
             Assert.Equal(new[] { "default", "value" }, problem.Present);
         }

@@ -60,7 +60,7 @@ namespace MiniDsl.Yaml.Tests
 
         public WordToken Moved(WordToken token, YamlSpan span, YamlSpan extent) => token with { Span = span, Extent = extent };
 
-        public void Error(YamlSpan span, string message) => Problems.Add($"{span}: {message}");
+        public void Error(YamlSpan span, string message, object? detail) => Problems.Add($"{span}: {message}");
 
         /// <summary>The tokens of <paramref name="text"/>, then its problems, a line each.</summary>
         public static string Show(string text, params string[] keywords) => Show(new Words(keywords), text);

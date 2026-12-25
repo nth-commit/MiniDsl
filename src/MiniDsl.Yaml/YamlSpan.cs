@@ -31,18 +31,22 @@ namespace MiniDsl.Yaml
         public override string ToString() => $"[{Start}..{End})";
     }
 
-    /// <summary>A problem a language's LexRange found: where, and what.</summary>
+    /// <summary>A problem a language's LexRange found: where, what, and its Detail.</summary>
     public readonly struct YamlProblem
     {
-        public YamlProblem(YamlSpan span, string message)
+        public YamlProblem(YamlSpan span, string message, object? detail = null)
         {
             Span = span;
             Message = message;
+            Detail = detail;
         }
 
         public YamlSpan Span { get; }
 
         public string Message { get; }
+
+        /// <summary>What the language's lexer knows about the problem; null for none.</summary>
+        public object? Detail { get; }
     }
 
     /// <summary>The tokens YamlLexer makes for the YAML's structure, which a grammar names as terminals.</summary>

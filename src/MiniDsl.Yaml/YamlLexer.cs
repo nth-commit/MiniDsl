@@ -18,6 +18,7 @@ namespace MiniDsl.Yaml
     /// <item>With KEY among the grammar's terminals, each key of a mapping has a KEY before it, empty, at its start, so a grammar can tell a key from a value and a mapping from a sequence.</item>
     /// <item>Any other scalar is what the language's LexRange reads in its value.</item>
     /// <item>A key a mapping already has, by its value, quoted or not, is an error at the second, "The key 'x' appears more than once here". The second key and its value have no tokens, so the grammar and the binder see the first only.</item>
+    /// <item>Each error's Detail is a <see cref="YamlError"/>: <see cref="YamlError.DuplicateKey"/>, <see cref="YamlError.Unreadable"/>, <see cref="YamlError.ManyDocuments"/> or <see cref="YamlError.Alias"/>. A problem LexRange reports keeps its own.</item>
     /// </list>
     /// So the grammar lists NEWLINE, INDENT and DEDENT, and the generated parser recovers from a
     /// broken entry as it does from a broken line.
@@ -69,7 +70,7 @@ namespace MiniDsl.Yaml
                     switch (current)
                     {
                         case DocumentStart when ++documents > 1:
-                            language.Error(new YamlSpan(span.Start, 0), "A file holds one YAML document");
+                            Report(language, new YamlSpan(span.Start, 0), new YamlError.ManyDocuments());
                             tokens.Add(language.Layout(YamlLayout.Error, new YamlSpan(span.Start, 0)));
                             return End(text, tokens, language);
                         case MappingStart or SequenceStart:
@@ -93,7 +94,7 @@ namespace MiniDsl.Yaml
                             var isKey = open.Count > 0 && open.Peek().AtKey;
                             if (isKey && !open.Peek().Keys.Add(scalar.Value))
                             {
-                                language.Error(Content(text, span), $"The key '{scalar.Value}' appears more than once here");
+                                Report(language, Content(text, span), new YamlError.DuplicateKey(scalar.Value));
                                 open.Peek().Nodes++;
                                 skipping = 0;
                                 break;
@@ -109,7 +110,7 @@ namespace MiniDsl.Yaml
                             break;
                         case AnchorAlias alias:
                             Node(open, tokens, language, span.Start);
-                            language.Error(span, $"An alias, *{alias.Value}, can't stand here");
+                            Report(language, span, new YamlError.Alias(alias.Value));
                             tokens.Add(language.Layout(YamlLayout.Error, new YamlSpan(span.Start, 0)));
                             break;
                     }
@@ -119,12 +120,15 @@ namespace MiniDsl.Yaml
             {
                 var start = System.Math.Min(e.Start.Index, text.Length);
                 var end = System.Math.Max(start, System.Math.Min(e.End.Index, text.Length));
-                language.Error(YamlSpan.FromBounds(start, end), e.Reason ?? e.Message);
+                Report(language, YamlSpan.FromBounds(start, end), new YamlError.Unreadable(e.Reason ?? e.Message));
                 tokens.Add(language.Layout(YamlLayout.Error, new YamlSpan(start, 0)));
             }
 
             return End(text, tokens, language);
         }
+
+        /// <summary>Reports <paramref name="error"/> at <paramref name="span"/>, in its own words.</summary>
+        private static void Report<TToken>(IYamlTokens<TToken> language, YamlSpan span, YamlError error) => language.Error(span, error.Message, error);
 
         private static IReadOnlyList<TToken> End<TToken>(string text, List<TToken> tokens, IYamlTokens<TToken> language)
         {
@@ -215,12 +219,12 @@ namespace MiniDsl.Yaml
                 read = language.LexRange(value, 0, value.Length, problems)
                     .Select(t => language.Moved(t, ScalarPositions.Move(language.SpanOf(t), map, whole.Start), ScalarPositions.Move(language.ExtentOf(t), map, whole.Start)))
                     .ToList();
-                problems = problems.Select(p => new YamlProblem(ScalarPositions.Move(p.Span, map, whole.Start), p.Message)).ToList();
+                problems = problems.Select(p => new YamlProblem(ScalarPositions.Move(p.Span, map, whole.Start), p.Message, p.Detail)).ToList();
             }
 
             foreach (var problem in problems)
             {
-                language.Error(problem.Span, problem.Message);
+                language.Error(problem.Span, problem.Message, problem.Detail);
             }
 
             // A quoted scalar's nodes cover its quotes.

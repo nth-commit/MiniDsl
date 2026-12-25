@@ -1,8 +1,9 @@
 # JSON Schema from a MiniDsl.Yaml grammar
 
 Status: built. `GeneratedYamlSchemaAttribute`, `ExclusiveKeysAttribute`, `YamlSchemaHooks`,
-`YamlSchemaWriter`, `YamlKeys` and `YamlSchemaGenerator` in MiniDsl.Yaml; tests in `YamlSchemaTests`,
-`YamlKeysTests` and `YamlCalcSampleTests`.
+`YamlSchemaWriter`, `YamlKeys`, `YamlError` and `YamlSchemaGenerator` in MiniDsl.Yaml, and the lexer's
+`CheckKeys` from `YamlLexGenerator`; tests in `YamlSchemaTests`, `YamlKeysTests`, `YamlErrorTests` and
+`YamlCalcSampleTests`.
 
 ## Goal
 
@@ -136,8 +137,9 @@ choice can sit in several. `Required = false`, the default, allows none of the k
   that has none of them. A mapping with two or more groups gets `allOf` of one `oneOf` each. A key a
   hook leaves out leaves the group.
 - **Checking.** `YamlKeys.Check(text)` gives each mapping of a document that breaks a group: a
-  `TooManyKeys` with the group's keys it has, at the second, or a `MissingKey`, at the mapping. These
-  read the YAML, not the tree, so a syntax error elsewhere doesn't hide them. The language words them.
+  `YamlError.TooManyKeys` with the group's keys it has, at the second, or a `YamlError.MissingKey`,
+  at the mapping. These read the YAML, not the tree, so a syntax error elsewhere doesn't hide them. A
+  key the mapping repeats counts once: the lexer reports it. The language words them.
 - Not covered: keys that go together (`last` needs `unit`). Those stay in the binder.
 
 ## Keys
@@ -161,9 +163,10 @@ language words its errors from what it gives:
   - a place below the mapping, under a key whose exclusive group has another key the mapping has,
     gets that key as `ExcludedBy`;
   - a production inside itself is read twice down one path.
-- `UnknownAt(text, offset, allowed)`: the same for the key that starts at an offset, after spaces and
-  a sequence's `- `, as a syntax error at a key gives it, with `present` read from the text. Null when
-  no key starts there.
+- `UnknownKeyAt(text, offset, syntax)`: a `YamlError.UnknownKey` for the key that starts at an
+  offset, after spaces and a sequence's `- `, as a syntax error at a key gives it: its path, the other
+  keys its mapping has, read from the text, `Unknown`'s facts, and what the syntax error's reporter
+  knew. Null when no key starts there, or the grammar allows the key there.
 - `YamlKeys.None`: no grammar, for a document that has none.
 
 A catch-all such as `Unknown ::= KEY Name Node?` with `KeywordsAllowedAs = new[] { "Unknown" }` reads a
@@ -173,6 +176,26 @@ key is a binder's error, which `Unknown` can explain, and not a syntax error.
 
 `YamlPaths.KeyAt(text, offset)` and `YamlPaths.Keys(text, mappingPath)` give the key at an offset and a
 mapping's keys, read from the text.
+
+## Errors in a compile
+
+Every error MiniDsl.Yaml reports carries a `YamlError` as its problem's `Detail`, a case for each
+mistake, so a language can word each its own way. MiniDsl's [GeneratedCompiler] with `Error` turns a
+problem into the language's own error in `ErrorOf`, from its `Detail`.
+
+- **The lexer**: `Unreadable` (YAML the reader stops at, with its reason), `ManyDocuments`,
+  `DuplicateKey` and `Alias`. A problem the language's `LexRange` reports keeps its own `Detail`.
+- **`CheckKeys(text, keys, problems)`**, written on the lexer, for the compiler's `Check`, which runs
+  after the parse and before binding:
+  - a syntax error at a key its mapping doesn't allow is replaced, in place, by the same error with a
+    `YamlError.UnknownKey` as its `Detail`, which keeps the parser's `Diagnostic` as `Syntax`. A syntax
+    error at a key the mapping allows stays the parser's;
+  - each mapping that breaks an exclusive group is a semantic error with a `TooManyKeys` or a
+    `MissingKey`.
+- Each case has a `Message`, the words the problem has. A language that words its own uses the case's
+  facts instead.
+- The keys are the compile's: `CheckKeys` takes a `YamlKeys`, which the compiler's input carries, so
+  hooks that depend on the caller, such as a source graph's paths, shape them.
 
 ## Errors
 

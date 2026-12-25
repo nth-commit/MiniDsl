@@ -38,7 +38,10 @@ namespace MiniDsl.Yaml
         /// <summary>The token, at <paramref name="span"/>, standing for <paramref name="extent"/> in its nodes.</summary>
         TToken Moved(TToken token, YamlSpan span, YamlSpan extent);
 
-        /// <summary>Reports an error at <paramref name="span"/> of the YAML: the language's <c>problems.Error</c>.</summary>
-        void Error(YamlSpan span, string message);
+        /// <summary>
+        /// Reports an error at <paramref name="span"/> of the YAML: the language's <c>problems.Error</c>,
+        /// with <paramref name="detail"/>, a <see cref="YamlError"/> or the Detail of a problem LexRange reported.
+        /// </summary>
+        void Error(YamlSpan span, string message, object? detail);
     }
 }

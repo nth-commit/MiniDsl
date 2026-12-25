@@ -55,20 +55,22 @@ namespace MiniDsl.Yaml
         }
 
         /// <summary>
-        /// <see cref="Unknown"/> for the key that starts at <paramref name="offset"/> in
-        /// <paramref name="text"/>, after any spaces and a sequence's <c>- </c>, as a syntax error
-        /// at a key gives it, with the other keys its mapping has. Null when no key starts there.
+        /// The key that starts at <paramref name="offset"/> in <paramref name="text"/>, after any
+        /// spaces and a sequence's <c>- </c>, as a syntax error at a key gives it, when its mapping
+        /// doesn't allow it: its path, the other keys its mapping has, and the facts
+        /// <see cref="Unknown"/> gives. Null when no key starts there, or the grammar allows it there.
         /// </summary>
-        public UnknownName? UnknownAt(string text, int offset, IReadOnlyList<string>? allowed = null)
+        /// <param name="syntax">What the syntax error's reporter knows, such as the parser's <c>Diagnostic</c>, which the result keeps.</param>
+        public YamlError.UnknownKey? UnknownKeyAt(string text, int offset, object? syntax = null)
         {
-            if (YamlPaths.EntryAt(text, offset) is not { } entry)
+            if (YamlPaths.EntryAt(text, offset) is not { } entry || Allowed(entry.Mapping.Path) is { } allowed && allowed.Contains(entry.Key.Name))
             {
                 return null;
             }
 
             var present = entry.Mapping.Keys.Where(k => k.Span != entry.Key.Span).Select(k => k.Name).ToList();
             var path = entry.Mapping.Path.Length == 0 ? entry.Key.Name : entry.Mapping.Path + "." + entry.Key.Name;
-            return Unknown(path, present, allowed);
+            return new YamlError.UnknownKey(path, present, Unknown(path, present), syntax);
         }
 
         /// <summary>
@@ -76,9 +78,9 @@ namespace MiniDsl.Yaml
         /// with two or more of the group's keys, and one with none of a required group's. In the
         /// text's order. These are facts about a document whose YAML reads, whatever its syntax.
         /// </summary>
-        public IReadOnlyList<YamlKeyGroupProblem> Check(string text)
+        public IReadOnlyList<YamlError.KeyGroup> Check(string text)
         {
-            var problems = new List<YamlKeyGroupProblem>();
+            var problems = new List<YamlError.KeyGroup>();
             foreach (var mapping in YamlPaths.Mappings(text))
             {
                 if (_root.Find(YamlKeyPath.Segments(mapping.Path)) is not { Groups.Count: > 0 } place)
@@ -88,14 +90,15 @@ namespace MiniDsl.Yaml
 
                 foreach (var group in place.Groups)
                 {
-                    var present = mapping.Keys.Where(k => group.Keys.Contains(k.Name)).ToList();
+                    // A key the mapping repeats is the lexer's error, and counts once here.
+                    var present = mapping.Keys.Where(k => group.Keys.Contains(k.Name)).GroupBy(k => k.Name).Select(g => g.First()).ToList();
                     if (present.Count > 1)
                     {
-                        problems.Add(new TooManyKeys(mapping.Path, group.Keys, present.Select(k => k.Name).ToList(), present[1].Span));
+                        problems.Add(new YamlError.TooManyKeys(mapping.Path, group.Keys, present.Select(k => k.Name).ToList(), present[1].Span));
                     }
                     else if (present.Count == 0 && group.Required)
                     {
-                        problems.Add(new MissingKey(mapping.Path, group.Keys, YamlSpan.FromBounds(mapping.Start, Math.Max(mapping.Start, mapping.End))));
+                        problems.Add(new YamlError.MissingKey(mapping.Path, group.Keys, YamlSpan.FromBounds(mapping.Start, Math.Max(mapping.Start, mapping.End))));
                     }
                 }
             }
@@ -246,49 +249,5 @@ namespace MiniDsl.Yaml
 
             return keys.Count == 0 ? null : (keys, required);
         }
-    }
-
-    /// <summary>A mapping that breaks an exclusive group of keys its place has, by [ExclusiveKeys].</summary>
-    public abstract class YamlKeyGroupProblem
-    {
-        private protected YamlKeyGroupProblem(string mappingPath, IReadOnlyList<string> group, YamlSpan span)
-        {
-            MappingPath = mappingPath;
-            Group = group;
-            Span = span;
-        }
-
-        /// <summary>The mapping's path, such as <c>steps[1]</c>; empty at the top.</summary>
-        public string MappingPath { get; }
-
-        /// <summary>The group's keys, in the order [ExclusiveKeys] gives them.</summary>
-        public IReadOnlyList<string> Group { get; }
-
-        /// <summary>Where the problem is in the text.</summary>
-        public YamlSpan Span { get; }
-    }
-
-    /// <summary>A mapping with two or more keys of a group it can have only one of. Its span is the second key's.</summary>
-    public sealed class TooManyKeys : YamlKeyGroupProblem
-    {
-        public TooManyKeys(string mappingPath, IReadOnlyList<string> group, IReadOnlyList<string> present, YamlSpan span)
-            : base(mappingPath, group, span) =>
-            Present = present;
-
-        /// <summary>The group's keys the mapping has, in the text's order.</summary>
-        public IReadOnlyList<string> Present { get; }
-
-        public override string ToString() => $"{MappingPath}: {string.Join(", ", Present)} of {string.Join(", ", Group)} at {Span}";
-    }
-
-    /// <summary>A mapping with none of the keys of a group it must have one of. Its span is the mapping's.</summary>
-    public sealed class MissingKey : YamlKeyGroupProblem
-    {
-        public MissingKey(string mappingPath, IReadOnlyList<string> group, YamlSpan span)
-            : base(mappingPath, group, span)
-        {
-        }
-
-        public override string ToString() => $"{MappingPath}: none of {string.Join(", ", Group)} at {Span}";
     }
 }
