@@ -164,6 +164,21 @@ A root is named as its view is: by its name in `$defs`, or its `title` when it h
 
 [YamlCalc](https://github.com/nth-commit/MiniDsl/tree/main/samples/YamlCalc) is a full example, with a language server and a playground. [Playlist](https://github.com/nth-commit/MiniDsl/tree/main/samples/Playlist) has unions, limits and a schema that refers to itself.
 
+### Keys with no value
+
+A key with no value, such as `limit:`, is read as if the text left it out: its view's property is null, and the binder gets `Absent`. So a key its mapping needs is a `MissingKey`, at the key where it is written, and one that would complete a `oneOf` of keys is a `MissingChoice`.
+
+- `~` and `null` are no value too, unless the value can be text: `name: null` is the text `null`, and `total: null` is an expression.
+- A value that can be `null` in the schema is `null`.
+- `""` in quotes is text, and `[]` and `{}` are values.
+- An item with no value is an error, and so is an entry of a mapping of names, such as `fields: { total: }`: the text names something, and says nothing of it.
+
+`StrictEmptyValues` reads them as JSON Schema does, where a key with no value has `null`, which is an error unless the schema allows it:
+
+```csharp
+[GeneratedYamlLexer("calc.schema.json", Ebnf = "calc.ebnf", StrictEmptyValues = true)]
+```
+
 ## How YAML is read
 
 - **Values.** A value with an `$ebnf` is read with the grammar, and its tokens and problems have positions in the YAML.

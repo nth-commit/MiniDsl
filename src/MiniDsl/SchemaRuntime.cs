@@ -652,6 +652,9 @@ namespace MiniDsl
                         return false;
                     }
 
+                    /// <summary>Whether plain <paramref name="text"/> that is null in YAML is a value here: null itself, or text that only looks like it, as in <c>name: null</c>.</summary>
+                    public bool ReadsNull(string text) => Fits(text, false, out _) || (text.Length > 0 && Values is null && Options.Any(o => o.Has("string")));
+
                     /// <summary>The type of plain <paramref name="text"/> in YAML's core schema.</summary>
                     public static string TypeOf(string text) => text switch
                     {
@@ -838,6 +841,12 @@ namespace MiniDsl
                 /// <summary>The path of the value being read.</summary>
                 private string _path = "";
 
+                /// <summary>Whether a property with no value is one the text leaves out: not so when the lexer's attribute says StrictEmptyValues.</summary>
+                private static bool EmptyIsAbsent => EMPTY_IS_ABSENT;
+
+                /// <summary>The KEY tokens of the properties read as left out.</summary>
+                private readonly global::System.Collections.Generic.HashSet<int> _absent = new global::System.Collections.Generic.HashSet<int>();
+
                 private string Under(string key) => _path.Length == 0 ? key : _path + "." + key;
 
                 public Result Run()
@@ -883,6 +892,32 @@ namespace MiniDsl
 
                 /// <summary>Whether <paramref name="scalar"/> is a string whatever its text: it is in quotes, or a block.</summary>
                 private bool IsString(LEXER.Token scalar) => scalar.Extent.Length > 0 && _text[scalar.Extent.Start] is '"' or '\'' or '|' or '>';
+
+                /// <summary>
+                /// Whether the property whose key is the token at <paramref name="key"/> has no value, so it is as if the text left
+                /// it out. One that can be null has null, and one that is in none of <paramref name="mappings"/> is an unknown key.
+                /// Completions read what the text has, as the value is still to come.
+                /// </summary>
+                private bool IsAbsent(int key, global::System.Collections.Generic.IEnumerable<Mapping> mappings)
+                {
+                    var value = _tokens[key + 1];
+                    if (!EmptyIsAbsent || _watch >= 0 || value.Kind != LEXER.TokenKind.Scalar || IsString(value) || LEXER.IsQuoted(_text, value) || Scalar.TypeOf(value.Text) != "null")
+                    {
+                        return false;
+                    }
+
+                    var properties = mappings.SelectMany(m => m.Properties).Where(p => p.Key == _tokens[key].Text).ToList();
+                    return properties.Count > 0 && !properties.Any(p => ReadsNull(p.Value.Resolved, value.Text));
+                }
+
+                /// <summary>Whether <paramref name="text"/>, which is null in YAML, is a value of <paramref name="shape"/>. A grammar reads any text, but not a value that isn't there.</summary>
+                private static bool ReadsNull(Shape shape, string text) => shape switch
+                {
+                    Choice choice => choice.Flat.Any(branch => ReadsNull(branch, text)),
+                    Scalar scalar => scalar.ReadsNull(text),
+                    Grammar or Single => text.Length > 0,
+                    _ => false,
+                };
 
                 private bool Fits(Scalar shape, LEXER.Token scalar) => shape.Fits(scalar.Text, IsString(scalar), out _);
 
@@ -986,7 +1021,7 @@ namespace MiniDsl
                 /// </summary>
                 private void ChooseMapping(global::System.Collections.Generic.IReadOnlyList<Mapping> mappings, global::System.Collections.Generic.List<Element> into, LEXER.Token? owner)
                 {
-                    var keys = Keys();
+                    var keys = Keys().Where(k => !IsAbsent(k, mappings)).ToList();
                     var watched = keys.Any(k => k == _watch);
                     var texts = keys.Where(k => k != _watch).Select(k => _tokens[k].Text).ToList();
                     var completions = mappings.Where(m => texts.All(m.Has))
@@ -1140,6 +1175,11 @@ namespace MiniDsl
                         {
                             at++;
                         }
+                        else if (_absent.Contains(at))
+                        {
+                            // KEY, the key, and the value that isn't there.
+                            at += 3;
+                        }
                         else if (_tokens[at].Kind == LEXER.TokenKind.KEY)
                         {
                             var key = Sized(_tokens[at + 1].Text);
@@ -1173,17 +1213,28 @@ namespace MiniDsl
                     var conflicts = new global::System.Collections.Generic.List<LEXER.Token>();
                     UnknownKey Unknown(LEXER.Token key)
                     {
-                        var texts = KeysFrom(start, 1).Select(k => _tokens[k].Text).Where(mapping.Has).ToList();
+                        var texts = KeysFrom(start, 1).Where(k => !IsAbsent(k, new[] { mapping })).Select(k => _tokens[k].Text).Where(mapping.Has).ToList();
                         var facts = Index.Of(_root).UnknownAt(_text, key.Extent.Start, key.Text, known);
                         return new UnknownKey(mapping.Kind, facts, known.Where(k => texts.Contains(k) || mapping.Takes(k, texts)).ToArray());
                     }
 
                     var keys = new global::System.Collections.Generic.Dictionary<string, LEXER.Token>(global::System.StringComparer.Ordinal);
+                    var empty = new global::System.Collections.Generic.Dictionary<string, LEXER.Token>(global::System.StringComparer.Ordinal);
                     Each(into, () =>
                     {
-                        count++;
                         var from = _pos;
                         var key = _tokens[_pos + 1];
+                        if (IsAbsent(_pos + 1, mapping.Has(key.Text) ? new[] { mapping } : others))
+                        {
+                            // Its tokens are the mapping's own: with no node of its kind, a view has no value, and nothing failed.
+                            _absent.Add(from);
+                            empty[key.Text] = key;
+                            TakeKey(into, key);
+                            Take(into, "Scalar");
+                            return;
+                        }
+
+                        count++;
                         if (_pos + 1 == _watch)
                         {
                             _expected = known.Where(k => !present.Contains(k) && mapping.Takes(k, present)).Select(Quoted).ToArray();
@@ -1213,9 +1264,7 @@ namespace MiniDsl
                         }
 
                         var children = new global::System.Collections.Generic.List<Element>();
-                        Take(children, "KEY");
-                        children.Add(new Leaf(new LEXER.Token(LEXER.TokenKind.Keyword, key.Text, key.Span, key.Extent), Quoted(key.Text)));
-                        _pos++;
+                        TakeKey(children, key);
                         ReadEntry(property.Kind, property.Value, children, key);
                         into.Add(Make(property.Kind, children, from));
                     });
@@ -1234,10 +1283,10 @@ namespace MiniDsl
                         return;
                     }
 
-                    // A key close to a missing one is that key misspelled, and has its own error.
+                    // A key close to a missing one is that key misspelled, and has its own error. One with no value is missing where it is written.
                     foreach (var missing in mapping.Properties.Where(p => p.Required && !present.Contains(p.Key) && !meant.Contains(p.Key)))
                     {
-                        Semantic(owner?.Span ?? _tokens[start].Span, new MissingKey(mapping.Kind, missing.Key, owner?.Text));
+                        Semantic(empty.TryGetValue(missing.Key, out var written) ? written.Span : owner?.Span ?? _tokens[start].Span, new MissingKey(mapping.Kind, missing.Key, owner?.Text));
                     }
 
                     foreach (var choice in mapping.Choices)
@@ -1259,6 +1308,14 @@ namespace MiniDsl
                     }
 
                     Count(mapping, count, owner, start);
+                }
+
+                /// <summary>KEY, and a property's key as a keyword.</summary>
+                private void TakeKey(global::System.Collections.Generic.List<Element> into, LEXER.Token key)
+                {
+                    Take(into, "KEY");
+                    into.Add(new Leaf(new LEXER.Token(LEXER.TokenKind.Keyword, key.Text, key.Span, key.Extent), Quoted(key.Text)));
+                    _pos++;
                 }
 
                 private void Entries(Names names, global::System.Collections.Generic.List<Element> into, LEXER.Token? owner)

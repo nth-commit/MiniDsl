@@ -57,6 +57,15 @@ namespace MiniDsl.LanguageServer.Tests
         }
 
         [Fact]
+        public void A_key_with_no_value_is_highlighted_and_has_no_error()
+        {
+            var document = Compile("params:\n  a:\n    type: number\nlet:\nprint:\n  - a\n");
+
+            Assert.Empty(Diagnostics.Of(document));
+            Assert.Contains(Highlighting.Of(document), h => (h.Line, h.Character, h.Length) == (3, 0, 3) && h.Class.Type == "keyword");
+        }
+
+        [Fact]
         public void A_name_goes_to_the_param_it_reads()
         {
             var document = Compile(Rate);

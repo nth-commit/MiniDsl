@@ -253,8 +253,11 @@ namespace MiniDsl.Yaml.Tests
             Assert.Equal("run a+b", language.Show("steps:\n  - run: a\n  - b\n"));
         }
 
-        [Fact]
-        public void A_parser_can_take_a_schemas_lexer_from_another_assembly()
+        [Theory]
+        [InlineData(false, "total: a + 1\n", "a + 1")]
+        [InlineData(false, "total:\n", "-")]
+        [InlineData(true, "total:\n", "\n6 Syntax: Expected a name, Number or '(', found the end of the value")]
+        public void A_parser_can_take_a_schemas_lexer_from_another_assembly(bool strict, string text, string expected)
         {
             const string schema = """
                 {
@@ -263,7 +266,7 @@ namespace MiniDsl.Yaml.Tests
                   "additionalProperties": false
                 }
                 """;
-            var source = Source("doc.Total?.Node.Words() ?? \"-\"", Labels);
+            var source = Source("doc.Total?.Node.Words() ?? \"-\"", Labels, strict: strict);
             var split = source.IndexOf("[GeneratedParser", System.StringComparison.Ordinal);
             var lexer = Generate(source.Substring(0, split) + "}", schema, Grammar);
             Assert.Empty(lexer.Diagnostics.Select(d => d.ToString()));
@@ -272,7 +275,7 @@ namespace MiniDsl.Yaml.Tests
             Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
             var parser = Generate("using System.Linq; using System.Collections.Generic; using MiniDsl; using MiniDsl.Yaml; namespace Demo { " + source.Substring(split), null, null, MetadataReference.CreateFromImage(stream.ToArray()));
             Assert.Empty(parser.Diagnostics.Select(d => d.ToString()));
-            Assert.Equal("a + 1", new Runner(parser.Compilation, stream.ToArray()).Show("total: a + 1\n"));
+            Assert.Equal(expected, new Runner(parser.Compilation, stream.ToArray()).Show(text));
         }
 
         // ------------------------------------------------------------ roots
@@ -514,7 +517,7 @@ namespace MiniDsl.Yaml.Tests
         [InlineData("{ \"anyOf\": [{ \"type\": \"integer\" }, { \"enum\": [\"auto\"] }] }", "x", "Expected an integer or 'auto', found 'x'")]
         public void Checks_types_and_limits(string schema, string values, string expected, string? also = null)
         {
-            var language = Languages.GetOrAdd(schema, _ => Run("{ \"type\": \"object\", \"additionalProperties\": false, \"properties\": { \"a\": " + schema + " } }", ""));
+            var language = Languages.GetOrAdd(schema, _ => Run("{ \"type\": \"object\", \"additionalProperties\": false, \"properties\": { \"a\": " + schema + " } }", "", strict: true));
             foreach (var value in values.Split("; ").Select(v => v.TrimEnd(';')))
             {
                 var problems = language.Show("a: " + value + "\n").Split('\n', System.StringSplitOptions.None);
@@ -627,6 +630,198 @@ namespace MiniDsl.Yaml.Tests
             Assert.Equal("'x' 'y'", language.Expected("a: \n", 3));
             Assert.Equal("'true' 'false'", language.Expected("b: \n", 3));
             Assert.Equal("'true' 'false'", language.Expected("b: t\n", 4));
+        }
+
+        // ------------------------------------------------------------ keys with no value
+
+        /// <summary>A property of each shape, and what the mapping needs.</summary>
+        private const string Empties = """
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "text": { "type": "string" },
+                "code": { "type": "string", "pattern": "^[a-z]$" },
+                "count": { "type": "integer" },
+                "ratio": { "type": "number" },
+                "on": { "type": "boolean" },
+                "pick": { "enum": ["x", "y"] },
+                "list": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+                "names": { "type": "object", "additionalProperties": { "type": "string" } },
+                "part": { "$ref": "#/$defs/Part" },
+                "either": { "oneOf": [{ "type": "integer" }, { "type": "array", "items": { "type": "string" } }, { "$ref": "#/$defs/Part" }] },
+                "sum": { "$ebnf": "Sum" },
+                "word": { "$ebnf": "Name" },
+                "maybe": { "type": ["integer", "null"] },
+                "perhaps": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Part" }] },
+                "input": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": { "source": { "type": "string" }, "join": { "type": "string" }, "limit": { "type": "integer" } },
+                  "oneOf": [{ "required": ["source"] }, { "required": ["join"] }]
+                },
+                "some": { "type": "object", "additionalProperties": false, "minProperties": 1, "properties": { "a": { "type": "integer" }, "b": { "type": "integer" } } },
+                "set": { "type": "array", "uniqueItems": true, "items": { "type": "object", "additionalProperties": false, "properties": { "a": { "type": "integer" }, "b": { "type": "integer" } } } },
+                "range": { "anyOf": [{ "$ref": "#/$defs/Last" }, { "$ref": "#/$defs/Dates" }] }
+              },
+              "$defs": {
+                "Part": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "type": "string" }, "size": { "type": "integer" } } },
+                "Last": { "type": "object", "additionalProperties": false, "required": ["last"], "properties": { "last": { "type": "integer" }, "unit": { "type": "string" } } },
+                "Dates": { "type": "object", "additionalProperties": false, "required": ["from"], "properties": { "from": { "type": "string" }, "to": { "type": "string" } } }
+              }
+            }
+            """;
+
+        /// <summary>The kinds of the document's nodes, one for each key it has, and each error with its path.</summary>
+        private const string Has = """
+            string.Join(" ", doc.Node.Children.OfType<DocParser.Node>().Select(n => n.Kind)) + "|" +
+            string.Join("; ", compiled.Problems.Select(p => p.Detail).OfType<DocParser.DocumentError>().Select(e => $"{e.GetType().Name} '{e.Path}'"))
+            """;
+
+        private static Runner Emptied(bool strict) => Languages.GetOrAdd("empties " + strict, _ => Run(Empties, Has.Trim(), Labels, strict: strict));
+
+        [Theory]
+        [InlineData("text")]
+        [InlineData("code")]
+        [InlineData("count")]
+        [InlineData("ratio")]
+        [InlineData("on")]
+        [InlineData("pick")]
+        [InlineData("list")]
+        [InlineData("names")]
+        [InlineData("part")]
+        [InlineData("either")]
+        [InlineData("word")]
+        public void A_key_with_no_value_is_as_if_it_werent_there(string key)
+        {
+            foreach (var text in new[] { key + ":\n", key + ": # none\n", "{" + key + ": }", key + ":\nmaybe: 1\n", "maybe: 1\n" + key + ":\n" })
+            {
+                Assert.Equal(text.Contains("maybe") ? "DocMaybe|" : "|", Emptied(strict: false).Show(text));
+                Assert.Contains($"|WrongShape '{key}'", Emptied(strict: true).Show(text));
+            }
+        }
+
+        [Fact]
+        public void An_expression_with_no_value_is_as_if_it_werent_there()
+        {
+            Assert.Equal("|", Emptied(strict: false).Show("sum:\n"));
+            Assert.Equal("DocSum|\n4 Syntax: Expected Name, Number or '(', found the end of the value", Emptied(strict: true).Show("sum:\n").Replace("a name", "Name"));
+        }
+
+        /// <summary>~ and null are no value, but where text goes they are text.</summary>
+        [Theory]
+        [InlineData("count: ~", "|", "DocCount|WrongType 'count'")]
+        [InlineData("pick: null", "|", "DocPick|NotOneOf 'pick'")]
+        [InlineData("part: NULL", "|", "DocPart|WrongShape 'part'")]
+        [InlineData("list: ~", "|", "DocList|WrongShape 'list'")]
+        [InlineData("either: ~", "|", "DocEither|WrongType 'either'")]
+        [InlineData("text: null", "DocText|", "DocText|")]
+        [InlineData("code: ~", "DocCode|NoMatch 'code'", "DocCode|NoMatch 'code'")]
+        [InlineData("sum: null", "DocSum|", "DocSum|")]
+        // A value that can be null is.
+        [InlineData("maybe:", "DocMaybe|", "DocMaybe|")]
+        [InlineData("maybe: ~", "DocMaybe|", "DocMaybe|")]
+        [InlineData("perhaps:", "DocPerhaps|", "DocPerhaps|")]
+        // What is written is a value.
+        [InlineData("text: ''", "DocText|", "DocText|")]
+        [InlineData("count: \"\"", "DocCount|WrongType 'count'", "DocCount|WrongType 'count'")]
+        [InlineData("list: {}", "DocList|WrongShape 'list'", "DocList|WrongShape 'list'")]
+        [InlineData("list: []", "DocList|OutsideLimit 'list'", "DocList|OutsideLimit 'list'")]
+        [InlineData("part: []", "DocPart|WrongShape 'part'", "DocPart|WrongShape 'part'")]
+        [InlineData("part: x", "DocPart|WrongShape 'part'", "DocPart|WrongShape 'part'")]
+        [InlineData("list: x", "DocList|WrongShape 'list'", "DocList|WrongShape 'list'")]
+        // An item, and an entry of a mapping of names, isn't a key that can be left out.
+        [InlineData("list:\n  - \n  - a\n", "DocList|WrongShape 'list[0]'", "DocList|WrongShape 'list[0]'")]
+        [InlineData("names: {a: }", "DocNames|WrongShape 'names.a'", "DocNames|WrongShape 'names.a'")]
+        // A key no mapping has is still unknown.
+        [InlineData("txt:", "Error|UnknownKey 'txt'", "Error|UnknownKey 'txt'")]
+        public void Only_a_key_that_can_be_left_out_and_has_no_value_is_left_out(string text, string expected, string strict)
+        {
+            Assert.Equal(expected, Emptied(strict: false).Show(text).Split('\n')[0]);
+            Assert.Equal(strict, Emptied(strict: true).Show(text).Split('\n')[0]);
+        }
+
+        /// <summary>What a mapping lacks is the same with a key that has no value and without the key.</summary>
+        [Theory]
+        [InlineData("part: {id: , size: 1}", "part: {size: 1}", "MissingKey 'part'", "WrongShape 'part.id'")]
+        [InlineData("part: {size: , id: }", "part: {}", "MissingKey 'part'", "WrongShape 'part.size'; WrongShape 'part.id'")]
+        [InlineData("input: {source: , limit: 1}", "input: {limit: 1}", "MissingChoice 'input'", "WrongShape 'input.source'")]
+        [InlineData("input: {source: , join: x}", "input: {join: x}", "", "WrongShape 'input.source'; ConflictingKey 'input.join'")]
+        [InlineData("some: {a: }", "some: {}", "OutsideLimit 'some'", "WrongShape 'some.a'")]
+        [InlineData("set: [{a: 1}, {a: 1, b: }]", "set: [{a: 1}, {a: 1}]", "RepeatedItem 'set[1]'", "WrongShape 'set[1].b'")]
+        // The key chooses no branch either.
+        [InlineData("range: {last: 1, from: }", "range: {last: 1}", "", "ConflictingKey 'range.from'")]
+        [InlineData("range: {last: , unit: x}", "range: {unit: x}", "MissingKey 'range'", "WrongShape 'range.last'")]
+        [InlineData("range: {last: }", "range: {}", "UndecidedKeys 'range'", "WrongShape 'range.last'")]
+        public void A_mapping_lacks_a_key_with_no_value(string text, string without, string expected, string strict)
+        {
+            var problems = Emptied(strict: false).Show(text);
+            Assert.EndsWith("|" + expected, problems.Split('\n')[0]);
+            Assert.Equal(Unplaced(Emptied(strict: false).Show(without)), Unplaced(problems));
+            Assert.EndsWith("|" + strict, Emptied(strict: true).Show(text).Split('\n')[0]);
+        }
+
+        /// <summary>The problems without where they are.</summary>
+        private static string Unplaced(string shown) => System.Text.RegularExpressions.Regex.Replace(shown, "(?m)^[0-9]+ ", "");
+
+        /// <summary>A key a mapping needs is missing where it is written with no value, and at the mapping when it isn't written.</summary>
+        [Theory]
+        [InlineData("columns:\n  - field: number\n    label:\n", "label", "label", "columns[0]")]
+        [InlineData("columns:\n  - field: number\n", "field", "label", "columns[0]")]
+        [InlineData("columns: [{label: , field: }]\n", "label", "label", "columns[0]; field@field columns[0]")]
+        [InlineData("main:\n  field: number\n  label:\n", "label", "label", "main")]
+        [InlineData("main:\n  field: number\n", "main", "label", "main")]
+        // With no one key missing, it is the mapping that lacks one.
+        [InlineData("pick:\n  a:\n", "pick", null, "pick")]
+        public void A_missing_key_is_where_it_is_written(string text, string at, string? key, string path)
+        {
+            const string Schema = """
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "columns": { "type": "array", "items": { "$ref": "#/$defs/Column" } },
+                    "main": { "$ref": "#/$defs/Column" },
+                    "pick": { "type": "object", "additionalProperties": false, "properties": { "a": { "type": "string" }, "b": { "type": "string" } }, "oneOf": [{ "required": ["a"] }, { "required": ["b"] }] }
+                  },
+                  "$defs": { "Column": { "type": "object", "additionalProperties": false, "required": ["label", "field"], "properties": { "label": { "type": "string" }, "field": { "type": "string" } } } }
+                }
+                """;
+            const string Errors = """
+                string.Join("; ", compiled.Problems.Select(p => $"{(p.Detail as DocParser.MissingKey)?.Key}@{(p.Span.Length > 0 ? text.Substring(p.Span.Start, p.Span.Length) : text.Substring(p.Span.Start).Split(':')[0].Trim())} {((DocParser.DocumentError)p.Detail!).Path}"))
+                """;
+            Assert.Equal($"{key}@{at} {path}", Languages.GetOrAdd("missing", _ => Run(Schema, Errors.Trim())).Show(text).Split('\n')[0]);
+        }
+
+        [Fact]
+        public void A_document_lacks_a_key_with_no_value()
+        {
+            const string schema = "{ \"type\": \"object\", \"additionalProperties\": false, \"required\": [\"a\"], \"properties\": { \"a\": { \"type\": \"string\" } } }";
+            Assert.Equal("\n0 Semantic: The key 'a' is missing", Run(schema, "\"\"").Show("a:\n"));
+            Assert.Equal("\n2 Semantic: Expected a value, found nothing", Run(schema, "\"\"", strict: true).Show("a:\n"));
+        }
+
+        [Fact]
+        public void A_part_with_no_value_binds_as_absent()
+        {
+            const string bound = "DocCompiler.Bound.Optional(doc.Count, count => count.Text).ToString()";
+            var language = Run(Empties, bound, Labels);
+            Assert.Equal("Absent", language.Show("count:\n"));
+            Assert.Equal("Ok(1)", language.Show("count: 1\n"));
+        }
+
+        /// <summary>A completion is for a value still to come, so it reads the key the same in both modes.</summary>
+        [Theory]
+        [InlineData("pick: |\n", "'x' 'y'")]
+        [InlineData("on: |\n", "'true' 'false'")]
+        [InlineData("sum: |\n", "Name Number '('")]
+        [InlineData("input: {source: , |x: 1}", "'limit'")]
+        [InlineData("range: {last: , |x: 1}", "'unit'")]
+        public void A_key_with_no_value_has_completions(string marked, string expected)
+        {
+            var offset = marked.IndexOf('|');
+            Assert.Equal(expected, Emptied(strict: false).Expected(marked.Remove(offset, 1), offset));
+            Assert.Equal(expected, Emptied(strict: true).Expected(marked.Remove(offset, 1), offset));
         }
 
         // ------------------------------------------------------------ what it reports
@@ -900,7 +1095,7 @@ namespace MiniDsl.Yaml.Tests
         [InlineData("steps: [{a: 1, source: {}}]", "")]
         [InlineData("steps: [{a: 1, source: { } }, {b: x, source: {id: {}, idd: 1}, a: y}]", "WrongShape 'steps[1].source.id'; UnknownKey 'steps[1].source.idd'; ConflictingKey 'steps[1].a'; WrongType 'steps[1].a'")]
         [InlineData("steps:\n  - {a: 1}\n  - source: {id: x}\n", "MissingChoice 'steps[1]'")]
-        [InlineData("steps:\n  - a:", "WrongShape 'steps[0].a'")]
+        [InlineData("steps:\n  - a:", "MissingChoice 'steps[0]'")]
         [InlineData("steps: []\neither: []", "")]
         [InlineData("steps: []\neither: {}", "MissingKey 'either'")]
         [InlineData("steps: []\nset: [[], {}]", "")]
@@ -965,8 +1160,8 @@ namespace MiniDsl.Yaml.Tests
 
         // ------------------------------------------------------------ running
 
-        private static string Source(string expression, string labels, string parser = "", string compiler = "", string binds = "", string extra = "") => Language
-            .Replace("LEXER)", (labels.Length > 0 ? ", ExtraTerminals = new[] { \"Name\", \"Number\" }" : "") + ")")
+        private static string Source(string expression, string labels, string parser = "", string compiler = "", string binds = "", string extra = "", bool strict = false) => Language
+            .Replace("LEXER)", (labels.Length > 0 ? ", ExtraTerminals = new[] { \"Name\", \"Number\" }" : "") + (strict ? ", StrictEmptyValues = true" : "") + ")")
             .Replace("PARSER)", parser + ")")
             .Replace("COMPILER)", compiler + ")")
             .Replace("LABELS", labels)
@@ -974,9 +1169,9 @@ namespace MiniDsl.Yaml.Tests
             .Replace("EXPRESSION", expression)
             .Replace("public static partial class DocLexer { }", "public static partial class DocLexer { }\n" + extra);
 
-        private static Runner Run(string schema, string expression, string labels = "", string parser = "", string compiler = "", string binds = "", string extra = "")
+        private static Runner Run(string schema, string expression, string labels = "", string parser = "", string compiler = "", string binds = "", string extra = "", bool strict = false)
         {
-            var (compilation, diagnostics) = Generate(Source(expression, labels, parser, compiler, binds, extra), schema, Grammar);
+            var (compilation, diagnostics) = Generate(Source(expression, labels, parser, compiler, binds, extra, strict), schema, Grammar);
             Assert.Empty(diagnostics.Select(d => d.ToString()));
             return new Runner(compilation);
         }

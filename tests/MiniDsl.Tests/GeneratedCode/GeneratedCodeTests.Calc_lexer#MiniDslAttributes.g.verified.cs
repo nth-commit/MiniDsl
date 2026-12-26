@@ -198,3 +198,22 @@ namespace MiniDsl
         public global::System.Type Result { get; }
     }
 }
+namespace MiniDsl
+{
+    /// <summary>
+    /// What MiniDsl reads from a format's attribute, whose class carries [GeneratedLexerFormat], besides its
+    /// schema, the first argument. MiniDsl finds each setting by its name, so the attribute implements this.
+    /// </summary>
+    [global::Microsoft.CodeAnalysis.Embedded]
+    internal interface ILexerFormatOptions
+    {
+        /// <summary>The file name of the grammar the schema names productions of; null for none.</summary>
+        string? Ebnf { get; }
+
+        /// <summary>The grammar's terminals, which LexRange reads in a scalar.</summary>
+        string[] ExtraTerminals { get; }
+
+        /// <summary>Whether a key with no value has the value null, as JSON Schema reads it. Otherwise it is as if the text left out the key.</summary>
+        bool StrictEmptyValues { get; }
+    }
+}

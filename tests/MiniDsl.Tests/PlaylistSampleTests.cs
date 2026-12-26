@@ -51,7 +51,11 @@ namespace MiniDsl.Tests
         // Another shape, or the one scalar branch.
         [InlineData("last month", "2:8 Semantic: 'last month' isn't a range: write $ and a name, or a mapping such as { past: 3, unit: month }")]
         [InlineData("[1, 2]", "2:9 Semantic: Expected a mapping or a value, found a sequence")]
-        [InlineData("", "2:7 Semantic: Expected a mapping or a value, found nothing")]
+        // A key with no value is as if it weren't there.
+        [InlineData("", "")]
+        [InlineData("{past: 3, unit: month, start: }", "")]
+        [InlineData("{past: 3, unit: }", "2:18 Semantic: The key 'unit' is missing")]
+        [InlineData("{past: , unit: month}", "2:17 Semantic: 'unit' needs 'past' or 'coming'")]
         public void Reports_a_mistake_once(string added, string expected) => Assert.Equal(expected, Problems($"{Show}added: {added}\n"));
 
         [Theory]

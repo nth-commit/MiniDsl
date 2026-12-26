@@ -32,6 +32,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Writes ILexerFormatOptions, which [GeneratedYamlLexer] implements. Only the build needs it. -->
+    <ProjectReference Include="../MiniDsl/MiniDsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Built first, so pack finds it; not referenced by the runtime. -->
     <ProjectReference Include="../MiniDsl.Yaml.Generator/MiniDsl.Yaml.Generator.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>

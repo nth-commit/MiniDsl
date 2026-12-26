@@ -60,7 +60,7 @@ namespace MiniDsl
             SchemaErrors();
             ReadAs();
             Shapes();
-            Lines(SchemaRuntime.Reader.Replace("LEXER", Lexer));
+            Lines(SchemaRuntime.Reader.Replace("EMPTY_IS_ABSENT", _target.StrictEmptyValues ? "false" : "true").Replace("LEXER", Lexer));
         }, "using System.Linq;");
 
         private void SchemaErrors() => Lines(SchemaRuntime.Errors + "\n");

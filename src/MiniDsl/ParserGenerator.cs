@@ -176,7 +176,7 @@ namespace MiniDsl
             context.RegisterPostInitializationOutput(post =>
             {
                 post.AddEmbeddedAttributeDefinition();
-                post.AddSource("MiniDslAttributes.g.cs", SharedTypes.Attributes);
+                post.AddSource("MiniDslAttributes.g.cs", SharedTypes.Attributes + "\n" + LexerFormatOptions.Interface);
             });
 
             var lexers = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -1028,7 +1028,8 @@ namespace MiniDsl
             string SchemaName = "",
             string? SchemaText = null,
             string? Ebnf = null,
-            string ScalarRoots = "")
+            string ScalarRoots = "",
+            bool StrictEmptyValues = false)
         {
             /// <summary>Whether the lexer names a schema, whose grammar is <see cref="Ebnf"/>. Its name is <see cref="Grammar"/> until the schema is read.</summary>
             public bool HasSchema => SchemaName.Length > 0 || Grammar.EndsWith(SchemaFile.Extension, StringComparison.OrdinalIgnoreCase);
@@ -1096,6 +1097,7 @@ namespace MiniDsl
                     GrammarText = previous.GrammarText,
                     SchemaText = previous.SchemaText,
                     Ebnf = previous.Ebnf,
+                    StrictEmptyValues = previous.StrictEmptyValues,
                 };
             }
 
@@ -1126,6 +1128,7 @@ namespace MiniDsl
                     GrammarText = Const("Grammar") ?? "",
                     SchemaText = Const("Schema"),
                     Ebnf = EbnfOf(attribute),
+                    StrictEmptyValues = HasStrictEmptyValues(attribute),
                     Terminals = terminals,
                     TokenType = Previous + ".Token",
                     PreviousAccessibility = lexer.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public ? "public" : "internal",
@@ -1163,11 +1166,14 @@ namespace MiniDsl
             /// </summary>
             private static string? FormatTerminals(AttributeData attribute) =>
                 attribute.AttributeClass?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == FormatMarkerName) is { } marker
-                    ? string.Join("\n", Strings(marker, "Layout").Concat(SchemaFile.Terminals).Concat(Strings(attribute, "ExtraTerminals").Where(t => !SchemaFile.Terminals.Contains(t))))
+                    ? string.Join("\n", Strings(marker, "Layout").Concat(SchemaFile.Terminals).Concat(Strings(attribute, LexerFormatOptions.ExtraTerminals).Where(t => !SchemaFile.Terminals.Contains(t))))
                     : null;
 
             /// <summary>The grammar a format's attribute names beside a schema; null for none.</summary>
-            private static string? EbnfOf(AttributeData attribute) => attribute.NamedArguments.FirstOrDefault(n => n.Key == "Ebnf").Value.Value as string;
+            private static string? EbnfOf(AttributeData attribute) => attribute.NamedArguments.FirstOrDefault(n => n.Key == LexerFormatOptions.Ebnf).Value.Value as string;
+
+            /// <summary>Whether a format's attribute says a property with no value is one with null, as JSON Schema does.</summary>
+            private static bool HasStrictEmptyValues(AttributeData attribute) => attribute.NamedArguments.Any(n => n.Key == LexerFormatOptions.StrictEmptyValues && n.Value.Value is true);
 
             /// <summary>How generated code names a type the attribute gives: in full, with its nullability, such as <c>Func&lt;string, string?&gt;</c>.</summary>
             private static readonly SymbolDisplayFormat GivenType =
@@ -1345,7 +1351,8 @@ namespace MiniDsl
                         null,
                         WritesLex: symbol.GetMembers("Lex").Any(),
                         Format: name.EndsWith("Attribute", StringComparison.Ordinal) ? name.Substring(0, name.Length - "Attribute".Length) : name,
-                        Ebnf: EbnfOf(attribute));
+                        Ebnf: EbnfOf(attribute),
+                        StrictEmptyValues: HasStrictEmptyValues(attribute));
                 }
 
                 return null;
